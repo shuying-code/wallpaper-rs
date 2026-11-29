@@ -50,13 +50,12 @@ tray-icon = "0.26"
 winreg = "0.52"
 # 人脸检测 / 特征提取优先走 ONNX Runtime DirectML：同一 EP 覆盖 NVIDIA、
 # AMD、Intel 的 DirectX 12 显卡，无需分别接入 CUDA / ROCm / OpenVINO。
-# `load-dynamic` 不把 ONNX Runtime 静态链进 exe；GPU 运行库作为可选包按需下载，
-# 初始化或建会话失败时由 `sense::infer` 自动回退到 tract CPU。
+# `load-dynamic` 不把 ONNX Runtime 链接进 exe，也不需要构建机下载 DLL；GPU
+# 运行库作为可选包按需下载，初始化或建会话失败时由 `sense::infer` 自动回退到
+# tract CPU。
 ort = { version = "=2.0.0-rc.10", default-features = false, features = [
     "std",
     "load-dynamic",
-    "download-binaries",
-    "copy-dylibs",
     "directml",
 ] }
 # 电视直播：隐藏的 WebView2 鉴权宿主运行在独立进程，避免阻塞 eframe 主循环。
