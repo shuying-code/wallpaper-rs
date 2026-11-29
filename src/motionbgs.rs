@@ -115,6 +115,27 @@ fn with_page(base: &str, page: u32) -> String {
     }
 }
 
+/// 列表页是否还有下一页。
+///
+/// 普通栏目页会输出 `<link rel=next ...>`；首页「全部」改用 htmx 懒加载，
+/// 只留下 `hx-get=/hx2/latest/2/` 这类触发器，没有 `rel=next`。
+/// 两种标记都要识别，否则「全部」第 1 页的「下一页」会被误判为不可用。
+fn has_next_page(html: &str) -> bool {
+    if html.contains("rel=next") || html.contains("rel=\"next\"") || html.contains("rel='next'") {
+        return true;
+    }
+    // htmx：`hx-get=/hx2/latest/2/`、`hx-get="/hx2/latest/2/"` 等写法。
+    if html.contains("hx-get=/hx2/")
+        || html.contains("hx-get=\"/hx2/")
+        || html.contains("hx-get='/hx2/")
+    {
+        return true;
+    }
+    // 搜索结果页的翻页条：`<section class=pag>...<a ...> Next ...</a></section>`。
+    // 它既没有 rel=next，也不是 htmx，只能看翻页区里是否还有 Next。
+    html.contains("class=pag") && html.contains("Next")
+}
+
 /// 构造列表/搜索分页地址。
 fn list_url(path: &str, page: u32, keyword: &str) -> String {
     let kw = keyword.trim();
@@ -193,7 +214,7 @@ fn parse_items(html: &str) -> Vec<Item> {
 pub fn list(path: &str, page: u32, keyword: &str) -> Result<Page, String> {
     let page = page.max(1);
     let html = get_text(&list_url(path, page, keyword), REFERER)?;
-    let has_more = html.contains("rel=next");
+    let has_more = has_next_page(&html);
     Ok(Page {
         items: parse_items(&html),
         page,
@@ -266,15 +287,44 @@ mod tests {
         assert_eq!(list_url("", 1, ""), "https://motionbgs.com/");
     }
 
+    #[test]
+    fn detects_next_page_from_htmx_and_rel_next() {
+        // 「全部」首页：只有 htmx 懒加载触发器。
+        let home = r#"<span hx-get=/hx2/latest/2/ hx-indicator=#mxspin hx-target=#mxposts></span>"#;
+        assert!(has_next_page(home));
+        // 普通栏目页：标准 rel=next（有引号 / 无引号都兼容）。
+        assert!(has_next_page(r#"<link rel="next" href="/2/">"#));
+        assert!(has_next_page(r#"<link rel=next href=/2/>"#));
+        // 搜索结果页：分页条里的 Next 链接。
+        assert!(has_next_page(
+            r#"<section class=pag><a href=/search?q=galaxy&page=2> Next </a></section>"#
+        ));
+        // 最后一页：两种「下一页」标记都没有。
+        assert!(!has_next_page(
+            r#"<section class=pag><a href=/search?q=galaxy> Previous </a></section>"#
+        ));
+    }
+
     /// 真实联网冒烟测试（默认忽略）。运行：
     /// `cargo test motionbgs_live -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn motionbgs_live_smoke() {
+        // 「全部」首页只有 htmx 懒加载，必须仍能翻到第 2 页。
+        let home = list("", 1, "").expect("home");
+        assert!(!home.items.is_empty());
+        assert!(home.has_more, "home page must report a next page");
+        let next = list("", 2, "").expect("home page 2");
+        assert_eq!(next.page, 2);
+        assert!(!next.items.is_empty());
+
         let p = list("/tag:anime/", 1, "").expect("tag page");
         assert!(!p.items.is_empty());
         let s = list("", 1, "galaxy").expect("search");
         assert!(!s.items.is_empty());
+        assert!(s.has_more, "search page must report a next page");
+        let s2 = list("", 2, "galaxy").expect("search page 2");
+        assert!(!s2.items.is_empty());
         let first = p.items[0].clone();
         let dir = std::env::temp_dir().join("wp_mbgs_live");
         let f = full(&first, &dir).expect("poster");

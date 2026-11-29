@@ -1,20 +1,23 @@
 //! 本地人脸检测、对齐与特征库。
 //!
-//! 推理使用 OpenCV Zoo 的 YuNet（MIT）与 SFace（Apache-2.0），
-//! 由纯 Rust 的 `tract-onnx` 执行，不依赖 ONNX Runtime / OpenCV。
-//! YuNet 检测模型编译进可执行文件；SFace 特征模型按需下载/导入到本机
-//! 配置目录。用户人脸只保存到本机配置目录。
+//! 推理使用 YuNet（MIT）与 SFace / ArcFace（Apache-2.0）。Windows 优先
+//! 走 ONNX Runtime DirectML（NVIDIA / AMD / Intel GPU），不可用时自动
+//! 回退到纯 Rust 的 `tract-onnx`；其他平台使用 tract CPU。
+//! YuNet 检测模型编译进可执行文件；特征模型按需下载/导入到本机配置目录。
+//! 用户人脸只保存到本机配置目录。
 
 use image::{Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::sync::Arc;
-use tract_onnx::prelude::*;
+
+use crate::sense::infer::{ComputeBackend, InferenceSession};
+use crate::sense::model::FaceModelKind;
 
 const YUNET: &[u8] = include_bytes!("../../assets/models/face_detection_yunet_2023mar.onnx");
 const DET_SIZE: usize = 640;
-const EMBED_SIZE: usize = 128;
+/// 检测阈值。低于 0.75 会让逆光 / 夜间画面也能进入后续质量筛选；
+/// 真正用于身份比对的人脸还会再按尺寸、检测分和清晰度过滤。
+const DETECT_SCORE: f32 = 0.68;
 const ALIGN_SIZE: usize = 112;
 const EMBED_INPUT: [[f32; 2]; 5] = [
     [38.2946, 51.6963],
@@ -33,6 +36,127 @@ pub struct FaceDetection {
     pub score: f32,
 }
 
+/// 录入时要求用户完成的姿态。多角度样本能显著提升侧脸、低头和不同
+/// 光照下的命中率，避免 5 张几乎相同的正脸样本。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FacePose {
+    #[default]
+    Front,
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl FacePose {
+    pub fn label(self) -> &'static str {
+        match self {
+            FacePose::Front => "正面",
+            FacePose::Left => "左侧",
+            FacePose::Right => "右侧",
+            FacePose::Up => "稍微抬头",
+            FacePose::Down => "稍微低头",
+        }
+    }
+
+    pub fn instruction(self) -> &'static str {
+        match self {
+            FacePose::Front => "请正对摄像头，眼睛看向镜头",
+            FacePose::Left => "请把头转向画面左侧，让鼻尖靠近画面左边",
+            FacePose::Right => "请把头转向画面右侧，让鼻尖靠近画面右边",
+            FacePose::Up => "请稍微抬头，让下巴离镜头远一点",
+            FacePose::Down => "请稍微低头，让额头靠近镜头",
+        }
+    }
+}
+
+/// 由 YuNet 的 5 个关键点估算的头部姿态。
+///
+/// `yaw` 以两眼间距归一化：正脸约为 0，鼻尖偏向画面左 / 右时会变为负 / 正。
+/// `pitch` 是鼻尖在“眼睛—嘴角”之间的相对高度，用于和正面基线做差，
+/// 避免不同摄像头安装高度造成绝对阈值失效。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PoseEstimate {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+/// 根据人脸框和关键点估算头部姿态。
+pub fn estimate_pose(face: &FaceDetection) -> PoseEstimate {
+    let [right_eye, left_eye, nose, right_mouth, left_mouth] = face.landmarks;
+    let eye_mid = (
+        (right_eye[0] + left_eye[0]) * 0.5,
+        (right_eye[1] + left_eye[1]) * 0.5,
+    );
+    let mouth_mid = (
+        (right_mouth[0] + left_mouth[0]) * 0.5,
+        (right_mouth[1] + left_mouth[1]) * 0.5,
+    );
+    let interocular = ((right_eye[0] - left_eye[0]).powi(2)
+        + (right_eye[1] - left_eye[1]).powi(2))
+    .sqrt()
+    .max(1.0);
+    let eye_mouth = (mouth_mid.1 - eye_mid.1).abs().max(1.0);
+    PoseEstimate {
+        yaw: (nose[0] - eye_mid.0) / interocular,
+        pitch: (nose[1] - eye_mid.1) / eye_mouth,
+    }
+}
+
+/// 当前姿态是否满足目标步骤。抬头 / 低头以正面样本为基线做相对判断。
+pub fn pose_matches(target: FacePose, pose: PoseEstimate, front: Option<PoseEstimate>) -> bool {
+    match target {
+        FacePose::Front => pose.yaw.abs() <= 0.12,
+        FacePose::Left => pose.yaw <= -0.16,
+        FacePose::Right => pose.yaw >= 0.16,
+        FacePose::Up => front
+            .map(|base| pose.pitch <= base.pitch - 0.045)
+            .unwrap_or(false),
+        FacePose::Down => front
+            .map(|base| pose.pitch >= base.pitch + 0.045)
+            .unwrap_or(false),
+    }
+}
+
+/// 给出下一步提示；无法满足目标时告诉用户往哪个方向调整。
+pub fn pose_hint(target: FacePose, pose: PoseEstimate, front: Option<PoseEstimate>) -> String {
+    match target {
+        FacePose::Front => {
+            if pose.yaw < -0.12 {
+                "请把头稍微向右转回，正对镜头".to_string()
+            } else if pose.yaw > 0.12 {
+                "请把头稍微向左转回，正对镜头".to_string()
+            } else {
+                target.instruction().to_string()
+            }
+        }
+        FacePose::Left => {
+            if pose.yaw > -0.16 {
+                "请继续把脸转向画面左侧".to_string()
+            } else {
+                target.instruction().to_string()
+            }
+        }
+        FacePose::Right => {
+            if pose.yaw < 0.16 {
+                "请继续把脸转向画面右侧".to_string()
+            } else {
+                target.instruction().to_string()
+            }
+        }
+        FacePose::Up => match front {
+            None => "先完成正面采样，再做抬头动作".to_string(),
+            Some(base) if pose.pitch <= base.pitch - 0.045 => target.instruction().to_string(),
+            Some(_) => "请稍微抬头（视线保持看向镜头）".to_string(),
+        },
+        FacePose::Down => match front {
+            None => "先完成正面采样，再低头".to_string(),
+            Some(base) if pose.pitch >= base.pitch + 0.045 => target.instruction().to_string(),
+            Some(_) => "请稍微低头（视线保持看向镜头）".to_string(),
+        },
+    }
+}
+
 /// 本地特征库中的一次匹配。
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceMatch {
@@ -45,6 +169,10 @@ pub struct FaceMatch {
 pub struct FaceProfile {
     pub name: String,
     pub embeddings: Vec<Vec<f32>>,
+    /// 该档案由哪种特征模型生成。旧档案没有此字段时按 SFace 处理；
+    /// 不同模型的特征空间不可比较，匹配时按模型隔离。
+    #[serde(default)]
+    pub model: FaceModelKind,
     #[serde(default)]
     pub thumbnail: Option<String>,
     #[serde(default)]
@@ -103,15 +231,16 @@ impl FaceStore {
             .and_then(|s| serde_json::from_str::<Self>(&s).ok())
             .unwrap_or_default();
         store.faces.retain(|f| {
+            let dim = f.model.embed_dim();
             !f.name.trim().is_empty()
                 && f.embeddings
                     .iter()
-                    .any(|e| e.len() == EMBED_SIZE && e.iter().all(|v| v.is_finite()))
+                    .any(|e| e.len() == dim && e.iter().all(|v| v.is_finite()))
         });
         for face in &mut store.faces {
-            face.embeddings.retain(|e| {
-                e.len() == EMBED_SIZE && e.iter().all(|v| v.is_finite())
-            });
+            let dim = face.model.embed_dim();
+            face.embeddings
+                .retain(|e| e.len() == dim && e.iter().all(|v| v.is_finite()));
             for e in &mut face.embeddings {
                 normalize(e);
             }
@@ -146,14 +275,40 @@ impl FaceStore {
         self.faces.iter().find(|f| f.name == name)
     }
 
-    pub fn remove(&mut self, name: &str) -> bool {
-        let thumbnail = self.get(name).and_then(|f| f.thumbnail.clone());
+    pub fn get_for(&self, name: &str, model: FaceModelKind) -> Option<&FaceProfile> {
+        self.faces
+            .iter()
+            .find(|f| f.name == name && f.model == model)
+    }
+
+    /// 当前模型可用的档案。切到新模型后，旧模型档案保留但不会参与匹配。
+    pub fn faces_for(&self, model: FaceModelKind) -> Vec<&FaceProfile> {
+        self.faces.iter().filter(|f| f.model == model).collect()
+    }
+
+    pub fn has_model(&self, model: FaceModelKind) -> bool {
+        self.faces.iter().any(|f| f.model == model)
+    }
+
+    pub fn remove(&mut self, name: &str, model: FaceModelKind) -> bool {
+        let thumbnail = self
+            .get_for(name, model)
+            .and_then(|f| f.thumbnail.clone());
         let before = self.faces.len();
-        self.faces.retain(|f| f.name != name);
+        self.faces
+            .retain(|f| !(f.name == name && f.model == model));
         let removed = self.faces.len() != before;
         if removed {
             if let Some(rel) = thumbnail {
-                let _ = std::fs::remove_file(Self::face_dir().join(rel));
+                // 同名的另一模型档案可能仍在引用旧版共享缩略图；
+                // 只有没有其它档案引用时才删除文件。
+                let still_used = self
+                    .faces
+                    .iter()
+                    .any(|f| f.thumbnail.as_deref() == Some(rel.as_str()));
+                if !still_used {
+                    let _ = std::fs::remove_file(Self::face_dir().join(rel));
+                }
             }
         }
         removed
@@ -163,6 +318,7 @@ impl FaceStore {
     pub fn upsert(
         &mut self,
         name: &str,
+        model: FaceModelKind,
         embeddings: Vec<Vec<f32>>,
         thumbnail: Option<&RgbImage>,
     ) -> Result<(), String> {
@@ -170,9 +326,10 @@ impl FaceStore {
         if name.is_empty() {
             return Err("姓名不能为空".to_string());
         }
+        let dim = model.embed_dim();
         let mut embeddings: Vec<Vec<f32>> = embeddings
             .into_iter()
-            .filter(|e| e.len() == EMBED_SIZE && e.iter().all(|v| v.is_finite()))
+            .filter(|e| e.len() == dim && e.iter().all(|v| v.is_finite()))
             .collect();
         if embeddings.is_empty() {
             return Err("没有有效的特征样本".to_string());
@@ -185,24 +342,33 @@ impl FaceStore {
         let thumb_rel = if let Some(img) = thumbnail {
             let dir = Self::face_dir().join("thumbs");
             std::fs::create_dir_all(&dir).map_err(|e| format!("创建缩略图目录失败：{e}"))?;
-            let file = format!("{:016x}.png", stable_hash(name.as_bytes()));
+            let mut key = name.as_bytes().to_vec();
+            key.push(0);
+            key.extend_from_slice(model.file_name().as_bytes());
+            let file = format!("{:016x}.png", stable_hash(&key));
             let path = dir.join(&file);
             img.save(&path)
                 .map_err(|e| format!("保存人脸缩略图失败：{e}"))?;
             Some(format!("thumbs/{file}"))
         } else {
-            self.get(name).and_then(|f| f.thumbnail.clone())
+            self.get_for(name, model).and_then(|f| f.thumbnail.clone())
         };
 
         let now = unix_ms();
-        if let Some(face) = self.faces.iter_mut().find(|f| f.name == name) {
+        if let Some(face) = self
+            .faces
+            .iter_mut()
+            .find(|f| f.name == name && f.model == model)
+        {
             face.embeddings = embeddings;
+            face.model = model;
             face.thumbnail = thumb_rel;
             face.updated_ms = now;
         } else {
             self.faces.push(FaceProfile {
                 name: name.to_string(),
                 embeddings,
+                model,
                 thumbnail: thumb_rel,
                 created_ms: now,
                 updated_ms: now,
@@ -211,7 +377,12 @@ impl FaceStore {
         self.save()
     }
 
-    pub fn match_embedding(&self, query: &[f32], threshold: f32) -> Option<FaceMatch> {
+    pub fn match_embedding(
+        &self,
+        query: &[f32],
+        model: FaceModelKind,
+        threshold: f32,
+    ) -> Option<FaceMatch> {
         // `best_candidate` 故意传入负无穷，表示“不设阈值”；不要把哨兵值夹成 0，
         // 否则负相似度会被误当成没有候选。
         let threshold = if threshold.is_finite() {
@@ -221,6 +392,7 @@ impl FaceStore {
         };
         self.faces
             .iter()
+            .filter(|f| f.model == model && query.len() == model.embed_dim())
             .filter_map(|f| {
                 let similarity = f.best_similarity(query);
                 similarity
@@ -238,35 +410,31 @@ impl FaceStore {
             })
     }
 
-    pub fn best_candidate(&self, query: &[f32]) -> Option<FaceMatch> {
-        self.match_embedding(query, f32::NEG_INFINITY)
+    pub fn best_candidate(&self, query: &[f32], model: FaceModelKind) -> Option<FaceMatch> {
+        self.match_embedding(query, model, f32::NEG_INFINITY)
     }
 }
 
 /// 推理引擎。只应由单个采集线程持有。
 pub struct FaceEngine {
-    detector: Arc<TypedRunnableModel>,
-    recognizer: Option<Arc<TypedRunnableModel>>,
+    detector: InferenceSession,
+    recognizer: Option<InferenceSession>,
+    kind: FaceModelKind,
 }
 
 impl FaceEngine {
     /// 只加载 YuNet。没有 SFace 时仍能做在场检测和离开计时。
-    pub fn load_detector_only() -> Result<Self, String> {
-        let detector = tract_onnx::onnx()
-            .model_for_read(&mut &YUNET[..])
-            .map_err(|e| format!("加载人脸检测模型失败：{e}"))?
-            .into_optimized()
-            .map_err(|e| format!("优化人脸检测模型失败：{e}"))?
-            .into_runnable()
-            .map_err(|e| format!("准备人脸检测模型失败：{e}"))?;
+    pub fn load_detector_only(kind: FaceModelKind) -> Result<Self, String> {
+        let detector = InferenceSession::from_static(YUNET, "人脸检测模型")?;
         Ok(Self {
             detector,
             recognizer: None,
+            kind,
         })
     }
 
-    pub fn load() -> Result<Self, String> {
-        let mut engine = Self::load_detector_only()?;
+    pub fn load(kind: FaceModelKind) -> Result<Self, String> {
+        let mut engine = Self::load_detector_only(kind)?;
         engine.ensure_recognizer()?;
         Ok(engine)
     }
@@ -275,32 +443,65 @@ impl FaceEngine {
         self.recognizer.is_some()
     }
 
-    /// 从本地缓存加载 SFace。模型不存在时返回可读错误，不触发网络请求。
+    pub fn model_kind(&self) -> FaceModelKind {
+        self.kind
+    }
+
+    /// 从本地缓存加载当前特征模型。模型不存在时返回可读错误，不触发网络请求。
     pub fn ensure_recognizer(&mut self) -> Result<(), String> {
         if self.recognizer.is_some() {
             return Ok(());
         }
-        let path = crate::sense::model::resolve().ok_or_else(|| {
+        let path = crate::sense::model::resolve(self.kind).ok_or_else(|| {
             format!(
-                "人脸识别模型尚未下载（约 {:.0} MB）",
-                crate::sense::model::SIZE as f64 / 1_048_576.0
+                "{} 模型尚未下载（约 {:.0} MB）",
+                self.kind.label(),
+                self.kind.approx_mb()
             )
         })?;
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("读取人脸特征模型失败：{e}"))?;
-        let recognizer = tract_onnx::onnx()
-            .model_for_read(&mut &bytes[..])
-            .map_err(|e| format!("加载人脸特征模型失败：{e}"))?
-            .into_optimized()
-            .map_err(|e| format!("优化人脸特征模型失败：{e}"))?
-            .into_runnable()
-            .map_err(|e| format!("准备人脸特征模型失败：{e}"))?;
+        let recognizer = InferenceSession::from_file(&path, "人脸特征模型")?;
         self.recognizer = Some(recognizer);
         Ok(())
     }
 
+    /// 当前实际使用的计算后端。检测与特征模型任一回退 CPU 都按 CPU 展示，
+    /// 避免把「检测在 GPU、比对却在 CPU」误报成完整 GPU 加速。
+    pub fn compute_backend(&self) -> ComputeBackend {
+        match self.recognizer.as_ref() {
+            Some(recognizer)
+                if recognizer.backend() == ComputeBackend::Cpu
+                    || self.detector.backend() == ComputeBackend::Cpu =>
+            {
+                ComputeBackend::Cpu
+            }
+            _ => self.detector.backend(),
+        }
+    }
+
+    pub fn backend_fallback_reason(&self) -> Option<&str> {
+        self.recognizer
+            .as_ref()
+            .and_then(InferenceSession::fallback_reason)
+            .or_else(|| self.detector.fallback_reason())
+    }
+
+    /// 给 UI 的简短说明，例如 `DirectML GPU` 或
+    /// `CPU（DirectML 不可用，已自动回退）`。
+    pub fn backend_summary(&self) -> String {
+        match self.compute_backend() {
+            ComputeBackend::DirectMl => "DirectML GPU（NVIDIA / AMD / Intel）".to_string(),
+            ComputeBackend::Cpu => {
+                if self.backend_fallback_reason().is_some() {
+                    "CPU（DirectML 不可用，已自动回退）".to_string()
+                } else {
+                    "CPU".to_string()
+                }
+            }
+        }
+    }
+
     /// 检测画面中的所有人脸，按置信度降序，最多返回 10 张。
-    pub fn detect(&self, frame: &RgbImage) -> Result<Vec<FaceDetection>, String> {
+    pub fn detect(&mut self, frame: &RgbImage) -> Result<Vec<FaceDetection>, String> {
         let (fw, fh) = frame.dimensions();
         if fw == 0 || fh == 0 {
             return Ok(Vec::new());
@@ -326,11 +527,9 @@ impl FaceEngine {
                 input[2 * DET_SIZE * DET_SIZE + idx] = p[0] as f32;
             }
         }
-        let tensor =
-            Tensor::from_shape(&[1, 3, DET_SIZE, DET_SIZE], &input).map_err(|e| e.to_string())?;
         let outputs = self
             .detector
-            .run(tvec!(tensor.into()))
+            .run(&input, [1, 3, DET_SIZE, DET_SIZE])
             .map_err(|e| format!("人脸检测推理失败：{e}"))?;
         if outputs.len() < 12 {
             return Err("人脸检测模型输出不完整".to_string());
@@ -340,17 +539,17 @@ impl FaceEngine {
         for (level, stride) in DET_STRIDES.iter().copied().enumerate() {
             let cols = DET_SIZE / stride;
             let rows = DET_SIZE / stride;
-            let cls = tensor_slice(&outputs[level])?;
-            let obj = tensor_slice(&outputs[level + 3])?;
-            let bbox = tensor_slice(&outputs[level + 6])?;
-            let kps = tensor_slice(&outputs[level + 9])?;
+            let cls = &outputs[level];
+            let obj = &outputs[level + 3];
+            let bbox = &outputs[level + 6];
+            let kps = &outputs[level + 9];
             for r in 0..rows {
                 for c in 0..cols {
                     let idx = r * cols + c;
                     let cls_score = cls.get(idx).copied().unwrap_or(0.0).clamp(0.0, 1.0);
                     let obj_score = obj.get(idx).copied().unwrap_or(0.0).clamp(0.0, 1.0);
                     let score = (cls_score * obj_score).sqrt();
-                    if score < 0.75 {
+                    if score < DETECT_SCORE {
                         continue;
                     }
                     let b = &bbox[idx * 4..idx * 4 + 4];
@@ -391,9 +590,9 @@ impl FaceEngine {
         Ok(nms(raw, 0.3, 10))
     }
 
-    /// 用 5 个关键点做人脸对齐，再提取 128 维归一化特征。
+    /// 用 5 个关键点做人脸对齐，再提取当前模型维度的归一化特征。
     pub fn embed(
-        &self,
+        &mut self,
         frame: &RgbImage,
         detection: &FaceDetection,
     ) -> Result<(Vec<f32>, RgbImage), String> {
@@ -404,19 +603,24 @@ impl FaceEngine {
             data[ALIGN_SIZE * ALIGN_SIZE + i] = pixel[1] as f32;
             data[2 * ALIGN_SIZE * ALIGN_SIZE + i] = pixel[2] as f32;
         }
-        let tensor = Tensor::from_shape(&[1, 3, ALIGN_SIZE, ALIGN_SIZE], &data)
-            .map_err(|e| e.to_string())?;
         let recognizer = self
             .recognizer
-            .as_ref()
+            .as_mut()
             .ok_or("人脸识别模型尚未下载，无法提取特征")?;
         let outputs = recognizer
-            .run(tvec!(tensor.into()))
+            .run(&data, [1, 3, ALIGN_SIZE, ALIGN_SIZE])
             .map_err(|e| format!("人脸特征推理失败：{e}"))?;
-        let values = tensor_slice(outputs.first().ok_or("人脸特征模型无输出")?)?;
-        let mut embedding = values;
-        if embedding.len() != EMBED_SIZE {
-            return Err(format!("人脸特征维度异常：{}", embedding.len()));
+        let mut embedding = outputs
+            .into_iter()
+            .next()
+            .ok_or("人脸特征模型无输出")?;
+        if embedding.len() != self.kind.embed_dim() {
+            return Err(format!(
+                "人脸特征维度异常：{}（{} 应为 {}）",
+                embedding.len(),
+                self.kind.label(),
+                self.kind.embed_dim()
+            ));
         }
         normalize(&mut embedding);
         Ok((embedding, aligned))
@@ -452,6 +656,68 @@ pub fn iou(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> f32 {
     }
 }
 
+/// 归一化框转像素尺寸。
+pub fn bbox_px(
+    bbox: (f32, f32, f32, f32),
+    width: u32,
+    height: u32,
+) -> (f32, f32, f32, f32) {
+    (
+        bbox.0 * width as f32,
+        bbox.1 * height as f32,
+        bbox.2 * width as f32,
+        bbox.3 * height as f32,
+    )
+}
+
+/// 原图人脸区域的拉普拉斯方差。数值越低越模糊，用于录入时拒绝运动模糊帧。
+pub fn region_sharpness(frame: &RgbImage, bbox: (f32, f32, f32, f32)) -> f32 {
+    let (fw, fh) = frame.dimensions();
+    if fw < 3 || fh < 3 {
+        return 0.0;
+    }
+    let (mut x1, mut y1, mut x2, mut y2) = bbox_px(bbox, fw, fh);
+    let pad_x = (x2 - x1) * 0.08;
+    let pad_y = (y2 - y1) * 0.08;
+    x1 = (x1 - pad_x).floor().clamp(0.0, fw as f32 - 2.0);
+    y1 = (y1 - pad_y).floor().clamp(0.0, fh as f32 - 2.0);
+    x2 = (x2 + pad_x).ceil().clamp(x1 + 1.0, fw as f32);
+    y2 = (y2 + pad_y).ceil().clamp(y1 + 1.0, fh as f32);
+    let w = (x2 - x1) as usize;
+    let h = (y2 - y1) as usize;
+    if w < 3 || h < 3 {
+        return 0.0;
+    }
+    let mut gray = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let p = frame.get_pixel(x1 as u32 + x as u32, y1 as u32 + y as u32);
+            gray[y * w + x] = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+        }
+    }
+    let mut sum = 0.0;
+    let mut sum_sq = 0.0;
+    let mut count = 0.0;
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let idx = y * w + x;
+            let lap = 4.0 * gray[idx]
+                - gray[idx - 1]
+                - gray[idx + 1]
+                - gray[idx - w]
+                - gray[idx + w];
+            sum += lap;
+            sum_sq += lap * lap;
+            count += 1.0;
+        }
+    }
+    if count <= 0.0 {
+        return 0.0;
+    }
+    let mean = sum / count;
+    (sum_sq / count - mean * mean).max(0.0)
+}
+
 /// 余弦相似度。输入会先归一化，空向量按 0 处理。
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() {
@@ -473,15 +739,15 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// 平均多张样本并重新归一化；失败返回错误。
-pub fn average_embeddings(samples: &[Vec<f32>]) -> Result<Vec<f32>, String> {
+pub fn average_embeddings(samples: &[Vec<f32>], dim: usize) -> Result<Vec<f32>, String> {
     let valid: Vec<&Vec<f32>> = samples
         .iter()
-        .filter(|e| e.len() == EMBED_SIZE && e.iter().all(|v| v.is_finite()))
+        .filter(|e| e.len() == dim && e.iter().all(|v| v.is_finite()))
         .collect();
     if valid.is_empty() {
         return Err("没有有效的人脸样本".to_string());
     }
-    let mut avg = vec![0f32; EMBED_SIZE];
+    let mut avg = vec![0f32; dim];
     for e in &valid {
         for (i, v) in e.iter().enumerate() {
             avg[i] += *v;
@@ -501,15 +767,6 @@ fn normalize(v: &mut [f32]) {
             *x /= norm;
         }
     }
-}
-
-fn tensor_slice(t: &TValue) -> Result<Vec<f32>, String> {
-    let view = t
-        .to_plain_array_view::<f32>()
-        .map_err(|e| format!("读取模型输出失败：{e}"))?;
-    view.as_slice()
-        .map(<[f32]>::to_vec)
-        .ok_or_else(|| "模型输出不是连续内存".to_string())
 }
 
 fn stable_hash(bytes: &[u8]) -> u64 {
@@ -633,22 +890,16 @@ pub fn list_cameras() -> Vec<CameraChoice> {
 }
 
 /// 训练/匹配只依赖本地数据；不把模型实例暴露给 UI。
-pub fn embed_size() -> usize {
-    EMBED_SIZE
+pub fn embed_size(kind: FaceModelKind) -> usize {
+    kind.embed_dim()
 }
 
-static FACE_ENGINE: OnceLock<Result<(), String>> = OnceLock::new();
-
 /// 做一次最小自检，供“重新检测”按钮快速反馈模型是否可用。
-pub fn selftest() -> Result<(), String> {
-    FACE_ENGINE
-        .get_or_init(|| {
-            let engine = FaceEngine::load()?;
-            let img = RgbImage::from_pixel(8, 8, Rgb([0, 0, 0]));
-            let _ = engine.detect(&img)?;
-            Ok(())
-        })
-        .clone()
+pub fn selftest(kind: FaceModelKind) -> Result<(), String> {
+    let mut engine = FaceEngine::load(kind)?;
+    let img = RgbImage::from_pixel(8, 8, Rgb([0, 0, 0]));
+    let _ = engine.detect(&img)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -683,26 +934,80 @@ mod tests {
         assert!((cosine(&a, &[-1.0, -2.0, -3.0]) + 1.0).abs() < 1e-6);
     }
 
+    fn posed(yaw: f32, pitch: f32) -> FaceDetection {
+        // 标准 112×112 五点：眼睛在 y=51，鼻尖在 y=72，嘴角在 y=92。
+        let eye_y = 51.0;
+        let mouth_y = 92.0;
+        let eye_gap = 35.0;
+        let nose_y = eye_y + (mouth_y - eye_y) * pitch;
+        FaceDetection {
+            bbox: (0.2, 0.1, 0.8, 0.9),
+            landmarks: [
+                [36.0, eye_y],
+                [36.0 + eye_gap, eye_y],
+                [36.0 + eye_gap * 0.5 + yaw * eye_gap, nose_y],
+                [42.0, mouth_y],
+                [42.0 + 30.0, mouth_y],
+            ],
+            score: 0.95,
+        }
+    }
+
+    #[test]
+    fn pose_estimate_tracks_yaw_and_pitch() {
+        let front = estimate_pose(&posed(0.0, 0.55));
+        assert!(front.yaw.abs() < 1e-6);
+        assert!((front.pitch - 0.55).abs() < 1e-6);
+        assert!(pose_matches(FacePose::Front, front, None));
+
+        let left = estimate_pose(&posed(-0.30, 0.55));
+        let right = estimate_pose(&posed(0.30, 0.55));
+        assert!(pose_matches(FacePose::Left, left, Some(front)));
+        assert!(!pose_matches(FacePose::Left, right, Some(front)));
+        assert!(pose_matches(FacePose::Right, right, Some(front)));
+
+        let up = estimate_pose(&posed(0.0, 0.42));
+        let down = estimate_pose(&posed(0.0, 0.70));
+        assert!(pose_matches(FacePose::Up, up, Some(front)));
+        assert!(!pose_matches(FacePose::Up, down, Some(front)));
+        assert!(pose_matches(FacePose::Down, down, Some(front)));
+    }
+
+    #[test]
+    fn sharpness_drops_for_blurred_region() {
+        let mut sharp = RgbImage::new(120, 120);
+        for (x, y, px) in sharp.enumerate_pixels_mut() {
+            let v = if (x / 6 + y / 6) % 2 == 0 { 240 } else { 30 };
+            *px = Rgb([v, v, v]);
+        }
+        let blurry = image::imageops::blur(&sharp, 5.0);
+        let box_ = (0.0, 0.0, 1.0, 1.0);
+        assert!(region_sharpness(&sharp, box_) > region_sharpness(&blurry, box_));
+    }
+
     #[test]
     fn store_matches_and_saves_roundtrip() {
         let dir = std::env::temp_dir().join(format!("wp_face_store_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("gallery.json");
         let mut store = FaceStore::default();
-        let mut emb = vec![0f32; EMBED_SIZE];
+        let mut emb = vec![0f32; FaceModelKind::Sface128.embed_dim()];
         emb[0] = 1.0;
         let img = RgbImage::from_pixel(112, 112, Rgb([120, 100, 90]));
         // 缩略图固定写到真实配置目录，避免测试改变用户配置库；这里只测 JSON。
         store.faces.push(FaceProfile {
             name: "测试用户".into(),
             embeddings: vec![emb.clone()],
+            model: FaceModelKind::Sface128,
             thumbnail: None,
             created_ms: 1,
             updated_ms: 1,
         });
         store.save_to(&path).unwrap();
         let back = FaceStore::load_from(&path);
-        let hit = back.match_embedding(&emb, 0.5).expect("same face");
+        let hit = back
+            .match_embedding(&emb, FaceModelKind::Sface128, 0.5)
+            .expect("same face");
         assert_eq!(hit.name, "测试用户");
         assert!(hit.similarity > 0.99);
         let _ = img;
@@ -711,17 +1016,66 @@ mod tests {
 
     #[test]
     fn average_normalizes() {
-        let mut a = vec![0.0; EMBED_SIZE];
-        let mut b = vec![0.0; EMBED_SIZE];
+        let dim = FaceModelKind::Sface128.embed_dim();
+        let mut a = vec![0.0; dim];
+        let mut b = vec![0.0; dim];
         a[0] = 2.0;
         b[0] = 1.0;
-        let avg = average_embeddings(&[a, b]).unwrap();
+        let avg = average_embeddings(&[a, b], dim).unwrap();
         assert!((avg[0] - 1.0).abs() < 1e-6);
     }
 
     #[test]
+    fn profiles_are_isolated_by_model() {
+        let mut store = FaceStore::default();
+        let mut sface = vec![0.0; FaceModelKind::Sface128.embed_dim()];
+        sface[0] = 1.0;
+        store.faces.push(FaceProfile {
+            name: "旧模型用户".into(),
+            embeddings: vec![sface],
+            model: FaceModelKind::Sface128,
+            thumbnail: None,
+            created_ms: 1,
+            updated_ms: 1,
+        });
+        let mut arc = vec![0.0; FaceModelKind::ArcFace512.embed_dim()];
+        arc[0] = 1.0;
+        assert!(
+            store
+                .best_candidate(&arc, FaceModelKind::ArcFace512)
+                .is_none(),
+            "512-d query must not compare with 128-d profiles"
+        );
+        assert!(!store.has_model(FaceModelKind::ArcFace512));
+        assert_eq!(store.faces_for(FaceModelKind::Sface128).len(), 1);
+    }
+
+    #[test]
+    fn same_name_can_keep_profiles_for_both_models() {
+        let mut store = FaceStore::default();
+        for model in FaceModelKind::ALL {
+            let mut embedding = vec![0.0; model.embed_dim()];
+            embedding[0] = 1.0;
+            store.faces.push(FaceProfile {
+                name: "双模型用户".into(),
+                embeddings: vec![embedding],
+                model,
+                thumbnail: None,
+                created_ms: 1,
+                updated_ms: 1,
+            });
+        }
+        assert!(store.get_for("双模型用户", FaceModelKind::Sface128).is_some());
+        assert!(store.get_for("双模型用户", FaceModelKind::ArcFace512).is_some());
+        assert!(store.remove("双模型用户", FaceModelKind::Sface128));
+        assert!(!store.has_model(FaceModelKind::Sface128));
+        assert!(store.has_model(FaceModelKind::ArcFace512));
+    }
+
+    #[test]
     fn embedded_models_load_and_run() {
-        let engine = FaceEngine::load().expect("embedded YuNet + SFace should load");
+        let mut engine =
+            FaceEngine::load(FaceModelKind::Sface128).expect("embedded YuNet + SFace should load");
         let blank = RgbImage::from_pixel(64, 48, Rgb([24, 24, 24]));
         assert!(engine.detect(&blank).unwrap().is_empty());
     }
@@ -733,11 +1087,18 @@ mod tests {
         let img = image::open(&path)
             .expect("open test image")
             .to_rgb8();
-        let engine = FaceEngine::load().expect("models load");
+        let mut engine = FaceEngine::load(FaceModelKind::Sface128).expect("models load");
         let faces = engine.detect(&img).expect("detect");
         assert!(!faces.is_empty(), "no face detected in {path}");
+        println!(
+            "detections={} score={:.3} pose={:?} sharpness={:.1}",
+            faces.len(),
+            faces[0].score,
+            estimate_pose(&faces[0]),
+            region_sharpness(&img, faces[0].bbox)
+        );
         let (embedding, thumb) = engine.embed(&img, &faces[0]).expect("embed");
-        assert_eq!(embedding.len(), EMBED_SIZE);
+        assert_eq!(embedding.len(), FaceModelKind::Sface128.embed_dim());
         assert_eq!(thumb.dimensions(), (ALIGN_SIZE as u32, ALIGN_SIZE as u32));
     }
 }

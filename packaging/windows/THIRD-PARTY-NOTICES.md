@@ -61,9 +61,53 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## ONNX Runtime 与 DirectML
+
+Windows 版的人脸检测与特征提取优先使用 **ONNX Runtime** 的 **DirectML
+Execution Provider**，以兼容 NVIDIA / AMD / Intel 的 DirectX 12 GPU。DirectML
+不可用时自动回退纯 Rust `tract-onnx` CPU。
+
+- **ONNX Runtime 1.22.x**：MIT License，Copyright (c) Microsoft Corporation。
+  上游：<https://github.com/microsoft/onnxruntime>。
+- **DirectML**（`DirectML.dll`）：Microsoft DirectML 运行时，随安装包 / 便携包
+  分发用于 GPU 推理；使用受 Microsoft DirectML 许可条款约束。
+  上游与许可：<https://github.com/microsoft/DirectML>。
+- **ort** Rust 绑定：MIT OR Apache-2.0，
+  <https://github.com/pykeio/ort>。
+- **Microsoft Visual C++ 2015–2022 运行库**（`msvcp140.dll` /
+  `vcruntime140.dll` / `vcruntime140_1.dll`）：按 Microsoft Visual Studio
+  可再发行组件许可随应用本地部署。
+
+ONNX Runtime MIT 许可正文：
+
+```text
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## 人脸识别模型
 
-智能感知功能内嵌以下 OpenCV Zoo 模型，由纯 Rust `tract-onnx` 执行：
+智能感知功能内嵌以下 OpenCV Zoo 模型，由 ONNX Runtime DirectML 或
+`tract-onnx` 在本机执行：
 
 - **YuNet 人脸检测模型**：`face_detection_yunet_2023mar.onnx`
   - 上游：<https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet>

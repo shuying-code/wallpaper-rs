@@ -16,7 +16,7 @@ pub fn ui(ctx: &mut SenseCtx, ui: &mut egui::Ui) {
             ui,
             "智能感知",
             if ctx.view.camera_live {
-                "定时验证 · 人走锁屏 · 人回自动解锁"
+                "实时多脸巡检 · 人走锁屏 · 人回自动解锁"
             } else if cam_failed {
                 "没有摄像头时不进行智能感知"
             } else {
@@ -192,12 +192,19 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
 fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
     if ctx.view.camera_live {
         let mut lines = vec![
-            "画面本地处理、不上传；身份按间隔验证，不是实时比对。".to_string(),
+            format!("推理后端：{}", ctx.view.compute_backend),
+            "画面本地处理、不上传；约每秒巡检多张人脸，解锁需主身份持续命中。".to_string(),
             format!(
                 "连续验证失败 {}/{} 次后立即锁屏；验证成功或手动解锁后重新计数。",
                 ctx.view.verify_failures, ctx.cfg.verify_fail_limit
             ),
         ];
+        if ctx.view.unknown_faces > 0 {
+            lines.push(format!(
+                "画面中有 {} 张未授权人脸；确认后将立即锁定。",
+                ctx.view.unknown_faces
+            ));
+        }
         if let Some(cam) = &ctx.view.camera {
             lines.push(format!("状态：{cam}"));
         }
@@ -505,6 +512,13 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                     } else {
                         "摄像头正在连接或等待首帧；出帧前不进行离开判定".to_string()
                     }
+                } else if ctx.view.unknown_faces > 0 {
+                    format!(
+                        "画面中 {} 人：已识别 {} 人，未授权 {} 人 · 正在确认",
+                        ctx.view.face_count.max(1),
+                        ctx.view.known_faces,
+                        ctx.view.unknown_faces
+                    )
                 } else if let Some(face) = st.face.as_ref().filter(|f| f.verified) {
                     if face.enrolled {
                         format!(
@@ -525,10 +539,10 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                     }
                 } else if st.face.is_some() {
                     format!(
-                        "画面中有人脸 · 等待下次定时验证{}",
+                        "画面中有人脸 · 实时核对身份中{}",
                         ctx.view
                             .next_verify_in
-                            .map(|d| format!("（{} 后）", fmt_short(d)))
+                            .map(|d| format!("（下次定时验证 {} 后）", fmt_short(d)))
                             .unwrap_or_default()
                     )
                 } else {

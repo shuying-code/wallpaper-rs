@@ -138,7 +138,11 @@ impl Tray {
                                     // 调用 spawn
                                     // Kill sibling instances first, then ourselves.
                                     crate::instances::terminate_other_instances(); // 调用 terminate_other_instances
-                                    std::thread::sleep(std::time::Duration::from_millis(2500)); // 调用 sleep
+
+                                    // 给 UI 线程足够时间走 hard_exit（停摄像头最多等 1.5 秒，
+                                    // 还原虚化壁纸最多再等 5 秒，动态壁纸停止也可能等待数秒）；
+                                    // 若界面卡死也不要让托盘「退出」永远没反应。
+                                    std::thread::sleep(std::time::Duration::from_secs(10));
                                     std::process::exit(0); // 调用 exit
                                 }); // 语句
                             } // 块结束

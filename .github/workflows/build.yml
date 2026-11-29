@@ -72,12 +72,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build (release)
         run: cargo build --release
+      - name: Stage native runtime DLLs
+        shell: pwsh
+        run: |
+          # ORT 静态库仍依赖 VC++ 运行库。便携包 / 安装器按应用本地方式
+          # 附带运行库，避免用户机器未装 VC++ 2015-2022 Redistributable 时
+          # 程序在加载阶段直接失败。
+          Copy-Item "$env:WINDIR/System32/msvcp140.dll" target/release/
+          Copy-Item "$env:WINDIR/System32/vcruntime140.dll" target/release/
+          Copy-Item "$env:WINDIR/System32/vcruntime140_1.dll" target/release/
       - name: Package (portable zip)
         shell: pwsh
         run: |
           $pkg = "dist/wallpaper-rs-windows-x64"
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           Copy-Item target/release/wallpaper-rs.exe "$pkg/wallpaper-rs.exe"
+          # ONNX Runtime DirectML 优先调用 NVIDIA / AMD / Intel 的 DX12 GPU；
+          # 随包附带运行库，老系统缺少系统级 DirectML.dll 时仍可启动。
+          Copy-Item target/release/DirectML.dll "$pkg/DirectML.dll"
+          Copy-Item target/release/msvcp140.dll "$pkg/msvcp140.dll"
+          Copy-Item target/release/vcruntime140.dll "$pkg/vcruntime140.dll"
+          Copy-Item target/release/vcruntime140_1.dll "$pkg/vcruntime140_1.dll"
           Copy-Item README.md "$pkg/README.md"
           Copy-Item packaging/windows/THIRD-PARTY-NOTICES.md "$pkg/"
           Copy-Item packaging/windows/FACE-MODEL-README.txt "$pkg/"
@@ -100,8 +115,8 @@ jobs:
       - name: Single-file exe (轻量：运行时按需下载 mpv)
         shell: pwsh
         run: |
-          # 单文件发行版不再内嵌 mpv（体积从 ~52 MB 降到 ~5 MB）：
-          # 首次使用动态壁纸 / 锁屏时按需把 mpv 下载到用户缓存目录。
+          # 单文件发行版不内嵌 mpv；首次使用动态壁纸 / 锁屏时按需下载。
+          # 该 EXE 内含静态 ONNX Runtime，DirectML / VC++ 运行库由系统提供。
           Copy-Item target/release/wallpaper-rs.exe dist/wallpaper-rs-windows-x64.exe -Force
       - name: Package (offline face model)
         shell: pwsh

@@ -414,24 +414,46 @@ pub fn report_error(source: &str, msg: &str) {
     report_event("error", &summary, &detail, false);
 }
 
-/// 用户主动触发的上报（设置页按钮）：不参与去重，总能上报一次。
+/// 用户主动触发的上报（设置页 / 关于页按钮）：不参与去重，总能上报一次。
 pub fn report_manual() {
+    report_manual_with_text("");
+}
+
+/// 带用户描述的手动反馈：描述会单独作为 Markdown 段落写进 Issue 正文。
+///
+/// 与 [`report_manual`] 一样不参与去重；有内置 / 用户 Token 时直接调用 API
+/// 建 Issue，否则回退到「预填好标题和正文的 GitHub 新建 Issue 页面」。
+pub fn report_manual_with_text(user_text: &str) {
+    let user_text = user_text.trim();
     let scene = rep().scene.lock().map(|g| g.clone()).unwrap_or_default();
-    let summary = if scene.is_empty() {
-        "用户反馈".to_string()
+    let first_line = user_text.lines().next().unwrap_or("").trim();
+    let summary = if first_line.is_empty() {
+        if scene.is_empty() {
+            "用户反馈".to_string()
+        } else {
+            format!("用户反馈（{scene}）")
+        }
+    } else if scene.is_empty() {
+        format!("用户反馈：{}", truncate(first_line, 100))
     } else {
-        format!("用户反馈（{scene}）")
+        format!("用户反馈（{scene}）：{}", truncate(first_line, 100))
     };
-    let detail = "用户主动触发的问题上报。";
+    let detail = if user_text.is_empty() {
+        "用户主动触发的问题上报（未填写描述）。"
+    } else {
+        "用户通过「关于 → 遇到问题？」提交了文字描述。"
+    };
     note("用户主动上报");
     let threads = thread_states_text();
-    let manual_detail = if threads.is_empty() {
-        detail.to_string()
-    } else {
-        format!("{detail}\n\n线程状态：\n{threads}")
-    };
-    write_log("manual", &summary, &manual_detail);
-    let body = compose_body("manual", &summary, detail);
+    let mut log_detail = detail.to_string();
+    if !user_text.is_empty() {
+        log_detail.push_str(&format!("\n\n用户描述：\n{user_text}"));
+    }
+    if !threads.is_empty() {
+        log_detail.push_str(&format!("\n\n线程状态：\n{threads}"));
+    }
+    write_log("manual", &summary, &log_detail);
+    let body = compose_body("manual", &summary, detail, Some(user_text));
     let title = format!("[反馈] {}", truncate(&summary, 110));
     submit_spawn(title, body);
 }
@@ -527,7 +549,7 @@ fn report_event(kind: &str, summary: &str, detail: &str, blocking: bool) {
     if r.count.fetch_add(1, Ordering::Relaxed) >= MAX_REPORTS {
         return;
     }
-    let body = compose_body(kind, summary, detail);
+    let body = compose_body(kind, summary, detail, None);
     let title = format!("[自动上报] {}", truncate(summary, 110));
     if blocking {
         submit_blocking(&title, &body);
@@ -595,13 +617,21 @@ fn prefilled_url(title: &str, body: &str) -> String {
 }
 
 /// 组装 issue 正文（Markdown）。
-fn compose_body(kind: &str, summary: &str, detail: &str) -> String {
+///
+/// `feedback` 是用户在「关于」页填写的原始描述；有值时单独放在正文顶部，
+/// 避免被后面的环境 / 日志细节淹没。
+fn compose_body(kind: &str, summary: &str, detail: &str, feedback: Option<&str>) -> String {
     let scene = scene_or_unknown();
     let notes = notes_text();
     let env_block = environment();
     let tail = log_tail(LOG_TAIL_LINES);
+    let heading = if kind == "manual" {
+        "用户反馈"
+    } else {
+        "自动上报"
+    };
     let mut body = format!(
-        "### 自动上报（{kind}）\n\n\
+        "### {heading}（{kind}）\n\n\
          - **版本**：v{ver}\n\
          - **平台**：{os} / {arch}\n\
          - **时间**：{ts}\n\
@@ -619,6 +649,12 @@ fn compose_body(kind: &str, summary: &str, detail: &str) -> String {
         summary = summary,
         detail = fence(&truncate(detail, 4000)),
     );
+    if let Some(feedback) = feedback.map(str::trim).filter(|s| !s.is_empty()) {
+        body.push_str(&format!(
+            "\n### 用户描述\n\n{}\n",
+            fence(&truncate(feedback, 6000))
+        ));
+    }
     body.push_str(&format!("\n**环境**：\n```\n{env_block}\n```\n"));
     if !notes.is_empty() {
         body.push_str(&format!(
@@ -958,7 +994,7 @@ mod tests {
     fn composed_body_has_env_notes_and_detail() {
         // 函数 composed_body_has_env_notes_and_detail
         note("单测 → 正文面包屑"); // 调用 note
-        let b = compose_body("error", "摘要示例", "详情示例\n第二行"); // 变量 b
+        let b = compose_body("error", "摘要示例", "详情示例\n第二行", None); // 变量 b
         assert!(b.contains("**摘要**：摘要示例"), "{b}"); // 语句
         assert!(b.contains("详情示例"), "{b}"); // 语句
         assert!(b.contains("**环境**"), "{b}"); // 语句
@@ -966,6 +1002,19 @@ mod tests {
         assert!(b.contains("单测 → 正文面包屑"), "{b}"); // 语句
         assert!(b.contains("版本"), "{b}"); // 语句
     } // 块结束
+
+    #[test]
+    fn composed_body_includes_user_feedback() {
+        let b = compose_body(
+            "manual",
+            "用户反馈：下一页没反应",
+            "用户主动触发的问题上报。",
+            Some("在 MotionBGs 全部页点下一页没有反应\n期望：能进入第 2 页"),
+        );
+        assert!(b.contains("### 用户描述"), "{b}");
+        assert!(b.contains("MotionBGs 全部页"), "{b}");
+        assert!(b.contains("期望：能进入第 2 页"), "{b}");
+    }
 
     #[test] // 语句
     fn dedup_suppresses_second_report_within_window() {

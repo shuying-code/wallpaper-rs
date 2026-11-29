@@ -38,6 +38,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "..\..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\DirectML.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\packaging\windows\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\assets\models\LICENSE-yunet.txt"; DestDir: "{app}\licenses"; DestName: "LICENSE-yunet.txt"; Flags: ignoreversion
 Source: "..\..\assets\models\LICENSE-sface.txt"; DestDir: "{app}\licenses"; DestName: "LICENSE-sface.txt"; Flags: ignoreversion

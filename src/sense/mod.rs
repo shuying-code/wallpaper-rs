@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 pub mod blur;
 pub mod camera;
 pub mod face;
+mod infer;
 pub mod model;
 pub mod stats;
 
@@ -60,6 +61,9 @@ pub struct FaceHit {
     /// 是否来自一次真正的身份验证。摄像头逐帧的「检测到人脸」只是在场判定，
     /// `verified = false`，不能覆盖上一次已验证的姓名与相似度。
     pub verified: bool,
+    /// 是否确认存在未授权人脸。只有它才会触发陌生人锁屏；单纯的“这次没认出来”
+    /// （例如离得太远、背光）只算验证失败，不把本人永久标成陌生人。
+    pub intruder: bool,
 }
 
 /// 喂给状态机的事件。
@@ -189,18 +193,30 @@ impl SenseEngine {
                 if hit.verified || self.face.is_none() {
                     self.face = Some(hit.clone());
                 }
-                if !hit.authorized {
+                if hit.intruder {
                     if cfg.stranger_lock && self.presence != Presence::Stranger {
+                        let was_locked = self.presence == Presence::Locked;
                         self.presence = Presence::Stranger;
                         self.stranger_latched = true;
                         self.countdown_deadline = None;
                         self.confirm_deadline = None;
                         self.unlock_since = None;
-                        out.push(SenseEffect::Lock);
+                        if !was_locked {
+                            out.push(SenseEffect::Lock);
+                        }
                         out.push(SenseEffect::Log(format!(
                             "检测到陌生人脸（{}），已立即锁定",
                             hit.name
                         )));
+                    }
+                    return out;
+                }
+                if !hit.authorized {
+                    // 只是本次没匹配上（距离、角度、光照），保持原在场状态；
+                    // 定时验证失败次数由 UI 侧单独累计，避免误锁本人。
+                    if self.presence == Presence::Locked {
+                        // 连续验证被打断：下一帧必须重新累计保持时间。
+                        self.unlock_since = None;
                     }
                     return out;
                 }
@@ -499,20 +515,35 @@ pub fn run_lock_action(action: LockAction) -> Result<(), String> {
     }
 }
 
-/// 唤醒显示器 + 轻微移动光标。这是务实路线上「人回自动解锁」能做的全部：
-/// 锁屏是 `LogonUI.exe` 的 secure desktop，第三方进程无法绘制、无法注入凭据。
+/// 点亮显示器并临时阻止系统休眠。
+///
+/// 刻意不模拟鼠标 / 键盘：在系统锁屏（安全桌面）下注入输入会把 Windows 登录
+/// 界面顶到前台，看起来像“解锁时突然要求验证”。应用锁屏不需要任何输入，
+/// 系统锁屏也只能由 Windows 自己验证。
 pub fn wake_screen() -> Result<(), String> {
     #[cfg(windows)]
     {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetThreadExecutionState(flags: u32) -> u32;
+        }
         #[link(name = "user32")]
         extern "system" {
-            fn mouse_event(flags: u32, dx: i32, dy: i32, data: u32, extra: usize);
+            fn SendMessageA(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
         }
-        const MOUSEEVENTF_MOVE: u32 = 0x0001;
-        // 移动 1px 再移回：足以让系统认为有输入并点亮显示器，又不干扰用户操作。
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+        const WM_SYSCOMMAND: u32 = 0x0112;
+        const SC_MONITORPOWER: usize = 0xF170;
+        const HWND_BROADCAST: isize = 0xFFFF;
         unsafe {
-            mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0);
-            mouse_event(MOUSEEVENTF_MOVE, -1, 0, 0, 0);
+            SetThreadExecutionState(
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED,
+            );
+            // -1 = 打开显示器；2 = 关闭。只做打开，绝不在这里息屏。
+            SendMessageA(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, -1);
+            SetThreadExecutionState(ES_CONTINUOUS);
         }
         Ok(())
     }
@@ -599,6 +630,7 @@ mod tests {
             authorized,
             enrolled: authorized,
             verified: true,
+            intruder: !authorized,
         }
     }
 
@@ -674,6 +706,38 @@ mod tests {
     }
 
     #[test]
+    fn failed_verification_does_not_latch_stranger() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(10);
+        let t0 = Instant::now();
+        e.step(t0, &SenseEvent::ManualLock, &c);
+        let mut failed = hit(true);
+        failed.authorized = false;
+        failed.enrolled = false;
+        failed.intruder = false;
+        let out = e.step(
+            t0 + Duration::from_secs(3),
+            &SenseEvent::Face(failed),
+            &c,
+        );
+        assert!(!out.contains(&SenseEffect::Lock));
+        assert_eq!(e.presence(), Presence::Locked);
+        assert!(!e.status(t0).stranger_latched);
+    }
+
+    #[test]
+    fn intruder_flag_locks_even_if_primary_face_is_authorized() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(10);
+        let t0 = Instant::now();
+        let mut mixed = hit(true);
+        mixed.intruder = true;
+        let out = e.step(t0, &SenseEvent::Face(mixed), &c);
+        assert!(out.contains(&SenseEffect::Lock));
+        assert_eq!(e.presence(), Presence::Stranger);
+    }
+
+    #[test]
     fn manual_lock_then_authorized_face_emits_unlock_after_hold() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
@@ -711,6 +775,40 @@ mod tests {
     }
 
     #[test]
+    fn failed_verification_restarts_unlock_hold() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(10);
+        let t0 = Instant::now();
+        e.step(t0, &SenseEvent::ManualLock, &c);
+        e.step(
+            t0 + Duration::from_secs(1),
+            &SenseEvent::Face(hit(true)),
+            &c,
+        );
+        let mut failed = hit(true);
+        failed.authorized = false;
+        failed.enrolled = false;
+        failed.intruder = false;
+        e.step(
+            t0 + Duration::from_secs(2),
+            &SenseEvent::Face(failed),
+            &c,
+        );
+        let out = e.step(
+            t0 + Duration::from_millis(2_500),
+            &SenseEvent::Face(hit(true)),
+            &c,
+        );
+        assert!(!out.contains(&SenseEffect::Unlock));
+        let out = e.step(
+            t0 + Duration::from_millis(3_600),
+            &SenseEvent::Face(hit(true)),
+            &c,
+        );
+        assert!(out.contains(&SenseEffect::Unlock));
+    }
+
+    #[test]
     fn presence_only_face_never_unlocks() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
@@ -722,6 +820,7 @@ mod tests {
             authorized: true,
             enrolled: false,
             verified: false,
+            intruder: false,
         };
         e.step(
             t0 + Duration::from_secs(3),

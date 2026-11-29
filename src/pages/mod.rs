@@ -9,6 +9,7 @@ pub mod media;
 pub mod sense;
 
 use crate::armoury::{AuraDevice, AuraHealth, AuraSnapshot, FanSnapshot, LightMode};
+use crate::sense::model::FaceModelKind;
 use crate::sense::SenseStatus;
 
 /// 页面请求 `App` 执行的动作。
@@ -33,8 +34,8 @@ pub enum PageAction {
     /// 开始录入一位本地授权人脸。
     StartFaceEnroll(String),
     CancelFaceEnroll,
-    /// 删除一位本地授权人脸。
-    DeleteFace(String),
+    /// 删除某位用户在当前特征模型下的档案。
+    DeleteFace(String, FaceModelKind),
     /// 打开 Windows 锁屏设置页。
     OpenLockSettings,
     /// 打开系统摄像头隐私授权页（Windows / macOS）。
@@ -43,6 +44,8 @@ pub enum PageAction {
     DownloadFaceModel,
     /// 导入官方离线模型包中的 .onnx 文件。
     ImportFaceModel,
+    /// 切换人脸特征模型；切换后当前模型没有档案时需要重新录入。
+    SetFaceModel(FaceModelKind),
     /// 通过 UAC 以管理员权限重启应用，用于受限硬件通道。
     RestartElevated,
 }
@@ -73,6 +76,10 @@ pub struct SenseView {
     pub preview_size: (u32, u32),
     pub preview_bbox: Option<(f32, f32, f32, f32)>,
     pub face_count: usize,
+    /// 最近一次身份巡检命中的已录入人数 / 未授权人数。
+    pub known_faces: usize,
+    pub unknown_faces: usize,
+    pub identity_scanned: bool,
     pub latency_ms: u32,
     pub fps: f32,
     /// 本地特征库（只读快照）。
@@ -87,13 +94,20 @@ pub struct SenseView {
     pub last_verify_ago: Option<std::time::Duration>,
     /// 当前解锁轮次里连续失败的定时验证次数。
     pub verify_failures: u32,
-    /// SFace 模型是否已就绪。
+    /// 当前人脸模型是否已就绪。
     pub model_ready: bool,
+    /// 当前人脸推理后端（DirectML GPU / CPU）。
+    pub compute_backend: String,
     /// 是否正在下载模型。
     pub model_downloading: bool,
     pub model_downloaded: u64,
     pub model_total: u64,
     pub model_error: Option<String>,
+    /// 当前选择的特征模型及其展示信息。
+    pub model_kind: FaceModelKind,
+    pub model_size_mb: f64,
+    /// 属于其他模型、当前不可用于匹配的档案数。
+    pub model_other_profiles: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -101,6 +115,8 @@ pub struct FaceCardView {
     pub name: String,
     pub samples: usize,
     pub thumbnail: Option<std::path::PathBuf>,
+    pub model: FaceModelKind,
+    pub current: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +124,8 @@ pub struct EnrollView {
     pub name: String,
     pub samples: usize,
     pub needed: usize,
+    pub pose: crate::sense::face::FacePose,
+    pub hint: String,
 }
 
 /// 硬件页需要的只读数据。

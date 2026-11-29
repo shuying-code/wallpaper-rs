@@ -1,6 +1,6 @@
 [package]
 name = "wallpaper-rs"
-version = "0.15.2"
+version = "0.15.3"
 edition = "2021"
 description = "Cross-platform desktop wallpaper app (Windows/macOS/Linux): fixed wallpaper or slideshow/rotation, built with Rust + egui."
 license = "MIT"
@@ -49,6 +49,15 @@ tray-icon = "0.26"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
+# 人脸检测 / 特征提取优先走 ONNX Runtime DirectML：同一 EP 覆盖 NVIDIA、
+# AMD、Intel 的 DirectX 12 显卡，无需分别接入 CUDA / ROCm / OpenVINO。
+# 初始化或建会话失败时由 `sense::infer` 自动回退到 tract CPU。
+ort = { version = "=2.0.0-rc.10", default-features = false, features = [
+    "std",
+    "download-binaries",
+    "copy-dylibs",
+    "directml",
+] }
 # 电视直播：隐藏的 WebView2 鉴权宿主运行在独立进程，避免阻塞 eframe 主循环。
 wry = "0.57.3"
 tao = "0.37.3"

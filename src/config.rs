@@ -1,6 +1,7 @@
 //! Persistent settings and cross-platform config directory.
 
 use crate::wallpaper::Fit; // 引入依赖
+use crate::sense::model::FaceModelKind;
 use serde::{Deserialize, Serialize}; // 引入依赖
 use std::collections::BTreeMap;
 use std::collections::BTreeSet; // 引入依赖
@@ -113,8 +114,8 @@ pub struct SenseCfg {
     /// 授权人脸需要连续出现多久才解除应用锁屏（秒）。
     #[serde(default = "default_unlock_hold")]
     pub unlock_hold_secs: u32,
-    /// 身份验证间隔（秒）：解锁状态下每隔这么久核对一次人脸，不做实时比对。
-    /// 手动解锁后会从当前时刻重新计时。
+    /// 身份验证间隔（秒）：解锁状态下每隔这么久完整核对一次主身份；
+    /// 期间采集线程仍会约每秒巡检多张人脸用于陌生人锁定。手动解锁后重新计时。
     #[serde(default = "default_verify_interval")]
     pub verify_interval_secs: u32,
     /// 连续多少次定时身份验证未通过后立即锁屏。
@@ -128,6 +129,12 @@ pub struct SenseCfg {
     pub stranger_snapshot: bool,
     /// 人脸相似度阈值（余弦相似度，0–1；UI 可调范围 0.30–0.80）。
     pub threshold: f32,
+    /// 当前使用的特征模型。旧配置缺省为轻量 SFace。
+    #[serde(default)]
+    pub face_model: FaceModelKind,
+    /// ArcFace 512 维的独立阈值；与 SFace 的分数分布不同，不能共用。
+    #[serde(default = "default_threshold_arcface")]
+    pub threshold_arcface: f32,
     /// 活体检测：`auto` | `ir` | `motion` | `off`。
     pub liveness: String,
     /// 预览画面是否给人脸打码。
@@ -135,6 +142,9 @@ pub struct SenseCfg {
     /// 授权人脸姓名镜像。真实特征以 `faces/gallery.json` 为唯一来源，
     /// 启动与增删时从本地人脸库同步。
     pub authorized_faces: Vec<String>,
+    /// 人脸配置版本，仅用于一次性迁移旧默认值。
+    #[serde(default)]
+    pub sense_rev: u32,
 }
 
 impl Default for SenseCfg {
@@ -156,10 +166,13 @@ impl Default for SenseCfg {
             require_pin: false,
             stranger_lock: true,
             stranger_snapshot: false,
-            threshold: 0.50,
+            threshold: 0.45,
+            face_model: FaceModelKind::Sface128,
+            threshold_arcface: 0.36,
             liveness: "auto".to_string(),
             privacy_mask: true,
             authorized_faces: Vec::new(),
+            sense_rev: 2,
         }
     }
 }
@@ -174,6 +187,34 @@ fn default_verify_interval() -> u32 {
 
 fn default_verify_fail_limit() -> u32 {
     5
+}
+
+fn default_threshold_arcface() -> f32 {
+    FaceModelKind::ArcFace512.default_threshold()
+}
+
+impl SenseCfg {
+    /// 当前模型对应的相似度阈值。
+    pub fn face_threshold(&self) -> f32 {
+        match self.face_model {
+            FaceModelKind::Sface128 => self.threshold,
+            FaceModelKind::ArcFace512 => self.threshold_arcface,
+        }
+    }
+
+    /// 写回当前模型的阈值，不影响另一个模型的设置。
+    pub fn set_face_threshold(&mut self, value: f32) {
+        let (min, max) = self.face_model.threshold_range();
+        let value = if value.is_finite() {
+            value.clamp(min, max)
+        } else {
+            self.face_model.default_threshold()
+        };
+        match self.face_model {
+            FaceModelKind::Sface128 => self.threshold = value,
+            FaceModelKind::ArcFace512 => self.threshold_arcface = value,
+        }
+    }
 }
 
 /// 灯效（Aura）配置。
@@ -592,6 +633,19 @@ fn parse_and_migrate(p: &std::path::Path) -> Option<Config> {
     } else {
         SenseCfg::default().threshold
     };
+    c.sense.threshold_arcface = if c.sense.threshold_arcface.is_finite() {
+        c.sense.threshold_arcface.clamp(0.20, 0.65)
+    } else {
+        default_threshold_arcface()
+    };
+    if c.sense.sense_rev < 2 {
+        // 旧版默认 0.50 对侧脸 / 夜间偏严，首次升级时收敛到 0.45；
+        // 用户之后主动调过的值会带上 sense_rev=2，不再被覆盖。
+        if (c.sense.threshold - 0.50).abs() < 1e-4 {
+            c.sense.threshold = 0.45;
+        }
+        c.sense.sense_rev = 2;
+    }
     c.sense.unlock_hold_secs = c.sense.unlock_hold_secs.clamp(1, 10);
     c.sense.verify_interval_secs = c.sense.verify_interval_secs.clamp(60, 3600);
     c.sense.verify_fail_limit = c.sense.verify_fail_limit.clamp(1, 20);
@@ -688,7 +742,9 @@ mod tests {
         assert_eq!(c.sense.away_secs, 30);
         assert_eq!(c.sense.verify_interval_secs, 180);
         assert_eq!(c.sense.verify_fail_limit, 5);
-        assert!((c.sense.threshold - 0.50).abs() < f32::EPSILON);
+        assert!((c.sense.threshold - 0.45).abs() < f32::EPSILON);
+        assert_eq!(c.sense.face_model, FaceModelKind::Sface128);
+        assert!((c.sense.threshold_arcface - 0.36).abs() < f32::EPSILON);
         assert_eq!(c.sense.lock_actions, vec![LockAction::Lock]);
         assert!(!c.sense.require_pin);
         assert!(c.armoury.enabled);
@@ -705,6 +761,8 @@ mod tests {
         c.sense.away_secs = 180;
         c.sense.verify_interval_secs = 300;
         c.sense.verify_fail_limit = 10;
+        c.sense.face_model = FaceModelKind::ArcFace512;
+        c.sense.threshold_arcface = 0.40;
         c.sense.lock_actions = vec![LockAction::MonitorOff, LockAction::Lock];
         c.armoury.lighting.color = "#F2557A".to_string();
         c.armoury
@@ -716,11 +774,49 @@ mod tests {
         assert_eq!(back.sense.away_secs, 180);
         assert_eq!(back.sense.verify_interval_secs, 300);
         assert_eq!(back.sense.verify_fail_limit, 10);
+        assert_eq!(back.sense.face_model, FaceModelKind::ArcFace512);
+        assert!((back.sense.threshold_arcface - 0.40).abs() < f32::EPSILON);
+        assert!((back.sense.face_threshold() - 0.40).abs() < f32::EPSILON);
         assert_eq!(back.sense.lock_actions.len(), 2);
         assert_eq!(back.armoury.lighting.color, "#F2557A");
         assert_eq!(back.armoury.fans.preset, "turbo");
         assert!(!back.armoury.lighting.device_enabled("AddressableStrip#1"));
         assert!(back.armoury.lighting.device_enabled("Mainboard_Master#0"));
+    }
+
+    #[test]
+    fn legacy_face_threshold_migrates_once() {
+        let dir = std::env::temp_dir().join(format!("wp_cfg_face_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut c = Config::default();
+        c.sense.threshold = 0.50;
+        c.sense.sense_rev = 0;
+        std::fs::write(&path, serde_json::to_string(&c).unwrap()).unwrap();
+        let migrated = parse_and_migrate(&path).expect("migrate");
+        assert!((migrated.sense.threshold - 0.45).abs() < 1e-6);
+        assert_eq!(migrated.sense.sense_rev, 2);
+
+        // 用户主动调过的 0.55 不能被“默认值迁移”覆盖。
+        c.sense.threshold = 0.55;
+        std::fs::write(&path, serde_json::to_string(&c).unwrap()).unwrap();
+        let kept = parse_and_migrate(&path).expect("migrate");
+        assert!((kept.sense.threshold - 0.55).abs() < 1e-6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_model_keeps_independent_thresholds() {
+        let mut c = SenseCfg::default();
+        c.threshold = 0.47;
+        c.threshold_arcface = 0.33;
+        assert!((c.face_threshold() - 0.47).abs() < f32::EPSILON);
+        c.face_model = FaceModelKind::ArcFace512;
+        assert!((c.face_threshold() - 0.33).abs() < f32::EPSILON);
+        c.set_face_threshold(0.90);
+        assert!((c.threshold_arcface - 0.65).abs() < f32::EPSILON);
+        c.face_model = FaceModelKind::Sface128;
+        assert!((c.face_threshold() - 0.47).abs() < f32::EPSILON);
     }
 
     #[test]
