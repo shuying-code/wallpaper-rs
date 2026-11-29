@@ -9,12 +9,11 @@ use crate::ui_kit; // v2 共享控件
 use crate::wallpaper::{self, Fit}; // 引入依赖
 use eframe::egui; // 引入依赖
 use egui::{Color32, ColorImage, RichText, Rounding, Stroke, TextureHandle, Vec2}; // 引入依赖
-use rand::Rng; // 引入依赖
 use std::collections::{BTreeSet, HashMap}; // 引入依赖
 use std::path::{Path, PathBuf}; // 引入依赖
 use std::sync::mpsc::Receiver; // 引入依赖
 use std::sync::{Arc, RwLock}; // 引入依赖
-use std::time::{Duration, Instant}; // 引入依赖
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH}; // 引入依赖
 
 const CELL_W: f32 = 176.0; // 常量 CELL_W
 const GAP: f32 = 10.0; // 常量 GAP
@@ -1422,13 +1421,9 @@ impl App {
         let cur = self.current_path(); // 变量 cur
         let next = if self.cfg.shuffle {
             // 变量 next
-            let mut k = rand::thread_rng().gen_range(0..list.len()); // 变量 k
-            if list.len() > 1 {
-                // 条件分支
-                while list.get(k) == cur.as_ref() {
-                    // 循环
-                    k = rand::thread_rng().gen_range(0..list.len()); // 语句
-                } // 块结束
+            let mut k = random_index(list.len()); // 变量 k
+            if list.len() > 1 && list.get(k) == cur.as_ref() {
+                k = (k + 1) % list.len(); // 避免随机到当前项
             } // 块结束
             k // 语句
         } else {
@@ -1480,13 +1475,9 @@ impl App {
             return; // 返回
         } // 块结束
         let cur = self.current_path(); // 变量 cur
-        let mut k = rand::thread_rng().gen_range(0..list.len()); // 变量 k
-        if list.len() > 1 {
-            // 条件分支
-            while list.get(k) == cur.as_ref() {
-                // 循环
-                k = rand::thread_rng().gen_range(0..list.len()); // 语句
-            } // 块结束
+        let mut k = random_index(list.len()); // 变量 k
+        if list.len() > 1 && list.get(k) == cur.as_ref() {
+            k = (k + 1) % list.len(); // 避免随机到当前项
         } // 块结束
         let path = list[k].clone(); // 变量 path
         #[cfg(target_os = "android")]
@@ -11806,6 +11797,24 @@ fn vscroll() -> egui::ScrollArea {
 fn is_narrow(ctx: &egui::Context) -> bool {
     let w = ctx.screen_rect().width();
     w >= COMPACT_BREAK && w < NARROW_BREAK
+}
+
+/// 轻量随机索引：随机轮播只需要避免连续重复，不需要密码学随机数，
+/// 因此用时间种子做一次整数混洗，省掉通用随机数库及其传递依赖。
+fn random_index(len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let mut x = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x as usize) % len
 }
 
 #[cfg(test)] // 语句

@@ -24,14 +24,13 @@ default = []
 [dependencies]
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
 egui = "0.29"
+# CPU 回退使用纯 Rust 推理。
 tract-onnx = "0.23"
 sha2 = "0.10"
 nokhwa = { version = "0.10", features = ["input-native"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
-rand = "0.8"
-thiserror = "2"
 url = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
 # `cookies`：在同一个 agent 内持久化站点下发的 Cookie。彼岸图网（pic.netbian.com）
@@ -51,9 +50,11 @@ tray-icon = "0.26"
 winreg = "0.52"
 # 人脸检测 / 特征提取优先走 ONNX Runtime DirectML：同一 EP 覆盖 NVIDIA、
 # AMD、Intel 的 DirectX 12 显卡，无需分别接入 CUDA / ROCm / OpenVINO。
+# `load-dynamic` 不把 ONNX Runtime 静态链进 exe；GPU 运行库作为可选包按需下载，
 # 初始化或建会话失败时由 `sense::infer` 自动回退到 tract CPU。
 ort = { version = "=2.0.0-rc.10", default-features = false, features = [
     "std",
+    "load-dynamic",
     "download-binaries",
     "copy-dylibs",
     "directml",

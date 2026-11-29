@@ -1029,12 +1029,43 @@ mod imp {
         Some(base.join("wallpaper-rs").join("mpv-runtime"))
     }
 
-    /// 之前由 [`ensure_mpv`] 下载并解压好的 mpv（若存在）。
-    fn cached_mpv() -> Option<PathBuf> {
-        let dir = mpv_cache_dir()?;
+    fn mpv_in(dir: &Path) -> Option<PathBuf> {
         [dir.join("mpv.exe"), dir.join("mpv").join("mpv.exe")]
             .into_iter()
             .find(|p| p.is_file())
+    }
+
+    fn current_tag(dir: &Path) -> Option<String> {
+        let tag = std::fs::read_to_string(dir.join("current.txt")).ok()?;
+        let tag = tag.trim();
+        (!tag.is_empty()
+            && tag.len() <= 32
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
+        .then(|| tag.to_string())
+    }
+
+    fn set_current_tag(dir: &Path, tag: &str) -> Result<(), String> {
+        let part = dir.join("current.txt.part");
+        std::fs::write(&part, tag).map_err(|e| format!("写入 mpv 版本标记失败：{e}"))?;
+        if dir.join("current.txt").exists() {
+            let _ = std::fs::remove_file(dir.join("current.txt"));
+        }
+        std::fs::rename(&part, dir.join("current.txt"))
+            .map_err(|e| format!("更新 mpv 版本标记失败：{e}"))
+    }
+
+    /// 之前由 [`ensure_mpv`] 下载并解压好的 mpv（若存在）。
+    fn cached_mpv() -> Option<PathBuf> {
+        let dir = mpv_cache_dir()?;
+        if let Some(tag) = current_tag(&dir) {
+            if let Some(p) = mpv_in(&dir.join(tag)) {
+                return Some(p);
+            }
+        }
+        // 兼容旧版直接解压到缓存根目录的布局。
+        mpv_in(&dir)
     }
 
     /// mpv 是否已就绪（本机已安装、PATH 中可用，或已下载到缓存）。
@@ -1043,80 +1074,95 @@ mod imp {
     }
 
     /// 确保有可用的 mpv：本机已安装则直接返回；否则从多个候选地址（官方直连 + 多个
-    /// GitHub 加速镜像，见 [`mpv_download_urls`]）下载便携版并解压到用户缓存目录
-    /// （`%LOCALAPPDATA%\wallpaper-rs\mpv-runtime`），不随安装包分发。
+    /// GitHub 加速镜像，见 [`mpv_download_urls`]）下载便携版并解压到版本化缓存目录
+    /// （`%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<版本>`），不随安装包分发。
+    /// 已有缓存时立即返回，并在后台检查最新发行版；新版本下载、校验、解压成功后才
+    /// 原子切换 `current.txt`，下次启动使用新版本并清理旧目录。
     ///
     /// **阻塞调用**（含网络下载与解压），应在后台线程中执行。
     pub fn ensure_mpv() -> Result<PathBuf, String> {
         if let Some(p) = find_mpv() {
+            // 仅更新「由本应用下载并管理」的缓存。用户已有系统 mpv 时直接复用，
+            // 不再为了“检查更新”额外下载一份 30 MB 的副本。
+            if cached_mpv().is_some() {
+                if let Some(root) = mpv_cache_dir() {
+                    spawn_cached_update(root);
+                }
+            }
             return Ok(p);
         }
-        let dir = mpv_cache_dir().ok_or_else(|| "无法确定 mpv 缓存目录".to_string())?;
-        std::fs::create_dir_all(&dir).map_err(|e| format!("创建 mpv 缓存目录失败：{e}"))?;
-        let archive = dir.join("mpv-download.7z");
+        let root = mpv_cache_dir().ok_or_else(|| "无法确定 mpv 缓存目录".to_string())?;
+        std::fs::create_dir_all(&root).map_err(|e| format!("创建 mpv 缓存目录失败：{e}"))?;
+        let release = resolve_mpv_release();
+        let archive = root.join(format!("mpv-download-{}.7z", std::process::id()));
         // 先并发探测各地址的响应速度，挑最快的那个下载；其余作为兜底。
-        let urls = order_by_speed(mpv_download_urls());
+        let urls = order_by_speed(mpv_download_urls(&release.url));
         download_from_any(&urls, &archive)?;
-        extract_7z(&archive, &dir)?;
+        install_mpv_release(&root, &release.tag, &archive)?;
         let _ = std::fs::remove_file(&archive);
-        // 只保留运行所需文件，删掉文档 / 安装脚本 / 更新器，省空间。
-        for junk in [
-            "doc",
-            "installer",
-            "mpv-register.bat",
-            "mpv-unregister.bat",
-            "updater.bat",
-        ] {
-            let p = dir.join(junk);
-            if p.is_dir() {
-                let _ = std::fs::remove_dir_all(&p);
-            } else {
-                let _ = std::fs::remove_file(&p);
-            }
-        }
         cached_mpv().ok_or_else(|| "下载完成但未找到 mpv.exe".to_string())
     }
 
-    /// 解析便携 mpv 的下载地址：优先 GitHub 最新发行版中的 x86_64 `.7z`（排除 `-v3-`
-    /// 变体以保证老 CPU 兼容），失败时回退到内置的固定版本地址。
-    fn resolve_mpv_url() -> String {
-        const FALLBACK: &str =
-            "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261107/mpv-x86_64-20261107-git-9028187538.7z";
-        let call =
-            ureq::get("https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest")
-                .set("User-Agent", "wallpaper-rs")
-                .timeout(std::time::Duration::from_secs(30))
-                .call();
-        if let Ok(resp) = call {
-            if let Ok(v) = resp.into_json::<serde_json::Value>() {
-                if let Some(assets) = v.get("assets").and_then(|a| a.as_array()) {
-                    for a in assets {
-                        let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                        if name.starts_with("mpv-x86_64-")
-                            && name.ends_with(".7z")
-                            && !name.contains("-v3-")
-                        {
-                            if let Some(u) = a.get("browser_download_url").and_then(|u| u.as_str())
-                            {
-                                return u.to_string();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        FALLBACK.to_string()
+    struct MpvRelease {
+        tag: String,
+        url: String,
     }
 
-    /// 国内常用的 GitHub 加速镜像前缀（均为「前缀 + 原始 GitHub 地址」形式）。
-    /// 直连 GitHub 缓慢 / 被墙时自动改用这些镜像；已按实测可用性与速度排序。
-    const GH_PROXIES: &[&str] = &[
-        "https://ghfast.top/",
-        "https://gh-proxy.com/",
-        "https://hk.gh-proxy.com/",
-        "https://ghproxy.net/",
-        "https://mirror.ghproxy.com/",
-    ];
+    /// 解析便携 mpv 的最新发行版：先并发尝试 GitHub API 直连与代理，失败时回退到
+    /// 内置的固定版本。只接受 x86_64 普通版 `.7z`，排除 `-v3-` 变体以保证老 CPU 兼容。
+    fn resolve_mpv_release() -> MpvRelease {
+        const FALLBACK_TAG: &str = "20261111";
+        const FALLBACK_URL: &str = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-x86_64-20261111-git-bcde6b93cc.7z";
+        const API: &str =
+            "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest";
+
+        let proxies = crate::mirrors::GITHUB_PROXIES;
+        let mut apis = vec![format!("{}{}", proxies[0], API), API.to_string()];
+        for prefix in proxies {
+            let url = format!("{prefix}{API}");
+            if !apis.contains(&url) {
+                apis.push(url);
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        for url in apis {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let agent = ureq::AgentBuilder::new()
+                    .user_agent(concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")))
+                    .timeout_connect(std::time::Duration::from_secs(4))
+                    .timeout_read(std::time::Duration::from_secs(8))
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build();
+                let parsed = agent
+                    .get(&url)
+                    .set("Accept", "application/vnd.github+json")
+                    .call()
+                    .ok()
+                    .and_then(|resp| resp.into_json::<serde_json::Value>().ok())
+                    .and_then(|v| {
+                        let tag = v.get("tag_name")?.as_str()?.to_string();
+                        let assets = v.get("assets")?.as_array()?;
+                        let url = assets.iter().find_map(|asset| {
+                            let name = asset.get("name")?.as_str()?;
+                            (name.starts_with("mpv-x86_64-")
+                                && name.ends_with(".7z")
+                                && !name.contains("-v3-"))
+                            .then(|| asset.get("browser_download_url")?.as_str().map(str::to_string))
+                            .flatten()
+                        })?;
+                        Some(MpvRelease { tag, url })
+                    });
+                let _ = tx.send(parsed);
+            });
+        }
+        drop(tx);
+        rx.into_iter().flatten().next().unwrap_or_else(|| MpvRelease {
+            tag: FALLBACK_TAG.to_string(),
+            url: FALLBACK_URL.to_string(),
+        })
+    }
 
     /// mpv 的候选下载地址列表：
     /// 1. 环境变量 `WALLPAPER_MPV_URL` 指定的自定义地址（若设置）；
@@ -1125,21 +1171,24 @@ mod imp {
     ///
     /// 这里只给出候选集合；实际下载前会由 [`order_by_speed`] **并发测速**，
     /// 按「最快 → 最慢」排序，优先用最快的地址下载，失败再顺次回退。
-    fn mpv_download_urls() -> Vec<String> {
+    fn mpv_download_urls(direct: &str) -> Vec<String> {
         let mut urls: Vec<String> = Vec::new();
-        if let Ok(u) = std::env::var("WALLPAPER_MPV_URL") {
-            let u = u.trim().to_string();
-            if !u.is_empty() {
-                urls.push(u);
+        for name in ["WALLPAPER_MPV_URLS", "WALLPAPER_MPV_URL"] {
+            if let Ok(list) = std::env::var(name) {
+                for url in list.split([',', ';', '\n', '\r', ' ', '\t']) {
+                    let url = url.trim();
+                    if !url.is_empty() && !urls.iter().any(|existing| existing == url) {
+                        urls.push(url.to_string());
+                    }
+                }
             }
         }
-        let direct = resolve_mpv_url();
         // 镜像前缀 + 原始地址（这些代理站点会把请求转发到 GitHub）。
-        for p in GH_PROXIES {
+        for p in crate::mirrors::GITHUB_PROXIES {
             urls.push(format!("{p}{direct}"));
         }
         // 官方直连兜底。
-        urls.push(direct);
+        urls.push(direct.to_string());
         urls
     }
 
@@ -1215,6 +1264,104 @@ mod imp {
             }
         }
         Err(format!("所有 mpv 下载地址均失败（最后错误：{last}）"))
+    }
+
+    /// 解压到独立暂存目录，确认 `mpv.exe` 存在后再整体改名到版本目录，最后原子
+    /// 更新 `current.txt`。任何一步失败都不会破坏当前正在使用的旧版本。
+    fn install_mpv_release(root: &Path, tag: &str, archive: &Path) -> Result<(), String> {
+        if tag.is_empty()
+            || tag.len() > 32
+            || !tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return Err("mpv 版本号异常，拒绝解压".to_string());
+        }
+        let stage = root.join(format!(".stage-{}-{tag}", std::process::id()));
+        if stage.exists() {
+            std::fs::remove_dir_all(&stage).map_err(|e| format!("清理暂存目录失败：{e}"))?;
+        }
+        std::fs::create_dir_all(&stage).map_err(|e| format!("创建暂存目录失败：{e}"))?;
+        extract_7z(archive, &stage)?;
+        trim_mpv_dir(&stage);
+        if mpv_in(&stage).is_none() {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err("下载的 mpv 包中未找到 mpv.exe".to_string());
+        }
+
+        let final_dir = root.join(tag);
+        if final_dir.exists() && mpv_in(&final_dir).is_some() {
+            let _ = std::fs::remove_dir_all(&stage);
+        } else {
+            if final_dir.exists() {
+                std::fs::remove_dir_all(&final_dir)
+                    .map_err(|e| format!("清理损坏的 mpv 版本目录失败：{e}"))?;
+            }
+            std::fs::rename(&stage, &final_dir)
+                .map_err(|e| format!("启用新 mpv 版本失败：{e}"))?;
+        }
+        set_current_tag(root, tag)?;
+        cleanup_old_mpv(root, tag);
+        Ok(())
+    }
+
+    fn trim_mpv_dir(dir: &Path) {
+        // 只保留运行所需文件，删掉文档 / 安装脚本 / 更新器，省空间。
+        for junk in [
+            "doc",
+            "installer",
+            "mpv-register.bat",
+            "mpv-unregister.bat",
+            "updater.bat",
+        ] {
+            let p = dir.join(junk);
+            if p.is_dir() {
+                let _ = std::fs::remove_dir_all(&p);
+            } else {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+
+    fn cleanup_old_mpv(root: &Path, current: &str) {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == current || name.starts_with(".stage-") || !entry.path().is_dir() {
+                continue;
+            }
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+
+    /// 后台检查并更新已下载的 mpv。每个进程最多触发一次；不阻塞播放，下载失败时
+    /// 继续使用旧版本。
+    fn spawn_cached_update(root: PathBuf) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let release = resolve_mpv_release();
+            if current_tag(&root)
+                .as_deref()
+                .is_some_and(|installed| installed >= release.tag.as_str())
+            {
+                return;
+            }
+            let archive = root.join(format!("mpv-update-{}.7z", std::process::id()));
+            let urls = order_by_speed(mpv_download_urls(&release.url));
+            if download_from_any(&urls, &archive).is_ok()
+                && install_mpv_release(&root, &release.tag, &archive).is_ok()
+            {
+                crate::report::note(&format!("mpv 已更新到 {}", release.tag));
+            }
+            let _ = std::fs::remove_file(&archive);
+        });
     }
 
     /// 判断文件是否为 7z 压缩包（魔数 `37 7A BC AF 27 1C`）。
@@ -1461,7 +1608,8 @@ mod imp {
         #[test]
         #[ignore]
         fn order_by_speed_smoke() {
-            let urls = mpv_download_urls();
+            let release = resolve_mpv_release();
+            let urls = mpv_download_urls(&release.url);
             for u in &urls {
                 eprintln!("probe {:>8?}  {}", probe_speed(u), u);
             }

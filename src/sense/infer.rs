@@ -3,8 +3,10 @@
 //! Windows 上优先使用 ONNX Runtime 的 DirectML Execution Provider，同一份
 //! 代码即可调用 NVIDIA / AMD / Intel 的 DirectX 12 GPU；DirectML 初始化、
 //! 建会话或首次推理失败时回退到纯 Rust 的 tract CPU，保证摄像头线程不会因
-//! 显卡驱动、虚拟机或远程桌面环境直接退出。其他平台继续使用 tract。
+//! 显卡驱动、虚拟机或远程桌面环境直接退出。其他平台继续使用 CPU。
 
+#[cfg(windows)]
+use std::time::Duration;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tract_onnx::prelude::*;
@@ -173,25 +175,34 @@ impl InferenceSession {
 }
 
 #[cfg(windows)]
-fn run_directml(
+fn run_ort(
     session: &mut ort::session::Session,
     input: &[f32],
     shape: [usize; 4],
 ) -> Result<Vec<Vec<f32>>, String> {
     let tensor = ort::value::Tensor::from_array((shape, input.to_vec().into_boxed_slice()))
-        .map_err(|e| format!("准备 DirectML 输入失败：{e}"))?;
+        .map_err(|e| format!("准备模型输入失败：{e}"))?;
     let outputs = session
         .run(ort::inputs![tensor])
-        .map_err(|e| format!("DirectML 推理失败：{e}"))?;
+        .map_err(|e| format!("模型推理失败：{e}"))?;
     outputs
         .iter()
         .map(|(_, value)| {
             value
                 .try_extract_tensor::<f32>()
                 .map(|(_, data)| data.to_vec())
-                .map_err(|e| format!("读取 DirectML 输出失败：{e}"))
+                .map_err(|e| format!("读取模型输出失败：{e}"))
         })
         .collect()
+}
+
+#[cfg(windows)]
+fn run_directml(
+    session: &mut ort::session::Session,
+    input: &[f32],
+    shape: [usize; 4],
+) -> Result<Vec<Vec<f32>>, String> {
+    run_ort(session, input, shape).map_err(|e| format!("DirectML 推理失败：{e}"))
 }
 
 fn run_tract(
@@ -218,23 +229,30 @@ fn load_tract(bytes: &[u8]) -> Result<Arc<TypedRunnableModel>, String> {
 }
 
 #[cfg(windows)]
-fn load_directml(bytes: &[u8]) -> Result<ort::session::Session, String> {
-    use ort::{
-        execution_providers::DirectMLExecutionProvider,
-        session::{builder::GraphOptimizationLevel, Session},
-    };
+fn init_ort(dylib: &Path) -> Result<(), String> {
     use std::sync::OnceLock;
 
     static ORT_ENV: OnceLock<Result<(), String>> = OnceLock::new();
     ORT_ENV
         .get_or_init(|| {
-            ort::init()
+            ort::init_from(dylib.to_string_lossy())
                 .with_name("wallpaper-rs-face")
                 .commit()
                 .map(|_| ())
                 .map_err(|e| format!("初始化 ONNX Runtime 失败：{e}"))
         })
-        .clone()?;
+        .clone()
+}
+
+#[cfg(windows)]
+fn load_directml(bytes: &[u8]) -> Result<ort::session::Session, String> {
+    use ort::{
+        execution_providers::DirectMLExecutionProvider,
+        session::{builder::GraphOptimizationLevel, Session},
+    };
+
+    let dylib = ensure_ort_gpu_runtime()?;
+    init_ort(&dylib)?;
 
     let mut builder = Session::builder().map_err(|e| format!("创建会话失败：{e}"))?;
     builder = builder
@@ -248,6 +266,424 @@ fn load_directml(bytes: &[u8]) -> Result<ort::session::Session, String> {
         .commit_from_memory(bytes)
         .map_err(|e| format!("DirectML 建会话失败：{e}"))?;
     Ok(session)
+}
+
+#[cfg(windows)]
+fn ensure_ort_gpu_runtime() -> Result<PathBuf, String> {
+    use std::sync::OnceLock;
+
+    static RUNTIME: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    RUNTIME.get_or_init(load_or_install_ort_gpu).clone()
+}
+
+#[cfg(windows)]
+fn load_or_install_ort_gpu() -> Result<PathBuf, String> {
+    if let Some(ort) = std::env::var_os("ORT_DYLIB_PATH")
+        .map(PathBuf::from)
+        .and_then(|path| load_runtime_candidate(&path))
+    {
+        return Ok(ort);
+    }
+    for dir in ort_runtime_dirs() {
+        if dir.join("onnxruntime.dll").is_file() {
+            if let Some(ort) = load_runtime_candidate(&dir.join("onnxruntime.dll")) {
+                return Ok(ort);
+            }
+        }
+    }
+    let cache = ort_cache_dir();
+    if let Some(ort) = load_runtime_candidate(&cache.join("onnxruntime.dll")) {
+        return Ok(ort);
+    }
+    download_ort_gpu_pack(&cache)?;
+    cleanup_old_ort_runtimes(&cache);
+    load_runtime_candidate(&cache.join("onnxruntime.dll")).ok_or_else(|| {
+        format!(
+            "已下载 ONNX Runtime / DirectML，但无法加载：{}",
+            cache.display()
+        )
+    })
+}
+
+/// 加载 ONNX Runtime 前先显式加载 DirectML。Windows 的依赖解析只按 exe 目录、
+/// 系统目录和 PATH 搜索，不一定包含 DLL 自身所在目录；预加载后同一模块已在进程
+/// 内，`onnxruntime.dll` 的延迟依赖可以正确解析，缓存目录也不必写进 PATH。
+#[cfg(windows)]
+fn load_runtime_candidate(ort: &Path) -> Option<PathBuf> {
+    if !ort.is_file() {
+        return None;
+    }
+    let dir = ort.parent()?;
+    preload_ort_vc_runtime(dir);
+    let local_directml = dir.join("DirectML.dll");
+    if local_directml.is_file() {
+        if load_library(local_directml.as_os_str()) {
+            return Some(ort.to_path_buf());
+        }
+        return None;
+    }
+    for directml in system_directml_paths() {
+        if directml.is_file() && load_library(directml.as_os_str()) {
+            return Some(ort.to_path_buf());
+        }
+    }
+    // 最后允许系统按普通 DLL 搜索规则找到 DirectML（例如显卡驱动附带的版本）。
+    load_library(std::ffi::OsStr::new("DirectML.dll")).then(|| ort.to_path_buf())
+}
+
+/// ONNX Runtime 的 Windows 构建依赖 MSVC 运行库。运行库包会把它们放在同一
+/// 目录；显式预加载后，即使系统没有安装 VC++ Redistributable，ORT 也能解析
+/// 这些依赖。缺失时仍交给系统搜索，不把 CPU 回退误判为致命错误。
+#[cfg(windows)]
+fn preload_ort_vc_runtime(dir: &Path) {
+    for name in [
+        "msvcp140.dll",
+        "msvcp140_1.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+    ] {
+        let path = dir.join(name);
+        if path.is_file() {
+            let _ = load_library(path.as_os_str());
+        }
+    }
+}
+
+/// 本机运行库搜索目录。发布版优先使用 exe 同目录的离线包；开发与测试时也
+/// 复用 Cargo 构建产物，避免为了跑单元测试重新联网下载几十 MB。
+#[cfg(windows)]
+fn ort_runtime_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            push_unique_path(&mut dirs, dir.to_path_buf());
+            if let Some(build_dir) = dir.parent() {
+                push_unique_path(&mut dirs, build_dir.to_path_buf());
+                if let Some(target_dir) = build_dir.parent() {
+                    push_unique_path(&mut dirs, target_dir.join("release"));
+                    push_unique_path(&mut dirs, target_dir.join("debug"));
+                    push_unique_path(&mut dirs, target_dir.join("release").join("deps"));
+                    push_unique_path(&mut dirs, target_dir.join("debug").join("deps"));
+                }
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        push_unique_path(&mut dirs, cwd.clone());
+        push_unique_path(&mut dirs, cwd.join("target").join("release"));
+        push_unique_path(&mut dirs, cwd.join("target").join("debug"));
+    }
+    #[cfg(test)]
+    {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        push_unique_path(&mut dirs, manifest.join("target").join("release"));
+        push_unique_path(&mut dirs, manifest.join("target").join("debug"));
+    }
+    dirs
+}
+
+#[cfg(windows)]
+fn push_unique_path(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !paths.iter().any(|existing| existing == &path) {
+        paths.push(path);
+    }
+}
+
+#[cfg(windows)]
+fn system_directml_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(windir) = std::env::var_os("WINDIR") {
+        let windir = PathBuf::from(windir);
+        paths.push(windir.join("System32").join("DirectML.dll"));
+        paths.push(windir.join("SysWOW64").join("DirectML.dll"));
+    }
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        let path = PathBuf::from(system_root)
+            .join("System32")
+            .join("DirectML.dll");
+        if !paths.iter().any(|existing| existing == &path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+#[cfg(windows)]
+fn load_library(path: &std::ffi::OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(name: *const u16) -> isize;
+    }
+    let wide: Vec<u16> = path.encode_wide().chain(std::iter::once(0)).collect();
+    unsafe { LoadLibraryW(wide.as_ptr()) != 0 }
+}
+
+#[cfg(windows)]
+fn ort_cache_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("wallpaper-rs")
+        .join("runtimes")
+        .join("onnxruntime-directml")
+        .join(ORT_RUNTIME_VERSION)
+}
+
+/// `ort` / `ort-sys` 编译时绑定 ONNX Runtime 1.22 C API。缓存目录带版本号，
+/// 应用升级到新的 ORT 版本时会自动下载新目录；下载成功后清理旧版本，既不会
+/// 永久复用过期运行库，也不会在 DLL 正被加载时原地覆盖。
+#[cfg(windows)]
+const ORT_RUNTIME_VERSION: &str = "1.22.0";
+
+#[cfg(windows)]
+fn cleanup_old_ort_runtimes(current: &Path) {
+    let Some(root) = current.parent() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path != current && path.is_dir() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// ONNX Runtime + DirectML 是可选 GPU 加速组件：主安装包不再内置。缺失时从应用
+/// Release 资产的多个 GitHub 加速渠道按需下载并覆盖旧缓存，全部失败只回退 CPU。
+#[cfg(windows)]
+fn download_ort_gpu_pack(dir: &Path) -> Result<(), String> {
+    const ASSET: &str = "https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-directml-runtime.zip";
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建 DirectML 缓存目录失败：{e}"))?;
+    let archive = dir.join("directml-runtime.zip");
+    let mut urls = Vec::new();
+    for name in ["WALLPAPER_DIRECTML_URLS", "WALLPAPER_DIRECTML_URL"] {
+        if let Ok(list) = std::env::var(name) {
+            for url in list.split([',', ';', '\n', '\r', ' ', '\t']) {
+                let url = url.trim();
+                if !url.is_empty() {
+                    urls.push(url.to_string());
+                }
+            }
+        }
+    }
+    for prefix in crate::mirrors::GITHUB_PROXIES {
+        urls.push(format!("{prefix}{ASSET}"));
+    }
+    urls.push(ASSET.to_string());
+    let urls = order_zip_urls(urls);
+    if urls.is_empty() {
+        return Err("DirectML 运行库没有可用下载渠道，已回退 CPU".to_string());
+    }
+
+    let mut last = String::new();
+    for url in urls {
+        match download_file(&url, &archive) {
+            Ok(()) if is_zip(&archive) => {
+                let stage = dir.join("stage");
+                let _ = std::fs::remove_dir_all(&stage);
+                std::fs::create_dir_all(&stage)
+                    .map_err(|e| format!("创建 DirectML 解压目录失败：{e}"))?;
+                if let Err(error) = extract_zip(&archive, &stage) {
+                    last = format!("{error}（{url}）");
+                    let _ = std::fs::remove_dir_all(&stage);
+                    let _ = std::fs::remove_file(&archive);
+                    continue;
+                }
+                let (Some(ort), Some(directml)) = (
+                    find_file(&stage, "onnxruntime.dll", 4),
+                    find_file(&stage, "DirectML.dll", 4),
+                ) else {
+                    last = format!("运行库包中缺少 onnxruntime.dll 或 DirectML.dll（{url}）");
+                    let _ = std::fs::remove_dir_all(&stage);
+                    continue;
+                };
+                if let Err(error) = install_runtime_file(&directml, &dir.join("DirectML.dll")) {
+                    last = format!("{error}（{url}）");
+                    let _ = std::fs::remove_dir_all(&stage);
+                    let _ = std::fs::remove_file(&archive);
+                    continue;
+                }
+                for name in [
+                    "onnxruntime_providers_shared.dll",
+                    "msvcp140.dll",
+                    "msvcp140_1.dll",
+                    "vcruntime140.dll",
+                    "vcruntime140_1.dll",
+                ] {
+                    if let Some(path) = find_file(&stage, name, 4) {
+                        let _ = install_runtime_file(&path, &dir.join(name));
+                    }
+                }
+                if let Err(error) = install_runtime_file(&ort, &dir.join("onnxruntime.dll")) {
+                    last = format!("{error}（{url}）");
+                    let _ = std::fs::remove_dir_all(&stage);
+                    let _ = std::fs::remove_file(&archive);
+                    continue;
+                }
+                let _ = std::fs::remove_dir_all(&stage);
+                let _ = std::fs::remove_file(&archive);
+                return Ok(());
+            }
+            Ok(()) => {
+                last = format!("下载内容不是有效的 zip（{url}）");
+                let _ = std::fs::remove_file(&archive);
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(format!(
+        "DirectML 运行库下载失败，已回退 CPU（最后错误：{last}）"
+    ))
+}
+
+#[cfg(windows)]
+fn install_runtime_file(src: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        let _ = std::fs::remove_file(dest);
+    }
+    std::fs::rename(src, dest)
+        .or_else(|_| std::fs::copy(src, dest).map(|_| ()))
+        .map_err(|e| format!("安装 {} 失败：{e}", dest.display()))
+}
+
+#[cfg(windows)]
+fn order_zip_urls(urls: Vec<String>) -> Vec<String> {
+    use std::io::Read;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    let (tx, rx) = mpsc::channel();
+    for (index, url) in urls.iter().enumerate() {
+        let url = url.clone();
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let agent = ureq::AgentBuilder::new()
+                .user_agent(concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")))
+                .timeout_connect(Duration::from_secs(4))
+                .timeout_read(Duration::from_secs(5))
+                .timeout(Duration::from_secs(8))
+                .build();
+            let started = Instant::now();
+            let mut sample = Vec::new();
+            let ok = agent
+                .get(&url)
+                .set("Range", "bytes=0-4095")
+                .call()
+                .ok()
+                .and_then(|resp| resp.into_reader().take(4096).read_to_end(&mut sample).ok())
+                .is_some_and(|_| sample.starts_with(&[0x50, 0x4B, 0x03, 0x04]));
+            let _ = tx.send((index, ok.then(|| started.elapsed()), url));
+        });
+    }
+    drop(tx);
+    let mut available = Vec::new();
+    let mut unavailable = Vec::new();
+    for (index, elapsed, url) in rx {
+        if let Some(elapsed) = elapsed {
+            available.push((index, elapsed, url));
+        } else {
+            unavailable.push((index, url));
+        }
+    }
+    available.sort_by_key(|(_, elapsed, _)| *elapsed);
+    unavailable.sort_by_key(|(index, _)| *index);
+    available
+        .into_iter()
+        .map(|(_, _, url)| url)
+        .chain(unavailable.into_iter().map(|(_, url)| url))
+        .collect()
+}
+
+#[cfg(windows)]
+fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    use std::io::{Read, Write};
+
+    let agent = ureq::AgentBuilder::new()
+        .user_agent(concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")))
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .timeout(Duration::from_secs(600))
+        .build();
+    let resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("下载 DirectML 运行库失败：{e}"))?;
+    let tmp = dest.with_extension("part");
+    let mut file =
+        std::fs::File::create(&tmp).map_err(|e| format!("创建运行库临时文件失败：{e}"))?;
+    let mut reader = resp.into_reader();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("下载 DirectML 运行库中断：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("写入 DirectML 运行库失败：{e}"))?;
+    }
+    file.flush().map_err(|e| format!("写入 DirectML 运行库失败：{e}"))?;
+    drop(file);
+    std::fs::rename(&tmp, dest).map_err(|e| format!("保存 DirectML 运行库失败：{e}"))
+}
+
+#[cfg(windows)]
+fn is_zip(path: &Path) -> bool {
+    use std::io::Read;
+
+    let mut buf = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut buf))
+        .map(|_| buf == [0x50, 0x4B, 0x03, 0x04])
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn extract_zip(archive: &Path, dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new("tar");
+    cmd.arg("-xf").arg(archive).arg("-C").arg(dir);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("调用系统 tar 解压 DirectML 失败：{e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("系统 tar 无法解压 DirectML 运行库包".to_string())
+    }
+}
+
+#[cfg(windows)]
+fn find_file(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+        {
+            return Some(path);
+        }
+        if path.is_dir() {
+            if let Some(found) = find_file(&path, name, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn tract_tensor_slice(t: &TValue) -> Result<Vec<f32>, String> {
@@ -320,9 +756,12 @@ mod tests {
             .collect();
         let mut cpu = InferenceSession::from_bytes_cpu(SFACE, "SFace").unwrap();
         let mut gpu = InferenceSession::from_bytes(SFACE, "SFace").unwrap();
-        if gpu.backend() != ComputeBackend::DirectMl {
-            return;
-        }
+        assert_eq!(
+            gpu.backend(),
+            ComputeBackend::DirectMl,
+            "DirectML 不可用：{:?}",
+            gpu.fallback_reason()
+        );
         let a = cpu.run(&input, [1, 3, 112, 112]).unwrap().remove(0);
         let b = gpu.run(&input, [1, 3, 112, 112]).unwrap().remove(0);
         assert_eq!(a.len(), b.len());

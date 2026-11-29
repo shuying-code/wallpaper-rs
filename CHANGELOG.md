@@ -38,8 +38,17 @@
   DirectML，同一后端兼容 NVIDIA / AMD / Intel 的 DirectX 12 显卡，无需分别
   安装 CUDA / ROCm / OpenVINO。DirectML 初始化、建会话或推理失败时自动回退
   `tract-onnx` CPU，其他平台继续使用 CPU；识别设置与实时感知页会显示当前
-  实际后端。便携包和安装器附带 `DirectML.dll` 与 VC++ 运行库；由于静态链接
-  ONNX Runtime，Windows 单文件 exe 体积会增加约 25–30 MB。
+  实际后端。ONNX Runtime 改为动态加载，不再编进 exe；首次使用 GPU 推理时
+  优先复用本机 `onnxruntime.dll`，缺失时从多个 GitHub 加速渠道按需下载
+  ONNX Runtime + DirectML 到版本化缓存目录，成功后清理旧版本，失败自动走 CPU。
+- **依赖与发行体积精简**：移除直接依赖 `rand` / `thiserror`，分别改用轻量时间
+  种子和标准库错误实现；ONNX Runtime 由静态链接改为 `load-dynamic`，Windows
+  单文件 exe 从约 33 MB 降到约 15.7 MB。mpv、GPU 运行库和人脸模型都不进主包，
+  只在实际用到时下载；已有本机组件优先复用，避免重复下载。
+- **运行时下载渠道与缓存更新**：mpv、DirectML 运行库和人脸模型共用 14 个
+  GitHub 加速渠道，下载前并发测速并自动回退；mpv 与 GPU 运行库使用版本化
+  目录，新版本完整下载、校验、解压后才原子切换，旧版本随后清理，不会破坏
+  正在使用的版本。
 - **可选 ArcFace 512 维高精度模型**：默认识别模型仍是 SFace 128 维（约 36.9 MB）；
   可在「识别设置 → 特征模型」切换到 ArcFace 512 维（约 249 MB，Apache-2.0），
   侧脸、远距离和暗光下更稳。两个模型独立缓存、按模型隔离特征库，各有独立阈值

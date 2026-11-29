@@ -3609,6 +3609,7 @@ version = "2.0.0-rc.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fa7e49bd669d32d7bc2a15ec540a527e7764aec722a45467814005725bcd721"
 dependencies = [
+ "libloading 0.8.9",
  "ndarray 0.16.1",
  "ort-sys",
  "smallvec 2.0.0-alpha.10",
@@ -5608,7 +5609,6 @@ dependencies = [
  "nokhwa",
  "objc",
  "ort",
- "rand 0.8.8",
  "raw-window-handle",
  "rfd",
  "semver",
@@ -5616,7 +5616,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tao",
- "thiserror 2.0.21",
  "tract-onnx",
  "tray-icon",
  "ureq 2.12.1",

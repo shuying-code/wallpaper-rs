@@ -68,15 +68,20 @@ Execution Provider**，以兼容 NVIDIA / AMD / Intel 的 DirectX 12 GPU。Direc
 不可用时自动回退纯 Rust `tract-onnx` CPU。
 
 - **ONNX Runtime 1.22.x**：MIT License，Copyright (c) Microsoft Corporation。
-  上游：<https://github.com/microsoft/onnxruntime>。
-- **DirectML**（`DirectML.dll`）：Microsoft DirectML 运行时，随安装包 / 便携包
-  分发用于 GPU 推理；使用受 Microsoft DirectML 许可条款约束。
-  上游与许可：<https://github.com/microsoft/DirectML>。
+  上游：<https://github.com/microsoft/onnxruntime>。主安装包不静态链接、也不
+  内置该运行库；首次使用 GPU 推理时可从本应用的 Release 运行库包按需下载，
+  缓存到 `%LOCALAPPDATA%\wallpaper-rs\runtimes\onnxruntime-directml\1.22.0`。
+- **DirectML**（`DirectML.dll`）：Microsoft DirectML 运行时，与
+  `onnxruntime.dll` 一起作为可选 GPU 运行库按需下载或离线导入；使用受
+  Microsoft DirectML 许可条款约束。上游与许可：
+  <https://github.com/microsoft/DirectML>。
 - **ort** Rust 绑定：MIT OR Apache-2.0，
   <https://github.com/pykeio/ort>。
-- **Microsoft Visual C++ 2015–2022 运行库**（`msvcp140.dll` /
-  `vcruntime140.dll` / `vcruntime140_1.dll`）：按 Microsoft Visual Studio
-  可再发行组件许可随应用本地部署。
+- **Microsoft Visual C++ 2015–2022 运行库**（`vcruntime140.dll` /
+  `vcruntime140_1.dll`）：按 Microsoft Visual Studio 可再发行组件许可随
+  便携包 / 安装器本地部署。可选 GPU 运行库包还会带上 ONNX Runtime 所需的
+  `msvcp140.dll` / `msvcp140_1.dll` / VC++ 运行库，避免未安装 VC++
+  Redistributable 的机器只能回退 CPU。
 
 ONNX Runtime MIT 许可正文：
 

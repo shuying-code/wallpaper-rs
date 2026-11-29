@@ -17,6 +17,7 @@ pub mod instances; // 模块 instances
 pub mod live; // 视频分区：央视 / 卫视直播（隐藏 WebView2 + mpv）
 pub mod livewall; // 模块 livewall
 pub mod media; // 音乐 / 视频媒体库与 mpv 播放控制
+pub mod mirrors; // 运行时依赖的公共 GitHub 加速渠道
 pub mod moewalls; // 模块 moewalls
 pub mod motionbgs; // 模块 motionbgs
 pub mod netbian; // 模块 netbian

@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use crate::mirrors::GITHUB_PROXIES;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -140,24 +141,6 @@ const ARCFACE_HF_URL: &str = "https://huggingface.co/onnxmodelzoo/arcfaceresnet1
 const ARCFACE_GITHUB_MEDIA_URL: &str = "https://media.githubusercontent.com/media/onnx/models/main/validated/vision/body_analysis/arcface/model/arcfaceresnet100-8.onnx";
 const ARCFACE_GITHUB_RAW_URL: &str = "https://raw.githubusercontent.com/onnx/models/main/validated/vision/body_analysis/arcface/model/arcfaceresnet100-8.onnx";
 const ARCFACE_GITHUB_URL: &str = "https://github.com/onnx/models/raw/main/validated/vision/body_analysis/arcface/model/arcfaceresnet100-8.onnx";
-
-/// 国内常用的 GitHub 加速前缀。这里只提供候选；下载前会并发探测实际速度。
-const GH_PROXIES: &[&str] = &[
-    "https://ghfast.top/",
-    "https://gh-proxy.com/",
-    "https://hk.gh-proxy.com/",
-    "https://ghproxy.net/",
-    "https://mirror.ghproxy.com/",
-    "https://gh.llkk.cc/",
-    "https://github.moeyy.xyz/",
-    "https://gitdl.cn/",
-    "https://ghproxy.cc/",
-    "https://gh-proxy.net/",
-    "https://ghproxy.cn/",
-    "https://gh.xxooo.cf/",
-    "https://ghp.ci/",
-    "https://ghproxy.1888866.xyz/",
-];
 
 const PROBE_BYTES: u64 = 1024 * 1024;
 
@@ -316,7 +299,7 @@ fn builtin_urls(kind: FaceModelKind) -> Vec<String> {
         FaceModelKind::Sface128 => &[SFACE_RAW_URL, SFACE_URL],
         FaceModelKind::ArcFace512 => &[ARCFACE_GITHUB_MEDIA_URL, ARCFACE_GITHUB_RAW_URL],
     };
-    for prefix in GH_PROXIES {
+    for prefix in GITHUB_PROXIES {
         for source in sources {
             push_unique(&mut urls, format!("{prefix}{source}"));
         }

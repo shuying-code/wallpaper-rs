@@ -75,10 +75,9 @@ jobs:
       - name: Stage native runtime DLLs
         shell: pwsh
         run: |
-          # ORT 静态库仍依赖 VC++ 运行库。便携包 / 安装器按应用本地方式
-          # 附带运行库，避免用户机器未装 VC++ 2015-2022 Redistributable 时
-          # 程序在加载阶段直接失败。
-          Copy-Item "$env:WINDIR/System32/msvcp140.dll" target/release/
+          # 主程序仍依赖 VC++ 运行库。便携包 / 安装器按应用本地方式附带
+          # vcruntime140*.dll，避免用户机器未装 VC++ 2015-2022 Redistributable
+          # 时程序在启动阶段直接失败。ONNX Runtime / DirectML 另走按需包。
           Copy-Item "$env:WINDIR/System32/vcruntime140.dll" target/release/
           Copy-Item "$env:WINDIR/System32/vcruntime140_1.dll" target/release/
       - name: Package (portable zip)
@@ -87,10 +86,6 @@ jobs:
           $pkg = "dist/wallpaper-rs-windows-x64"
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           Copy-Item target/release/wallpaper-rs.exe "$pkg/wallpaper-rs.exe"
-          # ONNX Runtime DirectML 优先调用 NVIDIA / AMD / Intel 的 DX12 GPU；
-          # 随包附带运行库，老系统缺少系统级 DirectML.dll 时仍可启动。
-          Copy-Item target/release/DirectML.dll "$pkg/DirectML.dll"
-          Copy-Item target/release/msvcp140.dll "$pkg/msvcp140.dll"
           Copy-Item target/release/vcruntime140.dll "$pkg/vcruntime140.dll"
           Copy-Item target/release/vcruntime140_1.dll "$pkg/vcruntime140_1.dll"
           Copy-Item README.md "$pkg/README.md"
@@ -116,7 +111,7 @@ jobs:
         shell: pwsh
         run: |
           # 单文件发行版不内嵌 mpv；首次使用动态壁纸 / 锁屏时按需下载。
-          # 该 EXE 内含静态 ONNX Runtime，DirectML / VC++ 运行库由系统提供。
+          # ONNX Runtime / DirectML 也不内嵌，首次使用 GPU 人脸推理时按需下载。
           Copy-Item target/release/wallpaper-rs.exe dist/wallpaper-rs-windows-x64.exe -Force
       - name: Package (offline face model)
         shell: pwsh
@@ -130,6 +125,49 @@ jobs:
           $hash = (Get-FileHash "$pack/face_recognition_sface_2021dec.onnx" -Algorithm SHA256).Hash.ToLower()
           "$hash  face_recognition_sface_2021dec.onnx" | Set-Content "$pack/SHA256SUMS.txt" -Encoding utf8
           Compress-Archive -Path "$pack/*" -DestinationPath dist/wallpaper-rs-face-model-pack.zip -Force
+      - name: Package (optional DirectML runtime)
+        shell: pwsh
+        run: |
+          # ONNX Runtime + DirectML 只用于 Windows 人脸 GPU 加速，是可选项。
+          # 主安装包不再内置；程序首次使用 GPU 推理时从 Release 多渠道按需下载。
+          # 这里同时生成可离线导入的独立包，两个 DLL 必须一起分发。
+          $ortVersion = "1.22.0"
+          $nupkg = "dist/onnxruntime-directml-$ortVersion.nupkg"
+          $zip = "dist/onnxruntime-directml-$ortVersion.zip"
+          $extract = "dist/onnxruntime-directml-$ortVersion"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/$ortVersion/microsoft.ml.onnxruntime.directml.$ortVersion.nupkg" -OutFile $nupkg
+          Copy-Item $nupkg $zip -Force
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+
+          $ort = Join-Path $extract "runtimes/win-x64/native/onnxruntime.dll"
+          $providers = Join-Path $extract "runtimes/win-x64/native/onnxruntime_providers_shared.dll"
+          $directml = "target/release/DirectML.dll"
+          if (-not (Test-Path $directml)) {
+            $directml = Join-Path $env:WINDIR "System32/DirectML.dll"
+          }
+          if (-not (Test-Path $ort)) {
+            throw "onnxruntime.dll not found in the NuGet package"
+          }
+          if (-not (Test-Path $directml)) {
+            throw "DirectML.dll not found on the runner"
+          }
+          $pack = "dist/wallpaper-rs-directml-runtime"
+          New-Item -ItemType Directory -Force -Path $pack | Out-Null
+          Copy-Item $ort "$pack/onnxruntime.dll"
+          if (Test-Path $providers) {
+            Copy-Item $providers "$pack/onnxruntime_providers_shared.dll"
+          }
+          Copy-Item $directml "$pack/DirectML.dll"
+          foreach ($name in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            $runtime = Join-Path $env:WINDIR "System32/$name"
+            if (Test-Path $runtime) {
+              Copy-Item $runtime "$pack/$name"
+            }
+          }
+          Copy-Item packaging/windows/DIRECTML-RUNTIME-README.txt "$pack/README-DirectML.txt"
+          Copy-Item packaging/windows/THIRD-PARTY-NOTICES.md "$pack/"
+          Compress-Archive -Path "$pack/*" -DestinationPath dist/wallpaper-rs-directml-runtime.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -138,6 +176,7 @@ jobs:
             dist/wallpaper-rs-windows-x64-setup.exe
             dist/wallpaper-rs-windows-x64.exe
             dist/wallpaper-rs-face-model-pack.zip
+            dist/wallpaper-rs-directml-runtime.zip
 
   # ------------------------------------------------------------------ macOS --
   macos:
