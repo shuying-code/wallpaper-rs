@@ -515,24 +515,16 @@ pub fn wake_screen() -> Result<(), String> {
         extern "system" {
             fn SetThreadExecutionState(flags: u32) -> u32;
         }
-        #[link(name = "user32")]
-        extern "system" {
-            fn SendMessageA(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
-        }
-        const ES_CONTINUOUS: u32 = 0x8000_0000;
         const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
         const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
-        const WM_SYSCOMMAND: u32 = 0x0112;
-        const SC_MONITORPOWER: usize = 0xF170;
-        const HWND_BROADCAST: isize = 0xFFFF;
         unsafe {
-            SetThreadExecutionState(
-                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED,
-            );
-            // -1 = 打开显示器；2 = 关闭。只做打开，绝不在这里息屏。
-            SendMessageA(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, -1);
-            SetThreadExecutionState(ES_CONTINUOUS);
+            // 不带 ES_CONTINUOUS：本次调用唤醒显示 / 重置空闲计时后自动失效。
+            SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         }
+        // 这里必须异步广播。同步 SendMessage 会等待每个顶层窗口处理完消息；
+        // 只要桌面里有一个进程（例如 WPS）没有及时抽消息，人脸解锁就会卡在
+        // UI 线程上，Windows 会记录为 AppHangXProcB1，窗口永远回不到桌面。
+        broadcast_monitor_power(true);
         Ok(())
     }
     #[cfg(not(windows))]
@@ -561,17 +553,33 @@ pub fn lock_workstation() -> Result<(), String> {
 
 #[cfg(windows)]
 pub fn monitor_off() -> Result<(), String> {
+    broadcast_monitor_power(false);
+    Ok(())
+}
+
+/// 广播 `SC_MONITORPOWER`。
+///
+/// 使用 `PostMessage` 而不是 `SendMessage`：`HWND_BROADCAST` 的同步发送会逐个
+/// 等待所有顶层窗口处理消息，任何未响应的进程都会把调用线程（这里是 UI 线程）
+/// 一起拖死。异步投递只排队，不等待其他进程。
+#[cfg(windows)]
+fn broadcast_monitor_power(on: bool) {
     #[link(name = "user32")]
     extern "system" {
-        fn SendMessageA(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+        fn PostMessageA(hwnd: isize, msg: u32, w: usize, l: isize) -> i32;
     }
     const WM_SYSCOMMAND: u32 = 0x0112;
     const SC_MONITORPOWER: usize = 0xF170;
     const HWND_BROADCAST: isize = 0xFFFF;
     unsafe {
-        SendMessageA(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        // -1 = 打开显示器；2 = 关闭。
+        PostMessageA(
+            HWND_BROADCAST,
+            WM_SYSCOMMAND,
+            SC_MONITORPOWER,
+            if on { -1 } else { 2 },
+        );
     }
-    Ok(())
 }
 
 #[cfg(not(windows))]

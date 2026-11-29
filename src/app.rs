@@ -4326,7 +4326,6 @@ impl App {
                         );
                         continue;
                     }
-                    let _ = crate::sense::wake_screen();
                     if let Some(cam) = self.sense_cam.as_ref() {
                         cam.reset_tracking();
                     }
@@ -4336,8 +4335,11 @@ impl App {
                     match self.cfg.sense.lock_mode {
                         crate::config::LockMode::App => {
                             self.sense_stats.bump_unlock_hint();
+                            // 先置位解锁，再做系统调用：即使点亮屏幕失败，下一帧
+                            // 也必须退出应用锁屏，不能把人关在黑屏里。
                             self.sense_unlock_apply = true;
                             self.set_sense_blur(false);
+                            let _ = crate::sense::wake_screen();
                             self.push_sense_event(
                                 "识别到已授权本人：解除应用锁屏".to_string(),
                             );
@@ -4345,6 +4347,7 @@ impl App {
                         crate::config::LockMode::System => {
                             // 只点屏，不注入鼠标 / 键盘：否则 Windows 登录界面会被
                             // 顶到前台，看起来像“解锁时突然要求验证”。
+                            let _ = crate::sense::wake_screen();
                             self.sense_next_verify =
                                 Instant::now() + Duration::from_secs(30);
                             self.push_sense_event(
