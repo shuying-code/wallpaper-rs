@@ -34,17 +34,19 @@ pub enum PageAction {
     /// 开始录入一位本地授权人脸。
     StartFaceEnroll(String),
     CancelFaceEnroll,
-    /// 删除某位用户在当前特征模型下的档案。
-    DeleteFace(String, FaceModelKind),
+    /// 删除某位用户的全部双模型档案。
+    DeleteFace(String),
     /// 打开 Windows 锁屏设置页。
     OpenLockSettings,
     /// 打开系统摄像头隐私授权页（Windows / macOS）。
     RequestCameraPermission,
-    /// 下载 SFace 人脸识别模型。
-    DownloadFaceModel,
+    /// 手动下载指定人脸模型。
+    DownloadFaceModel(FaceModelKind),
     /// 导入官方离线模型包中的 .onnx 文件。
-    ImportFaceModel,
-    /// 切换人脸特征模型；切换后当前模型没有档案时需要重新录入。
+    ImportFaceModel(FaceModelKind),
+    /// 下载人脸识别所需的全部缺失模型与 GPU 运行库。
+    DownloadSenseDependencies,
+    /// 选择阈值调节主模型；两套模型始终同时参与识别，无需重新录入。
     SetFaceModel(FaceModelKind),
     /// 通过 UAC 以管理员权限重启应用，用于受限硬件通道。
     RestartElevated,
@@ -103,11 +105,17 @@ pub struct SenseView {
     pub model_downloaded: u64,
     pub model_total: u64,
     pub model_error: Option<String>,
-    /// 当前选择的特征模型及其展示信息。
+    /// 当前选择的阈值调节主模型及其展示信息。
     pub model_kind: FaceModelKind,
     pub model_size_mb: f64,
-    /// 属于其他模型、当前不可用于匹配的档案数。
-    pub model_other_profiles: usize,
+    /// 128 / 512 两套模型的就绪、下载与重试状态。
+    pub model_statuses: Vec<FaceModelStatusView>,
+    /// ONNX Runtime + DirectML（Windows GPU 可选依赖）状态。
+    pub runtime_ready: bool,
+    pub runtime_downloading: bool,
+    pub runtime_error: Option<String>,
+    pub runtime_retry_in: Option<std::time::Duration>,
+    pub dependency_retry_secs: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -115,8 +123,20 @@ pub struct FaceCardView {
     pub name: String,
     pub samples: usize,
     pub thumbnail: Option<std::path::PathBuf>,
-    pub model: FaceModelKind,
+    /// 该用户已录入的模型（通常两套都有）。
+    pub models: Vec<FaceModelKind>,
     pub current: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FaceModelStatusView {
+    pub kind: FaceModelKind,
+    pub ready: bool,
+    pub downloading: bool,
+    pub downloaded: u64,
+    pub total: u64,
+    pub error: Option<String>,
+    pub retry_in: Option<std::time::Duration>,
 }
 
 #[derive(Clone, Debug, Default)]

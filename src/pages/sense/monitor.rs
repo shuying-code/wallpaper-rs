@@ -115,6 +115,18 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 texture: ctx.view.preview_tex.clone(),
                 bbox: ctx.view.preview_bbox,
                 face_count: ctx.view.face_count,
+                overlay: ctx.view.enrolling.as_ref().map(|enroll| {
+                    ui_kit::CamOverlay {
+                        title: format!(
+                            "录入第 {}/{} 步 · {}",
+                            (enroll.samples + 1).min(enroll.needed.max(1)),
+                            enroll.needed,
+                            enroll.pose.label()
+                        ),
+                        detail: enroll.hint.clone(),
+                        progress: Some((enroll.samples, enroll.needed)),
+                    }
+                }),
             },
         );
         ui.add_space(8.0);
@@ -193,7 +205,7 @@ fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
     if ctx.view.camera_live {
         let mut lines = vec![
             format!("推理后端：{}", ctx.view.compute_backend),
-            "画面本地处理、不上传；约每秒巡检多张人脸，解锁需主身份持续命中。".to_string(),
+            "画面本地处理、不上传；识别到已录入本人即解锁，其他人脸不会阻止。".to_string(),
             format!(
                 "连续验证失败 {}/{} 次后立即锁屏；验证成功或手动解锁后重新计数。",
                 ctx.view.verify_failures, ctx.cfg.verify_fail_limit
@@ -201,7 +213,7 @@ fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
         ];
         if ctx.view.unknown_faces > 0 {
             lines.push(format!(
-                "画面中有 {} 张未授权人脸；确认后将立即锁定。",
+                "画面中有 {} 张未授权人脸；没有本人时确认后将锁定。",
                 ctx.view.unknown_faces
             ));
         }
@@ -818,10 +830,15 @@ fn privacy_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             if face.enrolled {
                 ui.label(
                     RichText::new(format!(
-                        "最近识别：{} · 相似度 {:.1}% · 阈值 {:.0}%",
+                        "最近识别：{} · 相似度 {:.1}% · 阈值 {:.0}% / {:.0}%",
                         face.name,
                         face.similarity * 100.0,
-                        ctx.cfg.threshold * 100.0
+                        ctx.cfg
+                            .face_threshold_for(crate::sense::model::FaceModelKind::Sface128)
+                            * 100.0,
+                        ctx.cfg
+                            .face_threshold_for(crate::sense::model::FaceModelKind::ArcFace512)
+                            * 100.0
                     ))
                     .size(9.0)
                     .color(theme::faint()),

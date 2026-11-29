@@ -26,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const ANALYSIS_MS: u64 = 180;
 /// 多维度录入顺序：正面 → 左右侧脸 → 抬头 / 低头。
-const ENROLL_POSES: [FacePose; 5] = [
+pub const ENROLL_POSES: [FacePose; 5] = [
     FacePose::Front,
     FacePose::Left,
     FacePose::Right,
@@ -39,7 +39,7 @@ const ENROLL_MIN_FACE_PX: f32 = 84.0;
 const ENROLL_MIN_SCORE: f32 = 0.82;
 const ENROLL_MIN_SHARPNESS: f32 = 12.0;
 
-/// 解锁状态下多脸巡检间隔。比定时验证更快，陌生人出现后约 2–3 秒内锁定。
+/// 解锁状态下多脸巡检间隔。比定时验证更快，没有已录入本人时，陌生人出现后约 2–3 秒内锁定。
 const MATCH_MIN_FACE_PX: f32 = 46.0;
 const UNLOCK_MIN_FACE_PX: f32 = 56.0;
 const MATCH_MIN_SCORE: f32 = 0.78;
@@ -65,10 +65,11 @@ fn fusion_window(kind: FaceModelKind) -> Duration {
     }
 }
 
-fn faces_per_scan(kind: FaceModelKind) -> usize {
-    match kind {
-        FaceModelKind::Sface128 => 6,
-        FaceModelKind::ArcFace512 => 3,
+fn faces_per_scan(models: &[FaceModelKind]) -> usize {
+    if models.contains(&FaceModelKind::ArcFace512) {
+        3
+    } else {
+        6
     }
 }
 
@@ -83,8 +84,8 @@ pub struct Detection {
     pub enrolled: bool,
     /// 是否来自一次真正的身份验证；逐帧在场检测为 `false`。
     pub verified: bool,
-    /// 是否确认画面中存在未授权人脸。用于陌生人锁屏，避免把“暂时没认出来”
-    /// 的本人误判成陌生人。
+    /// 是否确认画面中存在未授权人脸，且画面里没有已录入本人。用于陌生人锁屏，
+    /// 避免把“暂时没认出来”的本人误判成陌生人。
     pub intruder: bool,
     pub known_faces: usize,
     pub unknown_faces: usize,
@@ -126,8 +127,8 @@ pub enum CamMsg {
     },
     Enrolled {
         name: String,
-        model: FaceModelKind,
-        embeddings: Vec<Vec<f32>>,
+        /// 同一个录入会话生成的模型特征：`[(模型, 每个角度的特征 + 平均特征)]`。
+        embeddings: Vec<(FaceModelKind, Vec<Vec<f32>>)>,
         thumbnail: RgbImage,
     },
     EnrollFailed {
@@ -149,7 +150,8 @@ enum CamCommand {
 
 struct EnrollState {
     name: String,
-    samples: Vec<Vec<f32>>,
+    /// 每次姿态采集只保留一帧；这一帧同时提供给 128 / 512 两套模型。
+    samples: Vec<Vec<(FaceModelKind, Vec<f32>)>>,
     started: Instant,
     step: usize,
     last_capture: Option<Instant>,
@@ -164,7 +166,8 @@ pub struct CameraWorker {
     cmds: Sender<CamCommand>,
     rx: Receiver<CamMsg>,
     running: Arc<AtomicBool>,
-    threshold_bits: Arc<AtomicU32>,
+    threshold_sface_bits: Arc<AtomicU32>,
+    threshold_arcface_bits: Arc<AtomicU32>,
     verify_pending: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
@@ -181,10 +184,13 @@ impl CameraWorker {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (msg_tx, msg_rx) = mpsc::channel();
         let running = Arc::new(AtomicBool::new(true));
-        let threshold_bits = Arc::new(AtomicU32::new(cfg.threshold.to_bits()));
+        let threshold_sface_bits = Arc::new(AtomicU32::new(cfg.threshold.to_bits()));
+        let threshold_arcface_bits =
+            Arc::new(AtomicU32::new(cfg.threshold_arcface.to_bits()));
         let verify_pending = Arc::new(AtomicBool::new(false));
         let run = running.clone();
-        let threshold = threshold_bits.clone();
+        let threshold_sface = threshold_sface_bits.clone();
+        let threshold_arcface = threshold_arcface_bits.clone();
         let verify = verify_pending.clone();
         let cfg = cfg.clone();
         let device_name = device.clone();
@@ -193,7 +199,8 @@ impl CameraWorker {
             .spawn(move || {
                 worker_loop(
                     run,
-                    threshold,
+                    threshold_sface,
+                    threshold_arcface,
                     verify,
                     cfg,
                     camera_index,
@@ -210,7 +217,8 @@ impl CameraWorker {
             cmds: cmd_tx,
             rx: msg_rx,
             running,
-            threshold_bits,
+            threshold_sface_bits,
+            threshold_arcface_bits,
             verify_pending,
             join: Some(join),
         })
@@ -234,9 +242,15 @@ impl CameraWorker {
         let _ = self.cmds.send(CamCommand::ResetTracking);
     }
 
-    pub fn set_threshold(&self, threshold: f32) {
-        self.threshold_bits
-            .store(threshold.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    pub fn set_thresholds(&self, sface: f32, arcface: f32) {
+        self.threshold_sface_bits.store(
+            sface.clamp(0.0, 1.0).to_bits(),
+            Ordering::Relaxed,
+        );
+        self.threshold_arcface_bits.store(
+            arcface.clamp(0.0, 1.0).to_bits(),
+            Ordering::Relaxed,
+        );
     }
 
     /// 请求在下一次分析帧执行一次身份验证。摄像头线程会把请求合并为一次。
@@ -331,6 +345,7 @@ struct ScanSummary {
 #[derive(Clone, Debug)]
 struct KnownObs {
     name: String,
+    model: FaceModelKind,
     similarity: f32,
     /// 由人脸尺寸、检测分和拉普拉斯清晰度合成的 0–1 质量分。
     quality: f32,
@@ -401,11 +416,17 @@ impl TemporalFusion {
         }
     }
 
+    /// 测试便捷入口：两个模型使用同一阈值。
+    #[cfg(test)]
     fn summary(&self, threshold: f32) -> Option<ScanSummary> {
+        self.summary_for(threshold, threshold)
+    }
+
+    fn summary_for(&self, sface_threshold: f32, arcface_threshold: f32) -> Option<ScanSummary> {
         if self.frames.is_empty() {
             return None;
         }
-        let mut by_name: HashMap<&str, Vec<(usize, &KnownObs)>> = HashMap::new();
+        let mut by_name: HashMap<(&str, FaceModelKind), Vec<(usize, &KnownObs)>> = HashMap::new();
         let mut unknown_obs: Vec<&UnknownObs> = Vec::new();
         let mut unknown_frames = 0usize;
         for (frame_index, item) in self.frames.iter().enumerate() {
@@ -414,7 +435,7 @@ impl TemporalFusion {
             }
             for obs in &item.frame.known {
                 by_name
-                    .entry(obs.name.as_str())
+                    .entry((obs.name.as_str(), obs.model))
                     .or_default()
                     .push((frame_index, obs));
             }
@@ -423,7 +444,7 @@ impl TemporalFusion {
 
         let mut confirmed: Option<FusedCandidate> = None;
         let mut provisional: Option<FusedCandidate> = None;
-        for (name, obs) in by_name {
+        for ((name, model), obs) in by_name {
             // 同一帧里同名脸只取最高分，避免重复检测把单帧“刷”成多帧证据。
             let mut per_frame: HashMap<usize, (f32, f32)> = HashMap::new();
             for (frame_index, item) in &obs {
@@ -459,6 +480,10 @@ impl TemporalFusion {
                 similarity: fused,
                 obs: representative,
                 frames: frame_samples,
+            };
+            let threshold = match model {
+                FaceModelKind::Sface128 => sface_threshold,
+                FaceModelKind::ArcFace512 => arcface_threshold,
             };
             if frame_samples >= FUSION_MIN_SAMPLES
                 && fused >= threshold
@@ -573,7 +598,7 @@ fn robust_similarity(samples: &[(f32, f32)]) -> f32 {
     weighted / total_weight.max(0.05)
 }
 
-/// 对画面中最大的若干张脸做当前模型比对。
+/// 对画面中最大的若干张脸同时做 128 / 512 比对。
 ///
 /// 只有足够大且检测分足够高的人脸才参与比对，避免海报、远处路人或运动模糊
 /// 把“陌生人计数”抬高。命中任意已录入档案算 known；低于阈值算 unknown。
@@ -582,7 +607,8 @@ fn scan_identity(
     store: &FaceStore,
     frame: &RgbImage,
     faces: &[FaceDetection],
-    threshold: f32,
+    sface_threshold: f32,
+    arcface_threshold: f32,
 ) -> ScanFrame {
     let (fw, fh) = frame.dimensions();
     let mut out = ScanFrame::default();
@@ -595,7 +621,8 @@ fn scan_identity(
     let mut unknown_candidates: Vec<UnknownObs> = Vec::new();
     let mut best_known_px = 0.0f32;
 
-    for face in ranked.into_iter().take(faces_per_scan(engine.model_kind())) {
+    let ready_models = engine.ready_models();
+    for face in ranked.into_iter().take(faces_per_scan(&ready_models)) {
         let (x1, y1, x2, y2) = bbox_px(face.bbox, fw, fh);
         let w = (x2 - x1).max(0.0);
         let h = (y2 - y1).max(0.0);
@@ -608,24 +635,44 @@ fn scan_identity(
         if min_px < MATCH_MIN_FACE_PX || face.score < MATCH_MIN_SCORE {
             continue;
         }
-        let Ok((embedding, _)) = engine.embed(frame, face) else {
+        let Ok((embeddings, _)) = engine.embed_all(frame, face) else {
             continue;
         };
         let quality = face_quality(min_px, face.score, region_sharpness(frame, face.bbox));
-        let Some(candidate) = store.best_candidate(&embedding, engine.model_kind()) else {
-            unknown_candidates.push(UnknownObs {
-                similarity: 0.0,
-                min_px,
-                bbox: face.bbox,
-                score: face.score,
-            });
-            continue;
-        };
-        if candidate.similarity >= threshold {
+        let mut best_known: Option<(String, FaceModelKind, f32, f32)> = None;
+        let mut best_unknown = f32::NEG_INFINITY;
+        for (model, embedding) in embeddings {
+            let threshold = match model {
+                FaceModelKind::Sface128 => sface_threshold,
+                FaceModelKind::ArcFace512 => arcface_threshold,
+            };
+            let Some(candidate) = store.best_candidate(&embedding, model) else {
+                best_unknown = best_unknown.max(0.0);
+                continue;
+            };
+            if candidate.similarity >= threshold {
+                // 两个模型分数分布不同，用超出各自阈值的余量比较，避免把
+                // ArcFace 的较低绝对值误判为不如 SFace。
+                let confidence =
+                    (candidate.similarity - threshold) / (1.0 - threshold).max(0.01);
+                if best_known
+                    .as_ref()
+                    .map(|(_, _, _, best)| confidence > *best)
+                    .unwrap_or(true)
+                {
+                    best_known =
+                        Some((candidate.name, model, candidate.similarity, confidence));
+                }
+            } else {
+                best_unknown = best_unknown.max(candidate.similarity);
+            }
+        }
+        if let Some((name, model, similarity, _)) = best_known {
             best_known_px = best_known_px.max(min_px);
             out.known.push(KnownObs {
-                name: candidate.name,
-                similarity: candidate.similarity,
+                name,
+                model,
+                similarity,
                 quality,
                 min_px,
                 bbox: face.bbox,
@@ -633,7 +680,7 @@ fn scan_identity(
             });
         } else {
             unknown_candidates.push(UnknownObs {
-                similarity: candidate.similarity,
+                similarity: best_unknown.max(0.0),
                 min_px,
                 bbox: face.bbox,
                 score: face.score,
@@ -679,7 +726,10 @@ fn presence_detection(
             face_count,
         };
     };
-    let name = if confirmed_intruder && scan.unknown > 0 {
+    // 已录入本人出现在画面里时，旁边的未授权人脸仍然显示，但不再触发
+    // 陌生人锁屏；只有画面里没有授权本人时，未授权脸才会成为闯入者。
+    let intruder = confirmed_intruder && scan.unknown > 0 && scan.known == 0;
+    let name = if intruder {
         "陌生人".to_string()
     } else if scan.known > 0 {
         scan.name.clone()
@@ -691,10 +741,10 @@ fn presence_detection(
     Detection {
         name,
         similarity: scan.similarity,
-        authorized: !(confirmed_intruder && scan.unknown > 0),
+        authorized: !intruder,
         enrolled: scan.known > 0,
         verified: false,
-        intruder: confirmed_intruder && scan.unknown > 0,
+        intruder,
         known_faces: scan.known,
         unknown_faces: scan.unknown,
         scanned: true,
@@ -712,8 +762,8 @@ fn presence_detection(
     }
 }
 
-/// 定时验证结果。与在场检测不同，验证必须严格：只要画面里还有合格尺寸的
-/// 未授权人脸就不能解锁；主脸太小也不授予解锁资格。
+/// 定时验证结果。只要画面里命中已录入本人且主脸尺寸合格即可解锁；
+/// 其他未授权人脸不会阻止本人解锁，主脸太小仍不授予解锁资格。
 fn verification_detection(
     face_count: usize,
     summary: &ScanSummary,
@@ -727,16 +777,14 @@ fn verification_detection(
     if !summary.stable_known && summary.unknown == 0 {
         return None;
     }
-    let unlockable = summary.unknown == 0
-        && summary.known > 0
+    let unlockable = summary.known > 0
         && summary.stable_known
         && summary.best_known_px >= UNLOCK_MIN_FACE_PX;
-    let verified = !(summary.known > 0
-        && summary.unknown == 0
-        && summary.best_known_px < UNLOCK_MIN_FACE_PX);
+    let verified = summary.unknown > 0
+        || (summary.known > 0 && summary.best_known_px >= UNLOCK_MIN_FACE_PX);
     let name = if unlockable {
         summary.name.clone()
-    } else if summary.known > 0 && summary.unknown == 0 {
+    } else if summary.known > 0 {
         "人脸太小，请靠近摄像头".to_string()
     } else if intruder || summary.known > 0 {
         "陌生人".to_string()
@@ -749,7 +797,7 @@ fn verification_detection(
         authorized: unlockable,
         enrolled: unlockable,
         verified,
-        intruder,
+        intruder: intruder && !unlockable,
         known_faces: summary.known,
         unknown_faces: summary.unknown,
         scanned: true,
@@ -761,7 +809,7 @@ fn verification_detection(
 
 /// 闯入者确认所需连续巡检次数。
 ///
-/// 只有同一帧里同时识别到已录入用户和未授权人脸时才能快速确认；
+/// 画面里有已录入本人时用较短阈值，便于本人离开后确认旁边的人；
 /// 单人短暂未匹配（转头、逆光、距离变化）必须连续更久，避免误锁本人。
 fn stranger_streak_needed(scan: &ScanSummary) -> u32 {
     if scan.known > 0 && scan.unknown > 0 {
@@ -777,7 +825,8 @@ fn stranger_confirmed(scan: &ScanSummary, streak: u32) -> bool {
 
 fn worker_loop(
     running: Arc<AtomicBool>,
-    threshold: Arc<AtomicU32>,
+    threshold_sface: Arc<AtomicU32>,
+    threshold_arcface: Arc<AtomicU32>,
     verify_pending: Arc<AtomicBool>,
     cfg: SenseCfg,
     index: CameraIndex,
@@ -794,11 +843,19 @@ fn worker_loop(
             return;
         }
     };
-    // 模型已缓存时在打开摄像头前预加载，避免首次定时验证/录入时卡住出帧。
-    if crate::sense::model::ready(model) {
-        if let Err(e) = engine.ensure_recognizer() {
+    // 模型已缓存时在打开摄像头前同时预加载 128 / 512，避免首次录入或
+    // 定时验证时临时建会话导致短暂停帧。
+    match engine.ensure_recognizers() {
+        Ok(models) => {
+            let labels: Vec<&str> = models.iter().map(|kind| kind.label()).collect();
             let _ = tx.send(CamMsg::Status(format!(
-                "人脸识别模型加载失败：{e}；在场检测仍可用"
+                "人脸特征模型已加载：{}（同时参与识别）",
+                labels.join(" + ")
+            )));
+        }
+        Err(e) => {
+            let _ = tx.send(CamMsg::Status(format!(
+                "人脸识别模型暂不可用：{e}；在场检测仍可用"
             )));
         }
     }
@@ -833,12 +890,22 @@ fn worker_loop(
             match cmd {
                 CamCommand::Enroll(name) => {
                     let name = name.trim().to_string();
-                    if !engine.has_recognizer() {
-                        if let Err(e) = engine.ensure_recognizer() {
+                    let ready = engine.ready_models();
+                    if ready.len() < FaceModelKind::ALL.len() {
+                        if let Err(e) = engine.ensure_recognizers() {
                             let _ = tx.send(CamMsg::ModelMissing(e));
                             let _ = tx.send(CamMsg::EnrollFailed {
                                 name,
-                                error: "人脸识别模型尚未就绪，请先下载或导入离线模型".to_string(),
+                                error: "128 维与 512 维模型尚未全部就绪，请等待自动下载完成或手动下载"
+                                    .to_string(),
+                            });
+                            continue;
+                        }
+                        if engine.ready_models().len() < FaceModelKind::ALL.len() {
+                            let _ = tx.send(CamMsg::EnrollFailed {
+                                name,
+                                error: "128 维与 512 维模型尚未全部就绪，请等待自动下载完成或手动下载"
+                                    .to_string(),
                             });
                             continue;
                         }
@@ -947,10 +1014,15 @@ fn worker_loop(
         let mut enrolled_now = None;
         let store_empty = gallery
             .read()
-            .map(|g| !g.has_model(model))
+            .map(|g| {
+                engine
+                    .ready_models()
+                    .iter()
+                    .all(|kind| !g.has_model(*kind))
+            })
             .unwrap_or(true);
 
-        // 录入：按 5 个姿态逐步采样，而不是在 1 秒内连拍 5 张相同的正脸。
+        // 录入：每个姿态只采一帧，这一帧同时生成 128 / 512 两套特征。
         let mut enroll_done = false;
         if let Some(state) = enroll.as_mut() {
             let target = ENROLL_POSES[state.step.min(ENROLL_POSES.len() - 1)];
@@ -969,6 +1041,8 @@ fn worker_loop(
                     hint = "光线不足或角度过大；请面向光源、正对镜头".to_string();
                 } else if min_px < ENROLL_MIN_FACE_PX {
                     hint = format!("请靠近摄像头（人脸至少占画面 {ENROLL_MIN_FACE_PX:.0} 像素）");
+                } else if engine.ready_models().len() < FaceModelKind::ALL.len() {
+                    hint = "128 维与 512 维模型正在准备，请稍候…".to_string();
                 } else {
                     let pose = estimate_pose(f);
                     if !pose_matches(target, pose, state.front_pose) {
@@ -981,16 +1055,24 @@ fn worker_loop(
                         hint = "保持这个角度，马上采样…".to_string();
                     } else if region_sharpness(&frame, f.bbox) < ENROLL_MIN_SHARPNESS {
                         hint = "画面有点模糊，请保持不动再试".to_string();
-                    } else if let Ok((emb, thumb)) = engine.embed(&frame, f) {
-                        if state
-                            .samples
-                            .iter()
-                            .any(|sample| face::cosine(sample, &emb) > 0.999)
-                        {
+                    } else if let Ok((embeddings, thumb)) = engine.embed_all(&frame, f) {
+                        if embeddings.len() < FaceModelKind::ALL.len() {
+                            hint = "双模型特征未全部就绪，请稍候再试".to_string();
+                        } else if embeddings.iter().any(|(model, embedding)| {
+                            state.samples.iter().any(|sample| {
+                                sample
+                                    .iter()
+                                    .find(|(sample_model, _)| sample_model == model)
+                                    .map(|(_, previous)| {
+                                        face::cosine(previous, embedding) > 0.999
+                                    })
+                                    .unwrap_or(false)
+                            })
+                        }) {
                             hint = "角度变化太小，请再转动一点".to_string();
                         } else {
                             let sharp = region_sharpness(&frame, f.bbox);
-                            state.samples.push(emb);
+                            state.samples.push(embeddings);
                             state.last_capture = Some(now);
                             if target == FacePose::Front {
                                 state.front_pose = Some(pose);
@@ -1028,22 +1110,51 @@ fn worker_loop(
         }
         if enroll_done {
             if let Some(done) = enroll.take() {
-                match face::average_embeddings(&done.samples, model.embed_dim()) {
-                    Ok(avg) => {
-                        let mut embeddings = done.samples.clone();
-                        embeddings.push(avg);
-                        let thumbnail = done
-                            .best_thumb
-                            .map(|(_, thumb)| thumb)
-                            .unwrap_or_else(placeholder_thumb);
-                        enrolled_now = Some((done.name.clone(), embeddings, thumbnail));
+                let mut by_model = Vec::new();
+                let mut error = None;
+                for kind in FaceModelKind::ALL {
+                    let samples: Vec<Vec<f32>> = done
+                        .samples
+                        .iter()
+                        .filter_map(|sample| {
+                            sample
+                                .iter()
+                                .find(|(model, _)| *model == kind)
+                                .map(|(_, embedding)| embedding.clone())
+                        })
+                        .collect();
+                    if samples.len() != ENROLL_POSES.len() {
+                        error = Some(format!(
+                            "{} 录入样本不完整（{} / {}）",
+                            kind.label(),
+                            samples.len(),
+                            ENROLL_POSES.len()
+                        ));
+                        break;
                     }
-                    Err(e) => {
-                        let _ = tx.send(CamMsg::EnrollFailed {
-                            name: done.name,
-                            error: e,
-                        });
+                    match face::average_embeddings(&samples, kind.embed_dim()) {
+                        Ok(avg) => {
+                            let mut embeddings = samples;
+                            embeddings.push(avg);
+                            by_model.push((kind, embeddings));
+                        }
+                        Err(e) => {
+                            error = Some(format!("{}：{e}", kind.label()));
+                            break;
+                        }
                     }
+                }
+                if let Some(error) = error {
+                    let _ = tx.send(CamMsg::EnrollFailed {
+                        name: done.name,
+                        error,
+                    });
+                } else {
+                    let thumbnail = done
+                        .best_thumb
+                        .map(|(_, thumb)| thumb)
+                        .unwrap_or_else(placeholder_thumb);
+                    enrolled_now = Some((done.name.clone(), by_model, thumbnail));
                 }
             }
         }
@@ -1051,7 +1162,6 @@ fn worker_loop(
         if let Some((name, embeddings, thumbnail)) = enrolled_now {
             let _ = tx.send(CamMsg::Enrolled {
                 name: name.clone(),
-                model,
                 embeddings,
                 thumbnail,
             });
@@ -1114,10 +1224,12 @@ fn worker_loop(
                 }
                 if scan_now {
                     if !engine.has_recognizer()
-                        && crate::sense::model::ready(model)
+                        && FaceModelKind::ALL
+                            .iter()
+                            .any(|kind| crate::sense::model::ready(*kind))
                         && now >= next_model_retry
                     {
-                        if let Err(e) = engine.ensure_recognizer() {
+                        if let Err(e) = engine.ensure_recognizers() {
                             next_model_retry = now + Duration::from_secs(10);
                             if !model_missing_sent {
                                 model_missing_sent = true;
@@ -1128,14 +1240,25 @@ fn worker_loop(
                         }
                     }
                     if engine.has_recognizer() {
-                        let threshold_value =
-                            f32::from_bits(threshold.load(Ordering::Relaxed));
+                        let sface_threshold =
+                            f32::from_bits(threshold_sface.load(Ordering::Relaxed));
+                        let arcface_threshold =
+                            f32::from_bits(threshold_arcface.load(Ordering::Relaxed));
                         let frame_scan = {
                             let store = gallery.read().unwrap_or_else(|e| e.into_inner());
-                            scan_identity(&mut engine, &store, &frame, &faces, threshold_value)
+                            scan_identity(
+                                &mut engine,
+                                &store,
+                                &frame,
+                                &faces,
+                                sface_threshold,
+                                arcface_threshold,
+                            )
                         };
                         fusion.ingest(now, frame_scan);
-                        if let Some(summary) = fusion.summary(threshold_value) {
+                        if let Some(summary) =
+                            fusion.summary_for(sface_threshold, arcface_threshold)
+                        {
                             if summary.unknown > 0 {
                                 unknown_streak = unknown_streak.saturating_add(1);
                             } else {
@@ -1319,12 +1442,51 @@ mod tests {
     fn obs_q(similarity: f32, quality: f32) -> KnownObs {
         KnownObs {
             name: "本人".into(),
+            model: FaceModelKind::Sface128,
             similarity,
             quality,
             min_px: 120.0,
             bbox: (0.2, 0.2, 0.6, 0.7),
             score: 0.9,
         }
+    }
+
+    fn obs_model(similarity: f32, model: FaceModelKind) -> KnownObs {
+        KnownObs {
+            name: "本人".into(),
+            model,
+            similarity,
+            quality: 1.0,
+            min_px: 120.0,
+            bbox: (0.2, 0.2, 0.6, 0.7),
+            score: 0.9,
+        }
+    }
+
+    #[test]
+    fn dual_models_use_independent_thresholds() {
+        let now = Instant::now();
+        let mut fusion = TemporalFusion::new(Duration::from_secs(4));
+        for offset in [0, 900] {
+            fusion.ingest(
+                now + Duration::from_millis(offset),
+                ScanFrame {
+                    known: vec![
+                        obs_model(0.40, FaceModelKind::Sface128),
+                        obs_model(0.40, FaceModelKind::ArcFace512),
+                    ],
+                    ..Default::default()
+                },
+            );
+        }
+        // SFace 的 0.45 阈值未通过，ArcFace 的 0.36 阈值通过；不能用同一个阈值
+        // 把 ArcFace 的有效命中误判成陌生人。
+        let summary = fusion
+            .summary_for(0.45, 0.36)
+            .expect("ArcFace candidate");
+        assert!(summary.stable_known);
+        assert_eq!(summary.name, "本人");
+        assert!((summary.similarity - 0.40).abs() < 1e-6);
     }
 
     #[test]
@@ -1447,19 +1609,29 @@ mod tests {
     }
 
     #[test]
-    fn confirmed_unknown_face_reports_intruder() {
+    fn owner_presence_wins_over_confirmed_stranger() {
         let d = presence_detection(2, Some(&scan(1, 1, 120.0)), true, (0.0, 0.0, 1.0, 1.0), 0.9);
+        assert!(!d.intruder);
+        assert!(d.authorized);
+        assert_eq!(d.name, "本人");
+    }
+
+    #[test]
+    fn unknown_alone_still_reports_intruder() {
+        let d = presence_detection(1, Some(&scan(0, 1, 0.0)), true, (0.0, 0.0, 1.0, 1.0), 0.9);
         assert!(d.intruder);
         assert!(!d.authorized);
         assert_eq!(d.name, "陌生人");
     }
 
     #[test]
-    fn verification_refuses_unlock_with_second_unknown_face() {
+    fn verification_unlocks_owner_with_second_unknown_face() {
         let d = verification_detection(2, &scan(1, 1, 120.0), true).expect("result");
-        assert!(!d.authorized);
-        assert!(!d.enrolled);
+        assert!(d.authorized);
+        assert!(d.enrolled);
         assert!(d.verified);
+        assert!(!d.intruder);
+        assert_eq!(d.name, "本人");
     }
 
     #[test]

@@ -1,12 +1,10 @@
 //! 人脸识别模型的本地缓存、下载与离线导入。
 //!
-//! 轻量发行版只内嵌 0.2 MB 的 YuNet 检测模型；识别模型在首次使用人脸功能时
-//! 下载到 `%APPDATA%\wallpaper-rs\models`，并做 SHA-256 固定校验。没有网络时
-//! 可导入官方离线模型包。
-//!
-//! 默认使用 128 维 SFace（约 37 MB）。追求更高准确率时可在感知页切换到
-//! 512 维 ArcFace（约 249 MB）；两个模型分别缓存、互不覆盖。切换模型后需要
-//! 重新录入，旧模型的特征不会被拿去和新模型比较。
+//! 轻量发行版只内嵌 0.2 MB 的 YuNet 检测模型；128 维 SFace（约 37 MB）与
+//! 512 维 ArcFace（约 249 MB）在软件启动后后台下载到
+//! `%APPDATA%\wallpaper-rs\models`，并做 SHA-256 固定校验。没有网络时可导入
+//! 官方离线模型包。两套模型分别缓存、互不覆盖，同时参与识别；一次录入会在
+//! 同一帧上生成两套特征，因此不需要换模型后重新录入。
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -189,6 +187,17 @@ pub fn resolve(kind: FaceModelKind) -> Option<PathBuf> {
 
 pub fn ready(kind: FaceModelKind) -> bool {
     resolve(kind).is_some()
+}
+
+pub fn ready_all() -> bool {
+    FaceModelKind::ALL.into_iter().all(ready)
+}
+
+pub fn missing() -> Vec<FaceModelKind> {
+    FaceModelKind::ALL
+        .into_iter()
+        .filter(|kind| !ready(*kind))
+        .collect()
 }
 
 fn valid_size(kind: FaceModelKind, p: &Path) -> bool {

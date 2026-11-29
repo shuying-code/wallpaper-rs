@@ -362,6 +362,15 @@ pub fn line_chart(ui: &mut Ui, height: f32, values: &[f32], y_max: f32, color: C
 }
 
 /// 摄像头画面：真实帧 + 四角取景框 + 可选检测框。
+pub struct CamOverlay {
+    /// 当前动作 / 步骤标题。
+    pub title: String,
+    /// 具体指导，例如「请把头转向画面左侧」。
+    pub detail: String,
+    /// 已完成 / 总步骤数。
+    pub progress: Option<(usize, usize)>,
+}
+
 pub struct CamFrame {
     pub label: String,
     pub present: bool,
@@ -375,9 +384,15 @@ pub struct CamFrame {
     /// 相对画面的归一化框 `(x1, y1, x2, y2)`。
     pub bbox: Option<(f32, f32, f32, f32)>,
     pub face_count: usize,
+    /// 录入等场景下覆盖在画面中的大号动作提示。
+    pub overlay: Option<CamOverlay>,
 }
 
-pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
+/// 画一帧摄像头画面和叠加信息，返回实际占用的矩形。
+///
+/// 录入弹层需要把动作提示直接叠在画面顶部，因此调用方需要知道画面矩形，
+/// 不能只拿 `()` 再靠布局游标猜位置。
+pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) -> Rect {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     // 暗场渐变底
     let mut mesh = egui::Mesh::default();
@@ -509,6 +524,52 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
             with_alpha(Color32::WHITE, 160),
         );
     }
+    if let Some(overlay) = frame.overlay.as_ref() {
+        let margin = 12.0;
+        let panel = Rect::from_min_max(
+            Pos2::new(rect.left() + margin, rect.bottom() - 90.0),
+            Pos2::new(rect.right() - margin, rect.bottom() - 24.0),
+        );
+        p.rect_filled(panel, Rounding::same(5.0), with_alpha(theme::video1(), 224));
+        p.rect_stroke(
+            panel,
+            Rounding::same(5.0),
+            Stroke::new(1.0_f32, with_alpha(theme::accent(), 180)),
+        );
+        p.text(
+            Pos2::new(panel.left() + 10.0, panel.top() + 8.0),
+            Align2::LEFT_TOP,
+            &overlay.title,
+            FontId::proportional(14.0),
+            theme::accent(),
+        );
+        let detail = if overlay.detail.chars().count() > 30 {
+            overlay.detail.chars().take(30).collect::<String>() + "…"
+        } else {
+            overlay.detail.clone()
+        };
+        p.text(
+            Pos2::new(panel.left() + 10.0, panel.top() + 31.0),
+            Align2::LEFT_TOP,
+            detail,
+            FontId::proportional(10.5),
+            with_alpha(Color32::WHITE, 225),
+        );
+        if let Some((done, total)) = overlay.progress {
+            let total = total.max(1);
+            let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
+            let bar = Rect::from_min_max(
+                Pos2::new(panel.left() + 10.0, panel.bottom() - 11.0),
+                Pos2::new(panel.right() - 10.0, panel.bottom() - 7.0),
+            );
+            p.rect_filled(bar, Rounding::same(2.0), with_alpha(Color32::WHITE, 35));
+            p.rect_filled(
+                Rect::from_min_size(bar.min, Vec2::new(bar.width() * frac, bar.height())),
+                Rounding::same(2.0),
+                theme::accent(),
+            );
+        }
+    }
     p.text(
         Pos2::new(rect.left() + 12.0, rect.bottom() - 10.0),
         Align2::LEFT_BOTTOM,
@@ -520,6 +581,7 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
         FontId::proportional(9.0),
         with_alpha(Color32::WHITE, 120),
     );
+    rect
 }
 
 /// 说明 / 降级卡：图标 + 标题 + 正文 + 可选按钮。用于「摄像头不可用」等诚实提示。

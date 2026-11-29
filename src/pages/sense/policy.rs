@@ -3,9 +3,8 @@
 use super::{fmt_minutes, setting_row, two_col, SenseCtx, AWAY_STEPS};
 use crate::config::LockAction;
 use crate::pages::PageAction;
-use crate::sense::model::FaceModelKind;
 use crate::theme;
-use crate::ui_kit;
+use crate::ui_kit::{self, CamFrame};
 use eframe::egui;
 use egui::{Align, Layout, RichText, Rounding, Sense, Stroke, Ui, Vec2};
 
@@ -458,9 +457,14 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 ui.label(
                     RichText::new(if has_faces {
                         format!(
-                            "{} 位已录入 · 阈值 {:.0}%",
+                            "{} 位已录入 · 阈值 {:.0}% / {:.0}%",
                             current_faces,
-                            ctx.cfg.face_threshold() * 100.0
+                            ctx.cfg
+                                .face_threshold_for(crate::sense::model::FaceModelKind::Sface128)
+                                * 100.0,
+                            ctx.cfg
+                                .face_threshold_for(crate::sense::model::FaceModelKind::ArcFace512)
+                                * 100.0
                         )
                     } else if ctx.view.camera_live {
                         "摄像头已连接 · 尚未录入人脸".to_string()
@@ -527,7 +531,7 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             } else if ctx.cfg.require_pin {
                 "当前为「仅手动解锁」，自动解锁不会触发"
             } else if ctx.view.camera_live {
-                "已录入人脸持续出现后，解除应用级全屏锁屏"
+                "识别到已录入本人后立即解除应用级全屏锁屏"
             } else {
                 "摄像头尚未出帧；恢复后自动生效"
             },
@@ -548,7 +552,7 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             if manual_only {
                 "不提供 PIN 输入；锁屏后只能点「手动解除应用锁屏」"
             } else {
-                "命中已录入人脸并保持下方设定时间后自动解除应用锁屏"
+                "命中已录入本人即自动解除；画面中的其他人脸不会阻止解锁"
             },
             146.0,
             |ui| {
@@ -563,25 +567,6 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             ctx.actions.push(PageAction::Save);
         }
 
-        let mut hold = ctx.cfg.unlock_hold_secs.clamp(1, 3);
-        setting_row(
-            ui,
-            "人脸保持时间",
-            "授权人脸连续出现这么久才解锁，避免路过时误触发",
-            140.0,
-            |ui| {
-                if let Some(i) =
-                    super::segmented_right(ui, &["1 秒", "2 秒", "3 秒"], (hold - 1) as usize)
-                {
-                    hold = i as u32 + 1;
-                }
-            },
-        );
-        if hold != ctx.cfg.unlock_hold_secs {
-            ctx.cfg.unlock_hold_secs = hold;
-            ctx.actions.push(PageAction::Save);
-        }
-
         const VERIFY_STEPS: [u32; 4] = [60, 180, 300, 600];
         let verify_sel = VERIFY_STEPS
             .iter()
@@ -590,7 +575,7 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         setting_row(
             ui,
             "身份验证间隔",
-            "定时核验主身份；期间约每秒巡检多张人脸，发现未授权人脸会提前锁定",
+            "定时核验主身份；期间约每秒巡检多张人脸，没有本人时未授权人脸会提前锁定",
             250.0,
             |ui| {
                 if let Some(i) = super::segmented_right(
@@ -629,53 +614,57 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         );
 
         ui.add_space(10.0);
-        let (lo, hi) = ctx.cfg.face_model.threshold_range();
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("人脸相似度阈值")
-                    .size(11.5)
-                    .strong()
-                    .color(theme::text()),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui_kit::badge(
-                    ui,
-                    &format!("{:.0}%", ctx.cfg.face_threshold() * 100.0),
-                    theme::accent_soft(),
-                    theme::accent_deep(),
-                );
-            });
-        });
+        ui.label(
+            RichText::new("双模型相似度阈值")
+                .size(11.5)
+                .strong()
+                .color(theme::text()),
+        );
         ui.label(
             RichText::new(
-                if ctx.cfg.face_model == crate::sense::model::FaceModelKind::ArcFace512 {
-                    "ArcFace 默认 36%；推荐 30%–45%。经常识别不到可略降，误认他人时调高"
-                } else {
-                    "SFace 默认 45%；推荐 40%–50%。经常识别不到可略降，误认他人时调高"
-                },
+                "两套模型使用各自的分数分布分别判定；任意一套稳定命中已录入本人即可解锁。",
             )
                 .size(9.5)
                 .color(theme::faint()),
         );
-        let mut threshold = ctx.cfg.face_threshold().clamp(lo, hi);
-        if ui_kit::coarse_slider(ui, &mut threshold, lo, hi, theme::accent()) {
-            ctx.cfg.set_face_threshold(threshold);
-            ctx.actions.push(PageAction::Save);
-        }
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{:.0}% · 宽松", lo * 100.0))
-                    .size(8.5)
-                    .color(theme::faint()),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        for kind in crate::sense::model::FaceModelKind::ALL {
+            let (lo, hi) = kind.threshold_range();
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{:.0}% · 严格", hi * 100.0))
-                        .size(8.5)
-                        .color(theme::faint()),
+                    RichText::new(kind.label())
+                        .size(9.8)
+                        .strong()
+                        .color(theme::text()),
                 );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui_kit::badge(
+                        ui,
+                        &format!(
+                            "{:.0}%",
+                            ctx.cfg.face_threshold_for(kind) * 100.0
+                        ),
+                        theme::accent_soft(),
+                        theme::accent_deep(),
+                    );
+                });
             });
-        });
+            let mut threshold = ctx.cfg.face_threshold_for(kind).clamp(lo, hi);
+            if ui_kit::coarse_slider(ui, &mut threshold, lo, hi, theme::accent()) {
+                ctx.cfg.set_face_threshold_for(kind, threshold);
+                ctx.actions.push(PageAction::Save);
+            }
+            ui.label(
+                RichText::new(format!(
+                    "默认 {:.0}% · 推荐 {:.0}%–{:.0}%",
+                    kind.default_threshold() * 100.0,
+                    (kind.default_threshold() - 0.05) * 100.0,
+                    (kind.default_threshold() + 0.05) * 100.0
+                ))
+                .size(8.5)
+                .color(theme::faint()),
+            );
+            ui.add_space(4.0);
+        }
         ui.label(
             RichText::new(
                 "使用最近约 3–4 秒的多帧综合相似度：至少两帧一致且均值达到阈值才解锁，单帧高分不会单独放行。",
@@ -686,11 +675,11 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui_kit::card_title(ui, "解锁前置条件");
+            ui_kit::card_title(ui, "立即解锁条件");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(if has_faces {
-                        "按最近一次定时验证判定"
+                        "识别到已录入本人即判定"
                     } else {
                         "录入人脸后才能自动解锁"
                     })
@@ -700,10 +689,14 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             });
         });
         let face = ctx.view.status.face.as_ref();
+        let lowest_threshold = crate::sense::model::FaceModelKind::ALL
+            .iter()
+            .map(|kind| ctx.cfg.face_threshold_for(*kind))
+            .fold(f32::INFINITY, f32::min);
         let similarity_ok =
             face.and_then(|f| {
                 f.verified
-                    .then(|| f.enrolled && f.similarity >= ctx.cfg.face_threshold())
+                    .then(|| f.enrolled && f.similarity >= lowest_threshold)
             });
         let items: [(&str, Option<bool>); 6] = [
             ("本地已录入至少一张人脸", Some(has_faces)),
@@ -715,8 +708,8 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             ("最近一次验证相似度达到阈值", similarity_ok),
             ("摄像头正在出帧", Some(ctx.view.camera_live)),
             (
-                "本次会话未被陌生人锁死",
-                Some(!ctx.view.status.stranger_latched),
+                "画面中的其他人脸不阻止本人解锁",
+                Some(true),
             ),
         ];
         // 行优先铺：读起来是「左、右、左、右」，而不是先读完整列。
@@ -798,7 +791,7 @@ fn fallback_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             (
                 "policy.fb_stranger",
                 "陌生人脸",
-                "禁止本次会话自动解锁",
+                "本人出现时仍可立即解除",
                 if ctx.cfg.stranger_lock {
                     "已生效"
                 } else {
@@ -861,7 +854,7 @@ fn fallback_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "没有摄像头时完全不进行智能感知，也不会改用键鼠空闲检测锁屏；陌生人锁定会一直持续到手动解除或本次识别会话重置。",
+                "没有摄像头时完全不进行智能感知，也不会改用键鼠空闲检测锁屏；陌生人锁定后，已录入本人出现在画面中会立即解除。",
             )
             .size(9.0)
             .color(theme::faint()),
@@ -879,12 +872,11 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!(
-                        "{count} 人 · {} · {}",
-                        ctx.view.model_kind.label(),
+                        "{count} 人 · 128 + 512 双模型 · {}",
                         if ctx.view.model_ready {
-                            "模型已就绪"
+                            "双模型就绪"
                         } else {
-                            "模型未下载"
+                            "模型准备中"
                         }
                     ))
                         .size(9.0)
@@ -904,97 +896,173 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         );
         ui.add_space(4.0);
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new("特征模型")
-                    .size(9.5)
-                    .color(theme::faint()),
-            );
-            for kind in crate::sense::model::FaceModelKind::ALL {
-                if ui
-                    .selectable_label(kind == ctx.view.model_kind, kind.label())
-                    .clicked()
-                    && kind != ctx.view.model_kind
-                {
-                    ctx.actions.push(PageAction::SetFaceModel(kind));
-                }
-            }
-        });
         ui.label(
             RichText::new(
-                "切换模型后旧档案会保留，但必须用新模型重新录入；旧特征不会参与新模型比较。",
+                "录入一次会同时生成 SFace 128 维与 ArcFace 512 维两套特征；识别时两套模型同时参与，不需要切换或重新录入。",
             )
             .size(9.0)
             .color(theme::faint()),
         );
-        if ctx.view.model_other_profiles > 0 {
-            ui_kit::notice_card(
-                ui,
-                theme::amber(),
-                &format!(
-                    "另有 {} 位档案属于其他模型",
-                    ctx.view.model_other_profiles
-                ),
-                "这些档案在切换回对应模型后仍可使用；当前模型下不会拿它们做比较。",
-                None,
-            );
-        }
         ui.add_space(6.0);
 
-        if !ctx.view.model_ready {
+        for status in &ctx.view.model_statuses {
             ui_kit::soft_block(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(status.kind.label())
+                            .size(11.0)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (text, color) = if status.ready {
+                            ("已就绪", theme::mint())
+                        } else if status.downloading {
+                            ("下载中", theme::amber())
+                        } else if status.error.is_some() {
+                            ("等待重试", theme::danger())
+                        } else {
+                            ("未下载", theme::faint())
+                        };
+                        ui.label(RichText::new(text).size(9.0).color(color));
+                    });
+                });
                 ui.label(
                     RichText::new(format!(
-                        "{} 尚未下载",
-                        ctx.view.model_kind.label()
+                        "{} · 约 {:.0} MB · {}",
+                        status.kind.description(),
+                        status.kind.approx_mb(),
+                        status.kind.license()
                     ))
-                        .size(11.0)
-                        .strong()
-                        .color(theme::text()),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "{} · 约 {:.0} MB · {}。下载一次后缓存在本机；没有网络时可导入官方离线模型包。",
-                        ctx.view.model_kind.description(),
-                        ctx.view.model_size_mb,
-                        ctx.view.model_kind.license()
-                    ))
-                    .size(9.2)
+                    .size(9.0)
                     .color(theme::faint()),
                 );
-                ui.add_space(5.0);
-                if ctx.view.model_downloading {
-                    let total = ctx.view.model_total.max(1) as f32;
-                    let frac = (ctx.view.model_downloaded as f32 / total).clamp(0.0, 1.0);
+                if status.downloading {
+                    let total = status.total.max(1) as f32;
+                    let frac = (status.downloaded as f32 / total).clamp(0.0, 1.0);
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .desired_width(ui.available_width())
                             .fill(theme::accent())
                             .text(format!(
                                 "{:.1} / {:.1} MB",
-                                ctx.view.model_downloaded as f64 / 1_048_576.0,
-                                ctx.view.model_total as f64 / 1_048_576.0
+                                status.downloaded as f64 / 1_048_576.0,
+                                status.total as f64 / 1_048_576.0
                             )),
                     );
-                } else {
-                    ui.horizontal(|ui| {
-                        if ui_kit::primary_button(ui, "下载模型", false).clicked() {
-                            ctx.actions.push(PageAction::DownloadFaceModel);
+                } else if !status.ready {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui_kit::primary_button(ui, "下载", false).clicked() {
+                            ctx.actions
+                                .push(PageAction::DownloadFaceModel(status.kind));
                         }
                         if ui_kit::small_button(ui, "导入离线模型").clicked() {
-                            ctx.actions.push(PageAction::ImportFaceModel);
+                            ctx.actions
+                                .push(PageAction::ImportFaceModel(status.kind));
+                        }
+                        if let Some(retry) = status.retry_in {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} 分 {} 秒后自动重试",
+                                    retry.as_secs() / 60,
+                                    retry.as_secs() % 60
+                                ))
+                                .size(8.8)
+                                .color(theme::faint()),
+                            );
                         }
                     });
                 }
-                if let Some(err) = ctx.view.model_error.as_ref() {
+                if let Some(err) = status.error.as_ref() {
                     ui.label(
                         RichText::new(format!("最近一次失败：{err}"))
-                            .size(9.0)
+                            .size(8.8)
                             .color(theme::danger()),
                     );
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(4.0);
+        }
+
+        if cfg!(windows) && !ctx.view.runtime_ready {
+            ui_kit::soft_block(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("ONNX Runtime + DirectML")
+                            .size(10.5)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(if ctx.view.runtime_downloading {
+                                "后台下载中"
+                            } else {
+                                "未就绪"
+                            })
+                            .size(9.0)
+                            .color(if ctx.view.runtime_downloading {
+                                theme::amber()
+                            } else {
+                                theme::faint()
+                            }),
+                        );
+                    });
+                });
+                ui.label(
+                    RichText::new(
+                        "Windows GPU 加速所需；缺失时仍可用 CPU。启动后台自动下载，失败后每 10 分钟重试一次。",
+                    )
+                    .size(9.0)
+                    .color(theme::faint()),
+                );
+                if let Some(err) = ctx.view.runtime_error.as_ref() {
+                    ui.label(
+                        RichText::new(format!("最近一次失败：{err}"))
+                            .size(8.8)
+                            .color(theme::danger()),
+                    );
+                }
+                if let Some(retry) = ctx.view.runtime_retry_in {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} 分 {} 秒后自动重试",
+                            retry.as_secs() / 60,
+                            retry.as_secs() % 60
+                        ))
+                        .size(8.8)
+                        .color(theme::faint()),
+                    );
+                }
+                if !ctx.view.runtime_downloading
+                    && ui_kit::small_button(ui, "手动下载运行库").clicked()
+                {
+                    ctx.actions.push(PageAction::DownloadSenseDependencies);
+                }
+            });
+            ui.add_space(4.0);
+        }
+        let missing = ctx
+            .view
+            .model_statuses
+            .iter()
+            .any(|status| !status.ready)
+            || (cfg!(windows) && !ctx.view.runtime_ready);
+        if missing {
+            ui.horizontal_wrapped(|ui| {
+                if ui_kit::primary_button(ui, "下载全部缺失依赖", false).clicked() {
+                    ctx.actions.push(PageAction::DownloadSenseDependencies);
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "下载失败会等待 {} 分钟后自动重试；也可随时手动下载",
+                        ctx.view.dependency_retry_secs / 60
+                    ))
+                    .size(8.8)
+                    .color(theme::faint()),
+                );
+            });
+            ui.add_space(6.0);
         }
 
         if let Some(enroll) = ctx.view.enrolling.as_ref() {
@@ -1012,6 +1080,31 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                         }
                     });
                 });
+                ui.add_space(6.0);
+                let current = (enroll.samples + 1).min(enroll.needed.max(1));
+                ui_kit::camera_frame(
+                    ui,
+                    220.0,
+                    &CamFrame {
+                        label: if ctx.view.camera_live {
+                            "录入取景 · 128 + 512 同步采样".to_string()
+                        } else {
+                            "等待摄像头画面".to_string()
+                        },
+                        present: false,
+                        authorized: false,
+                        masked: false,
+                        live: ctx.view.camera_live,
+                        texture: ctx.view.preview_tex.clone(),
+                        bbox: ctx.view.preview_bbox,
+                        face_count: ctx.view.face_count,
+                        overlay: Some(ui_kit::CamOverlay {
+                            title: format!("第 {current}/{} 步 · {}", enroll.needed, enroll.pose.label()),
+                            detail: enroll.hint.clone(),
+                            progress: Some((enroll.samples, enroll.needed)),
+                        }),
+                    },
+                );
                 ui.add_space(6.0);
                 let frac = enroll.samples as f32 / enroll.needed.max(1) as f32;
                 ui.add(
@@ -1033,7 +1126,7 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 );
                 ui.label(
                     RichText::new(
-                        "依次完成正面、左侧、右侧、抬头、低头五个角度；每个角度都会检查尺寸、清晰度和姿态。",
+                        "画面中会提示当前动作；依次完成正面、左侧、右侧、抬头、低头。每个角度只采样一帧，并同时生成 128 / 512 两套特征。",
                     )
                         .size(9.0)
                         .color(theme::faint()),
@@ -1102,8 +1195,8 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             ui_kit::notice_card(
                 ui,
                 theme::amber(),
-                &format!("{} 尚无授权人脸", ctx.view.model_kind.label()),
-                "当前模型没有档案时不会用旧模型特征做匹配，也不会把用户当成陌生人；请先录入。",
+                "尚无授权人脸",
+                "128 / 512 两套模型都没有可用档案时不会进行人脸匹配，也不会把用户当成陌生人；请先录入。",
                 None,
             );
         }
@@ -1114,10 +1207,10 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             let cell_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
             let confirm_id = egui::Id::new("sense.face.delete_confirm");
             let confirm = ui
-                .data(|d| d.get_temp::<(String, FaceModelKind)>(confirm_id))
+                .data(|d| d.get_temp::<String>(confirm_id))
                 .unwrap_or_default();
             let mut next_confirm = confirm.clone();
-            let mut delete: Option<(String, FaceModelKind)> = None;
+            let mut delete: Option<String> = None;
             let faces = ctx.view.faces.clone();
             for row in 0..(faces.len() + cols - 1) / cols {
                 ui.horizontal_top(|ui| {
@@ -1158,15 +1251,21 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                                                 RichText::new(format!(
                                                     "{} 组特征 · {}",
                                                     face.samples,
-                                                    face.model.label()
+                                                    face.models
+                                                        .iter()
+                                                        .map(|kind| kind.label())
+                                                        .collect::<Vec<_>>()
+                                                        .join(" + ")
                                                 ))
                                                 .size(9.0)
                                                 .color(theme::faint()),
                                             );
-                                            if !face.current {
+                                            if face.models.len()
+                                                < crate::sense::model::FaceModelKind::ALL.len()
+                                            {
                                                 ui_kit::badge(
                                                     ui,
-                                                    "需重新录入",
+                                                    "建议补录双模型",
                                                     theme::amber_soft(),
                                                     theme::amber(),
                                                 );
@@ -1174,19 +1273,19 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                                         });
                                     });
                                     ui.add_space(3.0);
-                                    if confirm == (face.name.clone(), face.model) {
+                                    if confirm == face.name {
                                         ui.horizontal(|ui| {
                                             if ui_kit::primary_button(ui, "确认删除", true)
                                                 .clicked()
                                             {
-                                                delete = Some((face.name.clone(), face.model));
+                                                delete = Some(face.name.clone());
                                             }
                                             if ui_kit::small_button(ui, "取消").clicked() {
-                                                next_confirm.0.clear();
+                                                next_confirm.clear();
                                             }
                                         });
                                     } else if ui_kit::small_button(ui, "删除").clicked() {
-                                        next_confirm = (face.name.clone(), face.model);
+                                        next_confirm = face.name.clone();
                                     }
                                 });
                             },
@@ -1194,9 +1293,9 @@ fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                     }
                 });
             }
-            if let Some((name, model)) = delete {
-                next_confirm.0.clear();
-                ctx.actions.push(PageAction::DeleteFace(name, model));
+            if let Some(name) = delete {
+                next_confirm.clear();
+                ctx.actions.push(PageAction::DeleteFace(name));
             }
             ui.data_mut(|d| d.insert_temp(confirm_id, next_confirm));
         }

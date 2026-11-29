@@ -132,6 +132,7 @@ jobs:
           # 主安装包不再内置；程序首次使用 GPU 推理时从 Release 多渠道按需下载。
           # 这里同时生成可离线导入的独立包，两个 DLL 必须一起分发。
           $ortVersion = "1.22.0"
+          $directmlVersion = "1.15.4"
           $nupkg = "dist/onnxruntime-directml-$ortVersion.nupkg"
           $zip = "dist/onnxruntime-directml-$ortVersion.zip"
           $extract = "dist/onnxruntime-directml-$ortVersion"
@@ -140,17 +141,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path $extract | Out-Null
           Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
 
+          # 不要取 runner 系统目录里的 DirectML.dll：GitHub 镜像会随 Windows
+          # 更新漂移，1.15.6 曾在 AMD 驱动上导致 ONNX Runtime 建会话失败。
+          $directmlNupkg = "dist/microsoft.ai.directml-$directmlVersion.nupkg"
+          $directmlZip = "dist/microsoft.ai.directml-$directmlVersion.zip"
+          $directmlExtract = "dist/microsoft.ai.directml-$directmlVersion"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/$directmlVersion/microsoft.ai.directml.$directmlVersion.nupkg" -OutFile $directmlNupkg
+          Copy-Item $directmlNupkg $directmlZip -Force
+          New-Item -ItemType Directory -Force -Path $directmlExtract | Out-Null
+          Expand-Archive -LiteralPath $directmlZip -DestinationPath $directmlExtract -Force
+
           $ort = Join-Path $extract "runtimes/win-x64/native/onnxruntime.dll"
           $providers = Join-Path $extract "runtimes/win-x64/native/onnxruntime_providers_shared.dll"
-          $directml = "target/release/DirectML.dll"
-          if (-not (Test-Path $directml)) {
-            $directml = Join-Path $env:WINDIR "System32/DirectML.dll"
-          }
+          $directml = Join-Path $directmlExtract "bin/x64-win/DirectML.dll"
           if (-not (Test-Path $ort)) {
             throw "onnxruntime.dll not found in the NuGet package"
           }
           if (-not (Test-Path $directml)) {
-            throw "DirectML.dll not found on the runner"
+            throw "DirectML.dll not found in the NuGet package"
           }
           $pack = "dist/wallpaper-rs-directml-runtime"
           New-Item -ItemType Directory -Force -Path $pack | Out-Null

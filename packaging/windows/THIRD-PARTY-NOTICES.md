@@ -70,7 +70,7 @@ Execution Provider**，以兼容 NVIDIA / AMD / Intel 的 DirectX 12 GPU。Direc
 - **ONNX Runtime 1.22.x**：MIT License，Copyright (c) Microsoft Corporation。
   上游：<https://github.com/microsoft/onnxruntime>。主安装包不静态链接、也不
   内置该运行库；首次使用 GPU 推理时可从本应用的 Release 运行库包按需下载，
-  缓存到 `%LOCALAPPDATA%\wallpaper-rs\runtimes\onnxruntime-directml\1.22.0`。
+  缓存到 `%LOCALAPPDATA%\wallpaper-rs\runtimes\onnxruntime-directml\1.22.0-dml1.15.4`。
 - **DirectML**（`DirectML.dll`）：Microsoft DirectML 运行时，与
   `onnxruntime.dll` 一起作为可选 GPU 运行库按需下载或离线导入；使用受
   Microsoft DirectML 许可条款约束。上游与许可：
@@ -111,8 +111,9 @@ SOFTWARE.
 
 ## 人脸识别模型
 
-智能感知功能内嵌以下 OpenCV Zoo 模型，由 ONNX Runtime DirectML 或
-`tract-onnx` 在本机执行：
+智能感知功能使用以下人脸模型：YuNet 检测模型内嵌在程序中，SFace 与
+ArcFace 特征模型在启动后按需下载或离线导入，均由 ONNX Runtime DirectML
+或 `tract-onnx` 在本机执行：
 
 - **YuNet 人脸检测模型**：`face_detection_yunet_2023mar.onnx`
   - 上游：<https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet>
@@ -121,11 +122,15 @@ SOFTWARE.
 - **SFace 人脸特征模型**：`face_recognition_sface_2021dec.onnx`
   - 上游：<https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface>
   - 许可：Apache License 2.0
+- **ArcFace 人脸特征模型**：`arcfaceresnet100-8.onnx`
+  - 上游：<https://github.com/onnx/models/tree/main/validated/vision/body_analysis/arcface>
+  - 许可：Apache License 2.0
 
 完整许可文本随源码仓库与 Windows 安装包提供于 `assets/models/LICENSE-yunet.txt` /
 `licenses/LICENSE-yunet.txt` 与 `assets/models/LICENSE-sface.txt` /
-`licenses/LICENSE-sface.txt`。模型仅在用户本机执行推理；录入的人脸特征与缩略图
-保存在用户配置目录，不上传到本应用或模型提供方。
+`licenses/LICENSE-sface.txt`；其中 Apache License 2.0 正文同时适用于 SFace 与
+ArcFace。模型仅在用户本机执行推理；录入的人脸特征与缩略图保存在用户配置目录，
+不上传到本应用或模型提供方。
 
 YuNet MIT 许可正文：
 
@@ -180,8 +185,9 @@ Windows 电视直播通过系统 **Microsoft Edge WebView2 Runtime** 加载央�
 > This package contains no bundled mpv executable and does not redistribute
 > the WebView2 Runtime. mpv (GPL-2.0-or-later) is downloaded on demand as a
 > separate process; WebView2 is supplied by Microsoft. The embedded YuNet face
-> detector is MIT-licensed and the SFace embedding model is Apache-2.0; full
-> license texts ship in `licenses/`. TV-live channel data,
+> detector is MIT-licensed; the SFace and ArcFace embedding models are
+> Apache-2.0 and are downloaded or imported separately. Full license texts
+> ship in `licenses/`. TV-live channel data,
 > bridge script and core rules are adapted from the MIT-licensed ysp-live
 > project; its complete MIT notice is reproduced above. wry is Apache-2.0 OR
 > MIT and tao is Apache-2.0. Live content comes from the official Yangshipin

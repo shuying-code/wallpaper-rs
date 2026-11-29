@@ -68,6 +68,18 @@ impl FacePose {
             FacePose::Down => "请稍微低头，让额头靠近镜头",
         }
     }
+
+    /// 取景画面中的短动作提示，始终以“请”开头，避免用户只看到
+    /// 模糊的角度名称却不知道该往哪边动。
+    pub fn action(self) -> &'static str {
+        match self {
+            FacePose::Front => "请正视镜头",
+            FacePose::Left => "请把脸转向画面左侧",
+            FacePose::Right => "请把脸转向画面右侧",
+            FacePose::Up => "请稍微抬头",
+            FacePose::Down => "请稍微低头",
+        }
+    }
 }
 
 /// 由 YuNet 的 5 个关键点估算的头部姿态。
@@ -281,7 +293,7 @@ impl FaceStore {
             .find(|f| f.name == name && f.model == model)
     }
 
-    /// 当前模型可用的档案。切到新模型后，旧模型档案保留但不会参与匹配。
+    /// 指定模型可用的档案。两套模型各自匹配，特征空间不会混用。
     pub fn faces_for(&self, model: FaceModelKind) -> Vec<&FaceProfile> {
         self.faces.iter().filter(|f| f.model == model).collect()
     }
@@ -309,6 +321,30 @@ impl FaceStore {
                 if !still_used {
                     let _ = std::fs::remove_file(Self::face_dir().join(rel));
                 }
+            }
+        }
+        removed
+    }
+
+    /// 删除同名用户在两个模型下的全部档案。双模型录入后按「人」删除更符合
+    /// 界面语义，避免只删掉其中一套特征后仍能识别。
+    pub fn remove_name(&mut self, name: &str) -> usize {
+        let thumbnails: Vec<String> = self
+            .faces
+            .iter()
+            .filter(|f| f.name == name)
+            .filter_map(|f| f.thumbnail.clone())
+            .collect();
+        let before = self.faces.len();
+        self.faces.retain(|f| f.name != name);
+        let removed = before - self.faces.len();
+        for rel in thumbnails {
+            let still_used = self
+                .faces
+                .iter()
+                .any(|f| f.thumbnail.as_deref() == Some(rel.as_str()));
+            if !still_used {
+                let _ = std::fs::remove_file(Self::face_dir().join(rel));
             }
         }
         removed
@@ -418,7 +454,8 @@ impl FaceStore {
 /// 推理引擎。只应由单个采集线程持有。
 pub struct FaceEngine {
     detector: InferenceSession,
-    recognizer: Option<InferenceSession>,
+    sface: Option<InferenceSession>,
+    arcface: Option<InferenceSession>,
     kind: FaceModelKind,
 }
 
@@ -428,60 +465,112 @@ impl FaceEngine {
         let detector = InferenceSession::from_static(YUNET, "人脸检测模型")?;
         Ok(Self {
             detector,
-            recognizer: None,
+            sface: None,
+            arcface: None,
             kind,
         })
     }
 
+    /// 加载首选模型。保留给旧调用方；实际识别会尽量同时加载两套模型。
     pub fn load(kind: FaceModelKind) -> Result<Self, String> {
         let mut engine = Self::load_detector_only(kind)?;
         engine.ensure_recognizer()?;
         Ok(engine)
     }
 
+    /// 只要任一套特征模型可用就返回 `true`。双模型都下载后会同时参与识别。
     pub fn has_recognizer(&self) -> bool {
-        self.recognizer.is_some()
+        self.sface.is_some() || self.arcface.is_some()
+    }
+
+    pub fn has_recognizer_for(&self, kind: FaceModelKind) -> bool {
+        match kind {
+            FaceModelKind::Sface128 => self.sface.is_some(),
+            FaceModelKind::ArcFace512 => self.arcface.is_some(),
+        }
+    }
+
+    pub fn ready_models(&self) -> Vec<FaceModelKind> {
+        FaceModelKind::ALL
+            .into_iter()
+            .filter(|kind| self.has_recognizer_for(*kind))
+            .collect()
     }
 
     pub fn model_kind(&self) -> FaceModelKind {
         self.kind
     }
 
-    /// 从本地缓存加载当前特征模型。模型不存在时返回可读错误，不触发网络请求。
+    /// 从本地缓存加载首选特征模型。模型不存在时返回可读错误，不触发网络请求。
     pub fn ensure_recognizer(&mut self) -> Result<(), String> {
-        if self.recognizer.is_some() {
+        self.ensure_recognizer_for(self.kind)
+    }
+
+    /// 从本地缓存加载指定特征模型。两个模型独立缓存，互不覆盖。
+    pub fn ensure_recognizer_for(&mut self, kind: FaceModelKind) -> Result<(), String> {
+        if self.has_recognizer_for(kind) {
             return Ok(());
         }
-        let path = crate::sense::model::resolve(self.kind).ok_or_else(|| {
+        let path = crate::sense::model::resolve(kind).ok_or_else(|| {
             format!(
                 "{} 模型尚未下载（约 {:.0} MB）",
-                self.kind.label(),
-                self.kind.approx_mb()
+                kind.label(),
+                kind.approx_mb()
             )
         })?;
-        let recognizer = InferenceSession::from_file(&path, "人脸特征模型")?;
-        self.recognizer = Some(recognizer);
+        let recognizer = InferenceSession::from_file(&path, kind.label())?;
+        match kind {
+            FaceModelKind::Sface128 => self.sface = Some(recognizer),
+            FaceModelKind::ArcFace512 => self.arcface = Some(recognizer),
+        }
         Ok(())
+    }
+
+    /// 尝试同时加载两套模型；返回已成功的模型。全都不可用时才返回错误。
+    pub fn ensure_recognizers(&mut self) -> Result<Vec<FaceModelKind>, String> {
+        let mut last_error = String::new();
+        for kind in FaceModelKind::ALL {
+            if let Err(error) = self.ensure_recognizer_for(kind) {
+                last_error = error;
+            }
+        }
+        let ready = self.ready_models();
+        if ready.is_empty() {
+            Err(if last_error.is_empty() {
+                "人脸特征模型均未就绪".to_string()
+            } else {
+                last_error
+            })
+        } else {
+            Ok(ready)
+        }
     }
 
     /// 当前实际使用的计算后端。检测与特征模型任一回退 CPU 都按 CPU 展示，
     /// 避免把「检测在 GPU、比对却在 CPU」误报成完整 GPU 加速。
     pub fn compute_backend(&self) -> ComputeBackend {
-        match self.recognizer.as_ref() {
-            Some(recognizer)
-                if recognizer.backend() == ComputeBackend::Cpu
-                    || self.detector.backend() == ComputeBackend::Cpu =>
-            {
-                ComputeBackend::Cpu
-            }
-            _ => self.detector.backend(),
+        let recognizers = [self.sface.as_ref(), self.arcface.as_ref()];
+        if self.detector.backend() == ComputeBackend::Cpu
+            || recognizers
+                .into_iter()
+                .flatten()
+                .any(|r| r.backend() == ComputeBackend::Cpu)
+        {
+            ComputeBackend::Cpu
+        } else {
+            self.detector.backend()
         }
     }
 
     pub fn backend_fallback_reason(&self) -> Option<&str> {
-        self.recognizer
+        self.sface
             .as_ref()
             .and_then(InferenceSession::fallback_reason)
+            .or_else(|| {
+                self.arcface
+                    .as_ref()
+                    .and_then(InferenceSession::fallback_reason)
+            })
             .or_else(|| self.detector.fallback_reason())
     }
 
@@ -590,40 +679,71 @@ impl FaceEngine {
         Ok(nms(raw, 0.3, 10))
     }
 
-    /// 用 5 个关键点做人脸对齐，再提取当前模型维度的归一化特征。
+    /// 用 5 个关键点做人脸对齐，再提取首选模型维度的归一化特征。
     pub fn embed(
         &mut self,
         frame: &RgbImage,
         detection: &FaceDetection,
     ) -> Result<(Vec<f32>, RgbImage), String> {
         let aligned = align(frame, &detection.landmarks);
+        let kind = self.kind;
+        let embedding = self.embed_aligned(&aligned, kind)?;
+        Ok((embedding, aligned))
+    }
+
+    /// 同一张对齐人脸同时提取两套模型特征，供一次录入生成双模型档案。
+    pub fn embed_all(
+        &mut self,
+        frame: &RgbImage,
+        detection: &FaceDetection,
+    ) -> Result<(Vec<(FaceModelKind, Vec<f32>)>, RgbImage), String> {
+        let aligned = align(frame, &detection.landmarks);
+        let mut embeddings = Vec::new();
+        for kind in FaceModelKind::ALL {
+            if !self.has_recognizer_for(kind) {
+                continue;
+            }
+            embeddings.push((kind, self.embed_aligned(&aligned, kind)?));
+        }
+        if embeddings.is_empty() {
+            return Err("人脸识别模型尚未下载，无法提取特征".to_string());
+        }
+        Ok((embeddings, aligned))
+    }
+
+    fn embed_aligned(
+        &mut self,
+        aligned: &RgbImage,
+        kind: FaceModelKind,
+    ) -> Result<Vec<f32>, String> {
         let mut data = vec![0f32; 3 * ALIGN_SIZE * ALIGN_SIZE];
         for (i, pixel) in aligned.pixels().enumerate() {
             data[i] = pixel[0] as f32;
             data[ALIGN_SIZE * ALIGN_SIZE + i] = pixel[1] as f32;
             data[2 * ALIGN_SIZE * ALIGN_SIZE + i] = pixel[2] as f32;
         }
-        let recognizer = self
-            .recognizer
-            .as_mut()
-            .ok_or("人脸识别模型尚未下载，无法提取特征")?;
+        let recognizer = match kind {
+            FaceModelKind::Sface128 => self.sface.as_mut(),
+            FaceModelKind::ArcFace512 => self.arcface.as_mut(),
+        }
+        .ok_or_else(|| format!("{} 模型尚未下载，无法提取特征", kind.label()))?;
         let outputs = recognizer
             .run(&data, [1, 3, ALIGN_SIZE, ALIGN_SIZE])
-            .map_err(|e| format!("人脸特征推理失败：{e}"))?;
+            .map_err(|e| format!("{} 人脸特征推理失败：{e}", kind.label()))?;
         let mut embedding = outputs
             .into_iter()
             .next()
-            .ok_or("人脸特征模型无输出")?;
-        if embedding.len() != self.kind.embed_dim() {
+            .ok_or_else(|| format!("{} 人脸特征模型无输出", kind.label()))?;
+        if embedding.len() != kind.embed_dim() {
             return Err(format!(
                 "人脸特征维度异常：{}（{} 应为 {}）",
                 embedding.len(),
-                self.kind.label(),
-                self.kind.embed_dim()
+                kind.label(),
+                kind.embed_dim()
             ));
         }
         normalize(&mut embedding);
-        Ok((embedding, aligned))
+        Ok(embedding)
     }
 }
 

@@ -9,7 +9,7 @@ use crate::ui_kit; // v2 共享控件
 use crate::wallpaper::{self, Fit}; // 引入依赖
 use eframe::egui; // 引入依赖
 use egui::{Color32, ColorImage, RichText, Rounding, Stroke, TextureHandle, Vec2}; // 引入依赖
-use std::collections::{BTreeSet, HashMap}; // 引入依赖
+use std::collections::{BTreeSet, HashMap, VecDeque}; // 引入依赖
 use std::path::{Path, PathBuf}; // 引入依赖
 use std::sync::mpsc::Receiver; // 引入依赖
 use std::sync::{Arc, RwLock}; // 引入依赖
@@ -32,6 +32,8 @@ const PAGE_IMAGES: usize = 48; // 常量 PAGE_IMAGES
 /// scroll far out of view are evicted (and re-requested when visible again) so
 /// a 3000-image full-disk scan can't pin ~1.4 GB of textures.
 const TEX_CAP: usize = 300; // 常量 TEX_CAP
+/// 依赖下载失败后的自动重试间隔。
+const SENSE_DEP_RETRY: Duration = Duration::from_secs(10 * 60);
 
 struct SenseEnrollUi {
     name: String,
@@ -322,8 +324,7 @@ enum Action {
     RetryPermissions,   // 语句
     OpenPermissionPage, // 语句
     RequestCameraPermission,
-    DownloadFaceModel,
-    ImportFaceModel,
+    DownloadSenseDependencies,
     SetFaceModel(FaceModelKind),
     RestartElevated,
     DismissPermissions, // 语句
@@ -706,10 +707,18 @@ pub struct App {
     /// 本轮解锁期间连续失败的定时身份验证次数。
     sense_verify_failures: u32,
     /// 模型下载线程与进度。
-    sense_model_rx: Option<std::sync::mpsc::Receiver<crate::sense::model::DownloadMsg>>,
+    sense_model_rx:
+        Option<(FaceModelKind, std::sync::mpsc::Receiver<crate::sense::model::DownloadMsg>)>,
     sense_model_downloaded: u64,
     sense_model_total: u64,
     sense_model_error: Option<String>,
+    sense_model_errors: HashMap<FaceModelKind, String>,
+    sense_model_retry_at: HashMap<FaceModelKind, Instant>,
+    sense_model_queue: VecDeque<FaceModelKind>,
+    sense_runtime_rx: Option<Receiver<Result<String, String>>>,
+    sense_runtime_ready: bool,
+    sense_runtime_error: Option<String>,
+    sense_runtime_retry_at: Option<Instant>,
     /// 下载模型后自动开始录入的姓名。
     sense_pending_enroll: Option<String>,
     /// 实时预览纹理与最新识别结果。
@@ -789,10 +798,14 @@ impl App {
         // 本地人脸库是唯一事实来源；旧配置里的姓名仅同步用于兼容显示。
         let gallery_store = crate::sense::face::FaceStore::load();
         cfg.sense.authorized_faces = gallery_store
-            .faces_for(cfg.sense.face_model)
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
+            .names()
+            .into_iter()
+            .fold(Vec::new(), |mut names, name| {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+                names
+            });
         let sense_gallery = Arc::new(RwLock::new(gallery_store));
                                   // Repair stale paths left by older builds, and mirror the persisted
                                   // switch into the current platform's registration on every launch.
@@ -937,6 +950,13 @@ impl App {
             sense_model_downloaded: 0,
             sense_model_total: initial_face_model.size(),
             sense_model_error: None,
+            sense_model_errors: HashMap::new(),
+            sense_model_retry_at: HashMap::new(),
+            sense_model_queue: VecDeque::new(),
+            sense_runtime_rx: None,
+            sense_runtime_ready: !cfg!(windows),
+            sense_runtime_error: None,
+            sense_runtime_retry_at: None,
             sense_pending_enroll: None,
             sense_preview_tex: None,
             sense_latest: None,
@@ -1051,6 +1071,8 @@ impl App {
         if app.cfg.sense.enable {
             app.start_sense_camera();
         }
+        // 512 维模型、128 维模型与推理运行库都在后台准备；缓存齐全时不联网。
+        app.bootstrap_sense_dependencies();
         #[cfg(target_os = "android")]
         if let Err(error) = crate::android_jni::request_media_permissions() {
             app.status = format!("请求媒体权限失败：{error}");
@@ -1626,15 +1648,8 @@ impl App {
                                 .to_string();
                     }
                 }
-                Action::DownloadFaceModel => {
-                    if crate::sense::model::ready(self.cfg.sense.face_model) {
-                        self.status = "人脸识别模型已就绪".to_string();
-                    } else {
-                        self.start_sense_model_download();
-                    }
-                }
-                Action::ImportFaceModel => {
-                    self.import_sense_model();
+                Action::DownloadSenseDependencies => {
+                    self.request_all_sense_dependencies();
                 }
                 Action::SetFaceModel(kind) => {
                     self.switch_sense_model(kind);
@@ -2893,10 +2908,7 @@ impl App {
         self.sense_latest = None;
         self.sense_preview_tex = None;
         self.sense_cam_error = None;
-        self.sense_cam_key = format!(
-            "{}|{:?}",
-            self.cfg.sense.camera_id, self.cfg.sense.face_model
-        );
+        self.sense_cam_key = self.cfg.sense.camera_id.clone();
         self.sense_cam_status = "正在加载人脸模型并打开摄像头…".to_string();
         match crate::sense::camera::CameraWorker::start(
             &self.cfg.sense,
@@ -2948,87 +2960,207 @@ impl App {
         }
     }
 
-    /// 模型刚下载/导入后重启采集线程，启动时一次性预加载 SFace，
-    /// 避免下一次定时验证才加载导致短暂停帧。
+    /// 两套模型都就绪后重启采集线程，一次性预加载 128 / 512，
+    /// 避免下一次定时验证或录入才加载导致短暂停帧。
     fn restart_sense_camera_after_model(&mut self) {
-        if self.cfg.sense.enable && self.sense_cam.is_some() {
+        if self.cfg.sense.enable
+            && self.sense_cam.is_some()
+            && self.sense_enroll.is_none()
+            && crate::sense::model::ready_all()
+        {
             self.start_sense_camera();
         }
     }
 
-    fn start_sense_model_download(&mut self) {
+    /// 启动后自动补齐双模型与 GPU 运行库；已经缓存的依赖不会重复下载。
+    fn bootstrap_sense_dependencies(&mut self) {
+        for kind in FaceModelKind::ALL.into_iter().rev() {
+            if !crate::sense::model::ready(kind) {
+                self.sense_model_queue.push_back(kind);
+            }
+        }
+        self.pump_sense_model_downloads();
+        self.start_sense_runtime_prefetch(false);
+    }
+
+    /// 手动下载入口：绕过 10 分钟等待并排到队首。
+    fn request_sense_model_download(&mut self, kind: FaceModelKind) {
+        if crate::sense::model::ready(kind) {
+            self.sense_model_errors.remove(&kind);
+            self.sense_model_retry_at.remove(&kind);
+            self.status = format!("{} 已就绪", kind.label());
+            return;
+        }
+        self.sense_model_retry_at.remove(&kind);
+        self.sense_model_errors.remove(&kind);
+        if self
+            .sense_model_rx
+            .as_ref()
+            .map(|(active, _)| *active == kind)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        self.sense_model_queue.retain(|queued| *queued != kind);
+        self.sense_model_queue.push_front(kind);
+        self.pump_sense_model_downloads();
+    }
+
+    fn request_all_sense_dependencies(&mut self) {
+        for kind in FaceModelKind::ALL {
+            if !crate::sense::model::ready(kind) {
+                self.sense_model_retry_at.remove(&kind);
+                self.sense_model_errors.remove(&kind);
+                self.sense_model_queue.retain(|queued| *queued != kind);
+                self.sense_model_queue.push_front(kind);
+            }
+        }
+        self.pump_sense_model_downloads();
+        self.sense_runtime_retry_at = None;
+        self.sense_runtime_error = None;
+        self.start_sense_runtime_prefetch(true);
+    }
+
+    fn pump_sense_model_downloads(&mut self) {
         if self.sense_model_rx.is_some() {
             return;
         }
-        let kind = self.cfg.sense.face_model;
-        self.sense_model_error = None;
-        self.sense_model_downloaded = 0;
-        self.sense_model_total = kind.size();
-        self.sense_model_rx = Some(crate::sense::model::start_download(kind));
-        self.push_sense_event(
-            format!(
-                "开始下载 {}（约 {:.0} MB）：自动测速并选择最快渠道",
-                kind.label(),
-                kind.approx_mb()
-            ),
-        );
-        self.status = format!("正在测速并下载 {}…", kind.label());
+        while let Some(kind) = self.sense_model_queue.pop_front() {
+            if crate::sense::model::ready(kind) {
+                continue;
+            }
+            self.sense_model_error = None;
+            self.sense_model_downloaded = 0;
+            self.sense_model_total = kind.size();
+            self.sense_model_rx = Some((kind, crate::sense::model::start_download(kind)));
+            self.push_sense_event(
+                format!(
+                    "开始下载 {}（约 {:.0} MB）：自动测速并选择最快渠道",
+                    kind.label(),
+                    kind.approx_mb()
+                ),
+            );
+            self.status = format!("正在测速并下载 {}…", kind.label());
+            break;
+        }
     }
 
-    /// 切换 128 维 SFace / 512 维 ArcFace。切换后只匹配新模型自己的档案；
-    /// 旧档案保留但仍需重新录入，绝不会拿旧特征去和新模型比较。
+    fn retry_sense_dependencies(&mut self, now: Instant) {
+        if self.sense_model_rx.is_none() {
+            for kind in FaceModelKind::ALL.into_iter().rev() {
+                if crate::sense::model::ready(kind)
+                    || self.sense_model_queue.contains(&kind)
+                    || self
+                        .sense_model_retry_at
+                        .get(&kind)
+                        .is_some_and(|at| *at > now)
+                {
+                    continue;
+                }
+                self.sense_model_queue.push_back(kind);
+            }
+            self.pump_sense_model_downloads();
+        }
+        if !self.sense_runtime_ready
+            && self.sense_runtime_rx.is_none()
+            && self
+                .sense_runtime_retry_at
+                .map(|at| now >= at)
+                .unwrap_or(true)
+        {
+            self.start_sense_runtime_prefetch(false);
+        }
+    }
+
+    fn start_sense_runtime_prefetch(&mut self, manual: bool) {
+        if self.sense_runtime_ready || self.sense_runtime_rx.is_some() {
+            return;
+        }
+        if !manual
+            && self
+                .sense_runtime_retry_at
+                .is_some_and(|at| Instant::now() < at)
+        {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.sense_runtime_rx = Some(rx);
+        self.sense_runtime_error = None;
+        self.push_sense_event(
+            "正在后台准备人脸推理运行库（Windows 优先 DirectML GPU，缺失时自动回退 CPU）"
+                .to_string(),
+        );
+        std::thread::spawn(move || {
+            let _ = tx.send(if manual {
+                crate::sense::prefetch_runtime_manual()
+            } else {
+                crate::sense::prefetch_runtime()
+            });
+        });
+    }
+
+    fn poll_sense_runtime(&mut self, now: Instant) {
+        let result = self.sense_runtime_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("运行库下载线程意外结束".to_string()))
+            }
+        });
+        let Some(result) = result else {
+            return;
+        };
+        self.sense_runtime_rx = None;
+        match result {
+            Ok(path) => {
+                self.sense_runtime_ready = true;
+                self.sense_runtime_error = None;
+                self.sense_runtime_retry_at = None;
+                self.push_sense_event(format!("人脸推理运行库已就绪：{path}"));
+            }
+            Err(error) => {
+                self.sense_runtime_error = Some(error.clone());
+                self.sense_runtime_retry_at = Some(now + SENSE_DEP_RETRY);
+                self.push_sense_event(format!(
+                    "推理运行库下载失败：{error}；10 分钟后自动重试"
+                ));
+            }
+        }
+    }
+
+    /// 选择界面展示与阈值调节的主模型。识别本身始终同时使用 128 / 512，
+    /// 因此切换不再需要重新录入，也不重启摄像头。
     fn switch_sense_model(&mut self, kind: FaceModelKind) {
         if self.cfg.sense.face_model == kind {
             return;
         }
         self.cfg.sense.face_model = kind;
         self.cfg.save();
-        self.sense_model_rx = None;
-        self.sense_model_error = None;
-        self.sense_model_downloaded = 0;
         self.sense_model_total = kind.size();
-        self.sense_enroll = None;
-        self.sense_verify_failures = 0;
-        self.sense_next_verify = Instant::now() + Duration::from_secs(2);
-        self.stop_sense_camera();
-        self.sense_cam_key.clear();
         self.sync_face_config();
-        let has_profiles = self
-            .sense_gallery
-            .read()
-            .map(|g| g.has_model(kind))
-            .unwrap_or(false);
-        let ready = crate::sense::model::ready(kind);
-        let message = if !ready {
-            format!(
-                "已切换到 {}：请先下载 / 导入模型，再重新录入人脸",
-                kind.label()
-            )
-        } else if !has_profiles {
-            format!(
-                "已切换到 {}：该模型还没有档案，请重新录入人脸",
-                kind.label()
-            )
-        } else {
-            format!(
-                "已切换到 {}：使用该模型的 {} 位档案",
-                kind.label(),
-                self.sense_gallery
-                    .read()
-                    .map(|g| g.faces_for(kind).len())
-                    .unwrap_or(0)
-            )
-        };
+        let message = format!(
+            "已选择 {} 作为阈值调节主模型；128 / 512 仍同时参与识别，无需重新录入",
+            kind.label()
+        );
         self.push_sense_event(message.clone());
         self.status = message;
-        self.sense_cam_retry_at = Instant::now();
     }
 
     fn poll_sense_model(&mut self, now: Instant) {
         let mut msgs = Vec::new();
-        if let Some(rx) = self.sense_model_rx.as_ref() {
-            while let Ok(msg) = rx.try_recv() {
-                msgs.push(msg);
+        let active = self.sense_model_rx.as_ref().map(|(kind, _)| *kind);
+        if let Some((_, rx)) = self.sense_model_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => msgs.push(msg),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        msgs.push(crate::sense::model::DownloadMsg::Failed(
+                            "下载线程意外结束".to_string(),
+                        ));
+                        break;
+                    }
+                }
             }
         }
         for msg in msgs {
@@ -3036,27 +3168,43 @@ impl App {
                 crate::sense::model::DownloadMsg::Progress { done, total } => {
                     self.sense_model_downloaded = done;
                     self.sense_model_total = total.max(1);
+                    let label = active
+                        .map(|kind| kind.label())
+                        .unwrap_or("人脸识别模型");
                     self.status = format!(
-                        "正在下载人脸识别模型：{:.1}/{:.1} MB",
+                        "正在下载{label}：{:.1}/{:.1} MB",
                         done as f64 / 1_048_576.0,
                         total as f64 / 1_048_576.0
                     );
                 }
                 crate::sense::model::DownloadMsg::Done(path) => {
+                    let Some(kind) = active.or_else(|| {
+                        FaceModelKind::ALL
+                            .into_iter()
+                            .find(|kind| crate::sense::model::ready(*kind))
+                    }) else {
+                        self.sense_model_rx = None;
+                        continue;
+                    };
                     self.sense_model_rx = None;
                     self.sense_model_error = None;
-                    let kind = self.cfg.sense.face_model;
+                    self.sense_model_errors.remove(&kind);
+                    self.sense_model_retry_at.remove(&kind);
                     self.sense_model_downloaded = kind.size();
                     self.push_sense_event(format!(
                         "{} 已就绪：{}",
                         kind.label(),
                         path.display()
                     ));
-                    self.status = "人脸识别模型已就绪".to_string();
+                    self.status = if crate::sense::model::ready_all() {
+                        "128 维与 512 维模型均已就绪".to_string()
+                    } else {
+                        format!("{} 已就绪，继续准备另一套模型", kind.label())
+                    };
+                    self.pump_sense_model_downloads();
                     self.restart_sense_camera_after_model();
-                    if let Some(name) = self.sense_pending_enroll.take() {
-                        self.begin_face_enroll(name);
-                    } else if !self
+                    self.resume_pending_face_enroll();
+                    if !self
                         .sense_gallery
                         .read()
                         .map(|g| !g.has_model(kind))
@@ -3066,10 +3214,27 @@ impl App {
                     }
                 }
                 crate::sense::model::DownloadMsg::Failed(error) => {
+                    let kind = active.unwrap_or(self.cfg.sense.face_model);
                     self.sense_model_rx = None;
                     self.sense_model_error = Some(error.clone());
-                    self.push_sense_event(format!("人脸识别模型下载失败：{error}"));
-                    self.status = format!("模型下载失败：{error}");
+                    self.sense_model_errors.insert(kind, error.clone());
+                    self.sense_model_retry_at
+                        .insert(kind, now + SENSE_DEP_RETRY);
+                    self.push_sense_event(format!(
+                        "{} 下载失败：{error}；10 分钟后自动重试",
+                        kind.label()
+                    ));
+                    self.status = format!(
+                        "{} 下载失败，10 分钟后自动重试；也可手动重新下载",
+                        kind.label()
+                    );
+                    if self.sense_pending_enroll.is_some() {
+                        if let Some(enroll) = self.sense_enroll.as_mut() {
+                            enroll.hint =
+                                format!("模型下载失败：{error}；可取消后稍后重试");
+                        }
+                    }
+                    self.pump_sense_model_downloads();
                 }
             }
         }
@@ -3085,14 +3250,29 @@ impl App {
             self.status = "已有录入任务，请等待完成或先取消".to_string();
             return;
         }
-        let kind = self.cfg.sense.face_model;
-        if !crate::sense::model::ready(kind) {
-            self.sense_pending_enroll = Some(name);
-            self.start_sense_model_download();
+        let missing = crate::sense::model::missing();
+        if !missing.is_empty() {
+            if self.sense_cam.is_none() {
+                self.start_sense_camera();
+            }
+            self.sense_pending_enroll = Some(name.clone());
+            self.sense_enroll = Some(SenseEnrollUi {
+                name: name.clone(),
+                samples: 0,
+                needed: crate::sense::camera::ENROLL_POSES.len(),
+                pose: crate::sense::face::FacePose::Front,
+                hint: "正在准备 128 维与 512 维模型；画面可用于提前对准，完成后自动开始"
+                    .to_string(),
+            });
+            for kind in missing {
+                self.request_sense_model_download(kind);
+            }
             self.status = format!(
-                "首次录入需先下载 {}（约 {:.0} MB，自动选择最快渠道）",
-                kind.label(),
-                kind.approx_mb()
+                "首次录入需先准备 128 维与 512 维模型（共约 {:.0} MB）；下载完成后会自动开始",
+                FaceModelKind::ALL
+                    .iter()
+                    .map(|kind| kind.approx_mb())
+                    .sum::<f64>()
             );
             return;
         }
@@ -3108,7 +3288,7 @@ impl App {
             self.sense_enroll = Some(SenseEnrollUi {
                 name: name.clone(),
                 samples: 0,
-                needed: 5,
+                needed: crate::sense::camera::ENROLL_POSES.len(),
                 pose: crate::sense::face::FacePose::Front,
                 hint: crate::sense::face::FacePose::Front.instruction().to_string(),
             });
@@ -3119,15 +3299,26 @@ impl App {
         }
     }
 
-    fn import_sense_model(&mut self) {
+    fn resume_pending_face_enroll(&mut self) {
+        if !crate::sense::model::ready_all() {
+            return;
+        }
+        let Some(name) = self.sense_pending_enroll.take() else {
+            return;
+        };
+        self.sense_enroll = None;
+        self.begin_face_enroll(name);
+    }
+
+    fn import_sense_model(&mut self, kind: FaceModelKind) {
         #[cfg(target_os = "android")]
         {
+            let _ = kind;
             self.status = "Android 端请将模型放入应用私有目录后重试".to_string();
             return;
         }
         #[cfg(not(target_os = "android"))]
         {
-            let kind = self.cfg.sense.face_model;
             let Some(path) = rfd::FileDialog::new()
                 .add_filter(format!("{} ONNX 模型", kind.label()), &["onnx"])
                 .set_title(format!("选择 {}", kind.file_name()))
@@ -3138,13 +3329,14 @@ impl App {
             match crate::sense::model::install_from(kind, &path) {
                 Ok(dst) => {
                     self.sense_model_error = None;
+                    self.sense_model_errors.remove(&kind);
+                    self.sense_model_retry_at.remove(&kind);
                     self.sense_model_downloaded = kind.size();
                     self.push_sense_event(format!("已导入离线人脸模型：{}", dst.display()));
                     self.status = "离线人脸模型已安装".to_string();
                     self.restart_sense_camera_after_model();
-                    if let Some(name) = self.sense_pending_enroll.take() {
-                        self.begin_face_enroll(name);
-                    } else if !self
+                    self.resume_pending_face_enroll();
+                    if !self
                         .sense_gallery
                         .read()
                         .map(|g| !g.has_model(kind))
@@ -3163,15 +3355,14 @@ impl App {
     }
 
     fn sync_face_config(&mut self) {
-        let kind = self.cfg.sense.face_model;
-        let names = self
-            .sense_gallery
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .faces_for(kind)
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
+        let mut names = Vec::new();
+        if let Ok(gallery) = self.sense_gallery.read() {
+            for face in &gallery.faces {
+                if !names.contains(&face.name) {
+                    names.push(face.name.clone());
+                }
+            }
+        }
         self.cfg.sense.authorized_faces = names;
     }
 
@@ -3214,31 +3405,40 @@ impl App {
         let latency_ms = latest.map(|f| f.latency_ms).unwrap_or(0);
         let fps = latest.map(|f| f.fps).unwrap_or(0.0);
         let model_kind = self.cfg.sense.face_model;
-        let mut model_other_profiles = 0usize;
-        let faces: Vec<crate::pages::FaceCardView> = self
-            .sense_gallery
-            .read()
-            .map(|g| {
-                g.faces
-                    .iter()
-                    .map(|f| {
-                        if f.model != model_kind {
-                            model_other_profiles += 1;
-                        }
-                        crate::pages::FaceCardView {
-                            name: f.name.clone(),
-                            samples: f.embeddings.len(),
-                            thumbnail: f
-                                .thumbnail
-                                .as_ref()
-                                .map(|p| crate::sense::face::FaceStore::face_dir().join(p)),
-                            model: f.model,
-                            current: f.model == model_kind,
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut faces: Vec<crate::pages::FaceCardView> = Vec::new();
+        let mut face_index: HashMap<String, usize> = HashMap::new();
+        if let Ok(gallery) = self.sense_gallery.read() {
+            for profile in &gallery.faces {
+                let thumbnail = profile
+                    .thumbnail
+                    .as_ref()
+                    .map(|p| crate::sense::face::FaceStore::face_dir().join(p));
+                let idx = *face_index.entry(profile.name.clone()).or_insert_with(|| {
+                    faces.push(crate::pages::FaceCardView {
+                        name: profile.name.clone(),
+                        samples: 0,
+                        thumbnail: None,
+                        models: Vec::new(),
+                        current: false,
+                    });
+                    faces.len() - 1
+                });
+                let face = &mut faces[idx];
+                face.samples += profile.embeddings.len();
+                if !face.models.contains(&profile.model) {
+                    face.models.push(profile.model);
+                }
+                if face.thumbnail.is_none() {
+                    face.thumbnail = thumbnail;
+                }
+            }
+        }
+        for face in &mut faces {
+            face.current = face
+                .models
+                .iter()
+                .any(|kind| crate::sense::model::ready(*kind));
+        }
         let enrolling = self.sense_enroll.as_ref().map(|e| crate::pages::EnrollView {
             name: e.name.clone(),
             samples: e.samples,
@@ -3246,7 +3446,9 @@ impl App {
             pose: e.pose,
             hint: e.hint.clone(),
         });
-        let model_ready = crate::sense::model::ready(model_kind);
+        let model_ready = FaceModelKind::ALL
+            .iter()
+            .all(|kind| crate::sense::model::ready(*kind));
         let compute_backend = latest
             .map(|f| f.compute_backend.clone())
             .filter(|s| !s.is_empty())
@@ -3258,6 +3460,33 @@ impl App {
                 }
             });
         let has_current_faces = faces.iter().any(|f| f.current);
+        let active_model = self.sense_model_rx.as_ref().map(|(kind, _)| *kind);
+        let model_statuses = FaceModelKind::ALL
+            .into_iter()
+            .map(|kind| crate::pages::FaceModelStatusView {
+                kind,
+                ready: crate::sense::model::ready(kind),
+                downloading: active_model == Some(kind),
+                downloaded: if active_model == Some(kind) {
+                    self.sense_model_downloaded
+                } else {
+                    0
+                },
+                total: if active_model == Some(kind) {
+                    self.sense_model_total.max(1)
+                } else {
+                    kind.size()
+                },
+                error: self.sense_model_errors.get(&kind).cloned(),
+                retry_in: self
+                    .sense_model_retry_at
+                    .get(&kind)
+                    .map(|at| at.saturating_duration_since(now))
+                    .filter(|_| !crate::sense::model::ready(kind)),
+            })
+            .collect();
+        let runtime_ready =
+            self.sense_runtime_ready || crate::sense::runtime_present();
         let next_verify_in = if camera_live && has_current_faces && model_ready {
             Some(self.sense_next_verify.saturating_duration_since(now))
         } else {
@@ -3298,7 +3527,15 @@ impl App {
             model_error: self.sense_model_error.clone(),
             model_kind,
             model_size_mb: model_kind.approx_mb(),
-            model_other_profiles,
+            model_statuses,
+            runtime_ready,
+            runtime_downloading: self.sense_runtime_rx.is_some(),
+            runtime_error: self.sense_runtime_error.clone(),
+            runtime_retry_in: self
+                .sense_runtime_retry_at
+                .map(|at| at.saturating_duration_since(now))
+                .filter(|_| !runtime_ready),
+            dependency_retry_secs: SENSE_DEP_RETRY.as_secs(),
         }
     }
 
@@ -3903,32 +4140,27 @@ impl App {
                     self.sense_pending_enroll = None;
                     self.status = "已取消人脸录入".to_string();
                 }
-                PageAction::DeleteFace(name, model) => {
+                PageAction::DeleteFace(name) => {
                     let result = self
                         .sense_gallery
                         .write()
                         .map_err(|_| "人脸库锁失效".to_string())
                         .and_then(|mut g| {
-                            if g.remove(&name, model) {
+                            let removed = g.remove_name(&name);
+                            if removed > 0 {
                                 g.save()?;
-                                Ok(true)
+                                Ok(removed)
                             } else {
-                                Ok(false)
+                                Ok(0)
                             }
                         });
                     match result {
-                        Ok(true) => {
+                        Ok(removed) if removed > 0 => {
                             self.sync_face_config();
-                            self.push_sense_event(format!(
-                                "已删除本地人脸：{name}（{}）",
-                                model.label()
-                            ));
-                            self.status =
-                                format!("已删除「{name}」的 {} 档案", model.label());
+                            self.push_sense_event(format!("已删除本地人脸：{name}（双模型）"));
+                            self.status = format!("已删除「{name}」的 128 / 512 双模型档案");
                         }
-                        Ok(false) => {
-                            self.status = format!("没有找到「{name}」的 {} 档案", model.label())
-                        }
+                        Ok(_) => self.status = format!("没有找到「{name}」的人脸档案"),
                         Err(e) => self.status = format!("删除人脸失败：{e}"),
                     }
                 }
@@ -3947,15 +4179,14 @@ impl App {
                                 .to_string();
                     }
                 }
-                PageAction::DownloadFaceModel => {
-                    if crate::sense::model::ready(self.cfg.sense.face_model) {
-                        self.status = "人脸识别模型已就绪".to_string();
-                    } else {
-                        self.start_sense_model_download();
-                    }
+                PageAction::DownloadFaceModel(kind) => {
+                    self.request_sense_model_download(kind);
                 }
-                PageAction::ImportFaceModel => {
-                    self.import_sense_model();
+                PageAction::ImportFaceModel(kind) => {
+                    self.import_sense_model(kind);
+                }
+                PageAction::DownloadSenseDependencies => {
+                    self.request_all_sense_dependencies();
                 }
                 PageAction::SetFaceModel(kind) => {
                     self.switch_sense_model(kind);
@@ -4083,7 +4314,11 @@ impl App {
                     let has_enrolled_faces = self
                         .sense_gallery
                         .read()
-                        .map(|g| g.has_model(self.cfg.sense.face_model))
+                        .map(|g| {
+                            FaceModelKind::ALL.iter().any(|kind| {
+                                crate::sense::model::ready(*kind) && g.has_model(*kind)
+                            })
+                        })
                         .unwrap_or(false);
                     if !has_enrolled_faces {
                         self.push_sense_event(
@@ -4104,7 +4339,7 @@ impl App {
                             self.sense_unlock_apply = true;
                             self.set_sense_blur(false);
                             self.push_sense_event(
-                                "已授权人脸持续确认：解除应用锁屏".to_string(),
+                                "识别到已授权本人：解除应用锁屏".to_string(),
                             );
                         }
                         crate::config::LockMode::System => {
@@ -4199,10 +4434,7 @@ impl App {
             }
             return;
         }
-        let desired_key = format!(
-            "{}|{:?}",
-            self.cfg.sense.camera_id, self.cfg.sense.face_model
-        );
+        let desired_key = self.cfg.sense.camera_id.clone();
         if self.sense_cam_key != desired_key {
             self.start_sense_camera();
             return;
@@ -4212,7 +4444,12 @@ impl App {
             return;
         }
         if let Some(cam) = self.sense_cam.as_ref() {
-            cam.set_threshold(self.cfg.sense.face_threshold());
+            cam.set_thresholds(
+                self.cfg.sense.face_threshold_for(FaceModelKind::Sface128),
+                self.cfg
+                    .sense
+                    .face_threshold_for(FaceModelKind::ArcFace512),
+            );
         }
     }
 
@@ -4222,19 +4459,29 @@ impl App {
 
     /// 到点才请求一次身份验证；平时的摄像头帧只做在场检测。
     fn maybe_request_sense_verify(&mut self, now: Instant, fullscreen: bool) {
-        if !self.cfg.sense.enable || !self.sense_cam_live || fullscreen {
+        let retry_locked = matches!(
+            self.sense.presence(),
+            crate::sense::Presence::Locked | crate::sense::Presence::Stranger
+        );
+        if !self.cfg.sense.enable
+            || !self.sense_cam_live
+            || (fullscreen && !retry_locked && !self.sense_lock_ui)
+        {
             return;
         }
         let has_faces = self
             .sense_gallery
             .read()
-            .map(|g| g.has_model(self.cfg.sense.face_model))
+            .map(|g| {
+                g.faces.iter().any(|face| {
+                    crate::sense::model::ready(face.model) && !face.embeddings.is_empty()
+                })
+            })
             .unwrap_or(false);
-        if !has_faces || matches!(self.sense.presence(), crate::sense::Presence::Stranger) {
+        if !has_faces {
             return;
         }
-        let locked = matches!(self.sense.presence(), crate::sense::Presence::Locked);
-        if locked && (!self.cfg.sense.auto_unlock || self.cfg.sense.require_pin) {
+        if retry_locked && (!self.cfg.sense.auto_unlock || self.cfg.sense.require_pin) {
             self.sense_next_verify = now + self.sense_verify_interval();
             return;
         }
@@ -4243,9 +4490,14 @@ impl App {
         if self.sense_next_verify > now + interval {
             self.sense_next_verify = now + interval;
         }
-        if !crate::sense::model::ready(self.cfg.sense.face_model) {
+        if FaceModelKind::ALL
+            .iter()
+            .all(|kind| !crate::sense::model::ready(*kind))
+        {
             if self.sense_model_rx.is_none() && self.sense_model_error.is_none() {
-                self.start_sense_model_download();
+                for kind in crate::sense::model::missing() {
+                    self.request_sense_model_download(kind);
+                }
             }
             self.sense_next_verify = now + Duration::from_secs(30);
             return;
@@ -4256,7 +4508,7 @@ impl App {
         if let Some(cam) = self.sense_cam.as_ref() {
             cam.verify_once();
         }
-        let next = if locked {
+        let next = if retry_locked {
             Duration::from_secs(1)
         } else {
             interval
@@ -4300,7 +4552,7 @@ impl App {
                         crate::sense::Presence::Locked | crate::sense::Presence::Stranger
                     );
                     // 解锁状态：逐帧只在场检测；锁定状态只理会真正的验证结果，
-                    // 避免在场占位事件反复重置解锁保持计时。
+                    // 避免普通的在场占位事件误触发解锁。
                     if !locked {
                         events.push(match frame.detection.as_ref() {
                             Some(d) => crate::sense::SenseEvent::Face(
@@ -4364,8 +4616,7 @@ impl App {
                                 },
                             ));
                         } else if locked {
-                            // 锁定态本轮没拿到可用识别结果：重置「持续出现」计时，
-                            // 防止旧命中在下一轮直接满足保持时间。
+                            // 锁定态本轮没拿到可用结论：清掉过期的姓名提示。
                             events.push(crate::sense::SenseEvent::NoFace);
                         }
                     }
@@ -4407,7 +4658,6 @@ impl App {
                 }
                 crate::sense::camera::CamMsg::Enrolled {
                     name,
-                    model,
                     embeddings,
                     thumbnail,
                 } => {
@@ -4415,13 +4665,26 @@ impl App {
                         .sense_gallery
                         .write()
                         .map_err(|_| "人脸库锁失效".to_string())
-                        .and_then(|mut g| g.upsert(&name, model, embeddings, Some(&thumbnail)));
+                        .and_then(|mut gallery| {
+                            for (model, samples) in embeddings {
+                                gallery.upsert(
+                                    &name,
+                                    model,
+                                    samples,
+                                    Some(&thumbnail),
+                                )?;
+                            }
+                            Ok(())
+                        });
                     match result {
                         Ok(()) => {
                             self.sync_face_config();
                             self.sense_enroll = None;
-                            self.push_sense_event(format!("已录入本地人脸：{name}"));
-                            self.status = format!("「{name}」已录入，本地特征库已更新");
+                            self.push_sense_event(format!(
+                                "已录入本地人脸：{name}（128 / 512 双模型）"
+                            ));
+                            self.status =
+                                format!("「{name}」已录入，128 / 512 双模型特征库已更新");
                         }
                         Err(e) => {
                             self.sense_enroll = None;
@@ -4448,13 +4711,20 @@ impl App {
                     let has_faces = self
                         .sense_gallery
                         .read()
-                        .map(|g| g.has_model(self.cfg.sense.face_model))
+                        .map(|g| {
+                            g.faces.iter().any(|face| {
+                                crate::sense::model::ready(face.model)
+                                    && !face.embeddings.is_empty()
+                            })
+                        })
                         .unwrap_or(false);
-                    if has_faces && crate::sense::model::ready(self.cfg.sense.face_model) {
+                    if has_faces && crate::sense::model::ready_all() {
                         // 模型刚出现（离线导入/下载完成），下一轮验证会自动加载。
                         self.sense_next_verify = Instant::now() + Duration::from_secs(2);
-                    } else if has_faces && self.sense_model_error.is_none() {
-                        self.start_sense_model_download();
+                    } else if has_faces {
+                        for kind in crate::sense::model::missing() {
+                            self.request_sense_model_download(kind);
+                        }
                     }
                 }
                 crate::sense::camera::CamMsg::Failed(error) => {
@@ -4480,6 +4750,8 @@ impl App {
         let now = Instant::now();
         self.poll_sense_blur();
         self.poll_sense_model(now);
+        self.poll_sense_runtime(now);
+        self.retry_sense_dependencies(now);
         if self.sense_pending_tray_hide && !self.sense_lock_ui {
             self.sense_pending_tray_hide = false;
             self.sense_pending_minimize = false;
@@ -4516,7 +4788,16 @@ impl App {
         self.ensure_sense_camera();
         let camera_events = self.poll_sense_camera(ctx);
         let camera_live = self.sense_cam_live;
-        let fullscreen = self.cfg.sense.exempt_fullscreen && crate::sense::foreground_fullscreen();
+        // 应用锁屏自身也是全屏窗口。若把它当成“视频 / 游戏全屏”，锁屏后会
+        // 停止请求身份验证，并丢弃验证结果，表现为人一直正对镜头也不自动解锁。
+        let locked = matches!(
+            self.sense.presence(),
+            crate::sense::Presence::Locked | crate::sense::Presence::Stranger
+        );
+        let fullscreen = self.cfg.sense.exempt_fullscreen
+            && !self.sense_lock_ui
+            && !locked
+            && crate::sense::foreground_fullscreen();
 
         if camera_live && !was_live {
             // 摄像头刚连上：从这一刻重新计算第一个验证间隔，不做即时比对。
@@ -4674,7 +4955,7 @@ impl App {
         let (title, subtitle, color) = match presence {
             crate::sense::Presence::Stranger => (
                 "检测到未授权人脸",
-                "本次会话自动解锁已禁用；请让未授权人员离开后手动解除",
+                "已录入本人出现时会自动解除；也可让未授权人员离开后手动解除",
                 theme::danger(),
             ),
             crate::sense::Presence::Locked => (
@@ -4684,7 +4965,7 @@ impl App {
                 } else if !crate::sense::model::ready(self.cfg.sense.face_model) {
                     "人脸识别模型未下载，自动解锁不可用；请手动解除后下载或导入模型"
                 } else if self.cfg.sense.auto_unlock && !self.cfg.sense.require_pin {
-                    "已录入的人脸正对摄像头并保持设定时间，即可自动解锁"
+                    "识别到已录入本人即自动解锁，无需保持；画面中的其他人脸不会阻止本人解锁"
                 } else {
                     "自动解锁已关闭或要求 PIN；请手动解除"
                 },
@@ -4785,6 +5066,7 @@ impl App {
                                             f.detection.as_ref().map(|d| d.face_count)
                                         })
                                         .unwrap_or(0),
+                                    overlay: None,
                                 },
                             );
                         },
@@ -4831,7 +5113,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(format!(
-                                "画面中还有 {unknown_faces} 张未授权人脸，确认后将保持锁定"
+                                "画面中还有 {unknown_faces} 张未授权人脸；本人出现时仍会解锁"
                             ))
                             .size(11.0)
                             .strong()
@@ -4856,6 +5138,224 @@ impl App {
             self.manual_unlock_sense(ctx);
         }
         ctx.request_repaint_after(Duration::from_millis(100));
+    }
+
+    /// 录入人脸时的居中取景层。
+    ///
+    /// 录入入口在「锁屏策略」页的卡片里，但用户真正需要盯的是镜头画面。
+    /// 因此开始录入后，把实时画面和当前应完成的动作提到窗口正中，并用
+    /// 半透明遮罩压暗其余界面，避免在设置页里找小预览、错过采样时机。
+    fn draw_face_enroll_overlay(&mut self, ctx: &egui::Context) {
+        let Some(enroll) = self.sense_enroll.as_ref() else {
+            return;
+        };
+        let name = enroll.name.clone();
+        let samples = enroll.samples;
+        let needed = enroll.needed.max(1);
+        let pose = enroll.pose;
+        let hint = enroll.hint.clone();
+        let live = self.sense_cam_live;
+        let camera_status = self.sense_cam_status.clone();
+        let texture = self.sense_preview_tex.clone();
+        let bbox = self
+            .sense_latest
+            .as_ref()
+            .and_then(|f| f.detection.as_ref().map(|d| d.bbox));
+        let face_count = self
+            .sense_latest
+            .as_ref()
+            .and_then(|f| f.detection.as_ref().map(|d| d.face_count))
+            .unwrap_or(0);
+
+        let screen = ctx.screen_rect();
+        let compact = screen.width() < COMPACT_BREAK;
+        let width = (screen.width() * if compact { 0.92 } else { 0.58 })
+            .clamp(300.0_f32, 700.0_f32)
+            .min((screen.width() - 28.0).max(280.0));
+        let max_height = (screen.height() - 48.0).max(360.0);
+        let preview_height = (width * 0.56)
+            .clamp(190.0_f32, 380.0_f32)
+            .min((max_height - 178.0).max(170.0));
+        let height = (preview_height + 178.0).min(max_height);
+
+        egui::Area::new(egui::Id::new("face_enroll_dim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+                ui.painter()
+                    .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+            });
+
+        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        egui::Window::new("face_enroll_modal")
+            .id(egui::Id::new("face_enroll_modal"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(width, height))
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .movable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::card())
+                    .stroke(Stroke::new(1.0_f32, theme::border()))
+                    .rounding(Rounding::same(18.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: Vec2::new(0.0, 10.0),
+                        blur: 36.0,
+                        spread: 0.0,
+                        color: Color32::from_black_alpha(100),
+                    })
+                    .inner_margin(egui::Margin::symmetric(18.0, 16.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width((width - 36.0).max(240.0));
+                ui.horizontal(|ui| {
+                    let (dot, _) =
+                        ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 5.0, theme::accent());
+                    ui.label(
+                        RichText::new("人脸录入")
+                            .size(15.0)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    ui.label(
+                        RichText::new(format!("· {}", ellipsis(&name, 18)))
+                            .size(13.0)
+                            .color(theme::subtext()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui_kit::small_button(ui, "取消").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    for (i, step) in crate::sense::camera::ENROLL_POSES.iter().enumerate() {
+                        let done = i < samples.min(needed);
+                        let current =
+                            !done && i == samples.min(needed.saturating_sub(1));
+                        let fill = if current {
+                            theme::accent()
+                        } else if done {
+                            ui_kit::with_alpha(theme::mint(), 28)
+                        } else {
+                            theme::extreme()
+                        };
+                        let color = if current {
+                            Color32::WHITE
+                        } else if done {
+                            theme::mint()
+                        } else {
+                            theme::faint()
+                        };
+                        egui::Frame::none()
+                            .fill(fill)
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(step.label())
+                                        .size(9.5)
+                                        .strong()
+                                        .color(color),
+                                );
+                            });
+                    }
+                });
+                ui.add_space(8.0);
+
+                let current = (samples + 1).min(needed);
+                let frame_rect = ui_kit::camera_frame(
+                    ui,
+                    preview_height,
+                    &ui_kit::CamFrame {
+                        label: if live {
+                            "实时取景 · 本地推理".to_string()
+                        } else {
+                            "等待摄像头画面".to_string()
+                        },
+                        present: false,
+                        authorized: false,
+                        masked: false,
+                        live,
+                        texture,
+                        bbox,
+                        face_count,
+                        overlay: Some(ui_kit::CamOverlay {
+                            title: format!("第 {current}/{needed} 步 · {}", pose.label()),
+                            detail: hint.clone(),
+                            progress: Some((samples, needed)),
+                        }),
+                    },
+                );
+
+                // 动作提示直接叠在实时画面顶部，镜头里一眼可见。
+                let action = pose.action();
+                let galley = ui.painter().layout_no_wrap(
+                    action.to_string(),
+                    egui::FontId::proportional(18.0),
+                    Color32::WHITE,
+                );
+                let pill = egui::Rect::from_center_size(
+                    egui::pos2(frame_rect.center().x, frame_rect.top() + 34.0),
+                    Vec2::new(galley.size().x + 34.0, 40.0),
+                );
+                ui.painter()
+                    .rect_filled(pill, Rounding::same(20.0), Color32::from_black_alpha(185));
+                ui.painter().rect_stroke(
+                    pill,
+                    Rounding::same(20.0),
+                    Stroke::new(1.2_f32, ui_kit::with_alpha(theme::accent(), 220)),
+                );
+                ui.painter().galley(
+                    egui::pos2(
+                        pill.center().x - galley.size().x * 0.5,
+                        pill.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    Color32::WHITE,
+                );
+
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(if live {
+                        "按提示完成动作；采样成功后会自动进入下一步。".to_string()
+                    } else if camera_status.is_empty() {
+                        "正在等待摄像头出帧，请检查设备连接与系统隐私授权。".to_string()
+                    } else {
+                        format!("正在等待摄像头出帧：{camera_status}")
+                    })
+                    .size(9.8)
+                    .color(if live { theme::faint() } else { theme::amber() }),
+                );
+                ui.add_space(6.0);
+                let frac = samples as f32 / needed as f32;
+                ui.add(
+                    egui::ProgressBar::new(frac)
+                        .desired_width(ui.available_width())
+                        .fill(theme::accent())
+                        .text(format!("{samples} / {needed} 个角度")),
+                );
+            });
+
+        if cancel {
+            if let Some(cam) = self.sense_cam.as_ref() {
+                cam.cancel_enroll();
+            }
+            self.sense_enroll = None;
+            self.sense_pending_enroll = None;
+            self.status = "已取消人脸录入".to_string();
+        }
+        // 摄像头线程大约 5–6 fps 出分析帧；录入时按 30 fps 重绘，
+        // 画面和提示都不会因为设置页的 500ms 空闲刷新而卡顿。
+        ctx.request_repaint_after(Duration::from_millis(33));
     }
 
     /// 硬件后台采样：仅硬件页可见时激活，离开就停（跨进程 COM 不该常驻）。
@@ -9235,49 +9735,100 @@ impl App {
             ui.separator();
             ui.add_space(8.0);
             let model_kind = self.cfg.sense.face_model;
-            let model_ready = crate::sense::model::ready(model_kind);
+            let sface_ready = crate::sense::model::ready(FaceModelKind::Sface128);
+            let arcface_ready = crate::sense::model::ready(FaceModelKind::ArcFace512);
+            let model_ready = sface_ready && arcface_ready;
+            let downloading = self.sense_model_rx.as_ref().map(|(kind, _)| *kind);
             let desc = if model_ready {
-                format!(
-                    "{} · 约 {:.0} MB · 已就绪，仅在本机使用",
-                    model_kind.label(),
-                    model_kind.approx_mb()
-                )
-            } else if self.sense_model_rx.is_some() {
-                format!(
-                    "{} · 正在测速并下载（约 {:.0} MB）",
-                    model_kind.label(),
-                    model_kind.approx_mb()
-                )
+                "SFace 128 维 + ArcFace 512 维均已就绪，两套模型同时参与识别".to_string()
             } else {
                 format!(
-                    "{} · 约 {:.0} MB · 未下载；可自动选最快国内渠道或导入离线包",
-                    model_kind.label(),
-                    model_kind.approx_mb()
+                    "128 维{} · 512 维{}；缺失项会在后台自动下载，失败后 10 分钟重试",
+                    if sface_ready { "已就绪" } else { "未就绪" },
+                    if arcface_ready { "已就绪" } else { "未就绪" }
                 )
             };
             let _ = setting_row(
                 ui,
                 compact,
-                "人脸识别模型",
+                "双模型识别",
                 &desc,
                 |ui| {
                     if model_ready {
                         ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
-                    } else if self.sense_model_rx.is_some() {
-                        ui.label(RichText::new("下载中").size(10.0).color(theme::amber()));
+                    } else if let Some(kind) = downloading {
+                        ui.label(
+                            RichText::new(format!("{} 下载中", kind.label()))
+                                .size(10.0)
+                                .color(theme::amber()),
+                        );
                     } else {
-                        if ui_kit::small_button(ui, "下载模型").clicked() {
-                            actions.push(Action::DownloadFaceModel);
-                        }
-                        if ui_kit::small_button(ui, "导入离线模型").clicked() {
-                            actions.push(Action::ImportFaceModel);
+                        if ui_kit::small_button(ui, "下载缺失依赖").clicked() {
+                            actions.push(Action::DownloadSenseDependencies);
                         }
                     }
                 },
             );
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            let runtime_ready = self.sense_runtime_ready || crate::sense::runtime_present();
+            let runtime_busy = self.sense_runtime_rx.is_some();
+            let runtime_retry_in = self
+                .sense_runtime_retry_at
+                .map(|at| at.saturating_duration_since(Instant::now()))
+                .filter(|_| !runtime_ready);
+            let runtime_desc = if runtime_ready {
+                if cfg!(windows) {
+                    "ONNX Runtime + DirectML 已就绪；推理优先使用 GPU，不可用时回退 CPU"
+                } else {
+                    "当前平台使用 CPU 推理，无需额外运行库"
+                }
+            } else if runtime_busy {
+                "正在后台下载 ONNX Runtime + DirectML；下载期间仍可回退 CPU"
+            } else {
+                "Windows GPU 加速依赖未就绪；失败后每 10 分钟自动重试，也可手动下载"
+            };
+            let _ = setting_row(
+                ui,
+                compact,
+                "推理运行库",
+                runtime_desc,
+                |ui| {
+                    if runtime_ready {
+                        ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
+                    } else if runtime_busy {
+                        ui.label(
+                            RichText::new("下载中")
+                                .size(10.0)
+                                .color(theme::amber()),
+                        );
+                    } else if ui_kit::small_button(ui, "手动下载运行库").clicked() {
+                        actions.push(Action::DownloadSenseDependencies);
+                    }
+                },
+            );
+            if let Some(error) = self.sense_runtime_error.as_ref() {
+                ui.label(
+                    RichText::new(format!("最近一次运行库下载失败：{error}"))
+                        .size(9.0)
+                        .color(theme::danger()),
+                );
+            }
+            if let Some(retry) = runtime_retry_in {
+                ui.label(
+                    RichText::new(format!(
+                        "{} 分 {} 秒后自动重试",
+                        retry.as_secs() / 60,
+                        retry.as_secs() % 60
+                    ))
+                    .size(9.0)
+                    .color(theme::faint()),
+                );
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new("模型版本")
+                    RichText::new("阈值主模型")
                         .size(9.5)
                         .color(theme::faint()),
                 );
@@ -9293,18 +9844,11 @@ impl App {
             });
             ui.label(
                 RichText::new(
-                    "512 维 ArcFace 对侧脸、远距离和暗光更稳，但模型约 249 MB，且切换后需要重新录入。",
+                    "录入一次同时生成两套特征；512 维对侧脸、远距离和暗光更稳，128 维作为低开销补充，无需切换或重新录入。",
                 )
                 .size(9.0)
                 .color(theme::faint()),
             );
-            if let Some(err) = self.sense_model_error.as_ref() {
-                ui.label(
-                    RichText::new(format!("模型状态：{err}"))
-                        .size(9.0)
-                        .color(theme::danger()),
-                );
-            }
             if !self.sense_cam_status.is_empty() {
                 ui.label(
                     RichText::new(&self.sense_cam_status)
@@ -9388,11 +9932,12 @@ impl App {
         settings_card(ui, "判定", |ui| {
             ui.label(
                 RichText::new(format!(
-                    "离开判定 {}s · 身份每 {} 分钟验证一次 · 连续失败 {} 次锁定 · 相似度阈值 {:.0}% · 二次确认 {} · 陌生人锁定 {} · 授权人脸 {} 位",
+                    "离开判定 {}s · 身份每 {} 分钟验证一次 · 连续失败 {} 次锁定 · SFace 128 阈值 {:.0}% · ArcFace 512 阈值 {:.0}% · 二次确认 {} · 陌生人锁定 {} · 授权人脸 {} 位",
                     self.cfg.sense.away_secs,
                     self.cfg.sense.verify_interval_secs / 60,
                     self.cfg.sense.verify_fail_limit,
-                    self.cfg.sense.face_threshold() * 100.0,
+                    self.cfg.sense.face_threshold_for(FaceModelKind::Sface128) * 100.0,
+                    self.cfg.sense.face_threshold_for(FaceModelKind::ArcFace512) * 100.0,
                     if self.cfg.sense.confirm_second_pass {
                         "开"
                     } else {
@@ -9409,35 +9954,43 @@ impl App {
                 .color(theme::subtext()),
             );
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("相似度阈值")
-                        .size(10.5)
-                        .strong()
-                        .color(theme::text()),
-                );
-                let (lo, hi) = self.cfg.sense.face_model.threshold_range();
-                let mut threshold = self.cfg.sense.face_threshold().clamp(lo, hi);
-                if ui
-                    .add_sized(
-                        egui::vec2(180.0, 18.0),
-                        egui::Slider::new(&mut threshold, lo..=hi)
-                            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                    )
-                    .changed()
-                {
-                    self.cfg.sense.set_face_threshold(threshold);
-                }
-                ui.label(
-                    RichText::new(if self.sense_cam_live {
-                        "即时生效"
-                    } else {
-                        "摄像头出帧后生效"
-                    })
-                    .size(9.0)
-                    .color(theme::faint()),
-                );
-            });
+            ui.label(
+                RichText::new("两套模型分别判定，任一稳定命中已录入本人即可解锁")
+                    .size(10.0)
+                    .strong()
+                    .color(theme::text()),
+            );
+            for kind in FaceModelKind::ALL {
+                let (lo, hi) = kind.threshold_range();
+                let mut threshold = self.cfg.sense.face_threshold_for(kind).clamp(lo, hi);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(kind.label())
+                            .size(10.0)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    if ui
+                        .add_sized(
+                            egui::vec2(180.0, 18.0),
+                            egui::Slider::new(&mut threshold, lo..=hi)
+                                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                        )
+                        .changed()
+                    {
+                        self.cfg.sense.set_face_threshold_for(kind, threshold);
+                    }
+                    ui.label(
+                        RichText::new(if self.sense_cam_live {
+                            "即时生效"
+                        } else {
+                            "摄像头出帧后生效"
+                        })
+                        .size(9.0)
+                        .color(theme::faint()),
+                    );
+                });
+            }
             ui.label(
                 RichText::new(
                     "判定使用最近约 3–4 秒的多帧综合相似度，至少两帧一致才用于解锁；单帧高分只作显示。",
@@ -10511,6 +11064,7 @@ impl eframe::App for App {
         } // 块结束
         self.draw_status_bar(ctx); // 语句
         self.draw_center(ctx, &mut actions); // 语句
+        self.draw_face_enroll_overlay(ctx);
         self.apply(ctx, actions); // 语句
         self.draw_quit_prompt(ctx); // 智能感知开启时，关窗先确认是否彻底退出
         if self.live.snapshot().active() {

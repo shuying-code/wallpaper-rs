@@ -111,9 +111,6 @@ pub struct SenseCfg {
     pub lock_mode: LockMode,
     /// 回到座位自动解锁：默认解锁应用级全屏锁；系统锁屏只唤醒屏幕。
     pub auto_unlock: bool,
-    /// 授权人脸需要连续出现多久才解除应用锁屏（秒）。
-    #[serde(default = "default_unlock_hold")]
-    pub unlock_hold_secs: u32,
     /// 身份验证间隔（秒）：解锁状态下每隔这么久完整核对一次主身份；
     /// 期间采集线程仍会约每秒巡检多张人脸用于陌生人锁定。手动解锁后重新计时。
     #[serde(default = "default_verify_interval")]
@@ -123,13 +120,13 @@ pub struct SenseCfg {
     pub verify_fail_limit: u32,
     /// 人脸之外是否还要求 PIN / 密码。
     pub require_pin: bool,
-    /// 检测到未授权人脸立即锁定，且本次会话禁止自动解锁。
+    /// 画面中没有已录入本人时，检测到未授权人脸会锁定；本人出现仍可解锁。
     pub stranger_lock: bool,
     /// 陌生人脸是否存一帧快照（隐私敏感，默认关）。
     pub stranger_snapshot: bool,
     /// 人脸相似度阈值（余弦相似度，0–1；UI 可调范围 0.30–0.80）。
     pub threshold: f32,
-    /// 当前使用的特征模型。旧配置缺省为轻量 SFace。
+    /// 界面阈值调节的主特征模型。识别始终同时使用 128 / 512。
     #[serde(default)]
     pub face_model: FaceModelKind,
     /// ArcFace 512 维的独立阈值；与 SFace 的分数分布不同，不能共用。
@@ -160,7 +157,6 @@ impl Default for SenseCfg {
             lock_actions: vec![LockAction::Lock],
             lock_mode: LockMode::App,
             auto_unlock: true,
-            unlock_hold_secs: 1,
             verify_interval_secs: 180,
             verify_fail_limit: 5,
             require_pin: false,
@@ -177,10 +173,6 @@ impl Default for SenseCfg {
     }
 }
 
-fn default_unlock_hold() -> u32 {
-    1
-}
-
 fn default_verify_interval() -> u32 {
     180
 }
@@ -194,23 +186,33 @@ fn default_threshold_arcface() -> f32 {
 }
 
 impl SenseCfg {
-    /// 当前模型对应的相似度阈值。
+    /// 当前阈值主模型对应的相似度阈值。
     pub fn face_threshold(&self) -> f32 {
-        match self.face_model {
+        self.face_threshold_for(self.face_model)
+    }
+
+    /// 指定模型对应的相似度阈值。双模型同时识别时两个阈值分别生效。
+    pub fn face_threshold_for(&self, kind: FaceModelKind) -> f32 {
+        match kind {
             FaceModelKind::Sface128 => self.threshold,
             FaceModelKind::ArcFace512 => self.threshold_arcface,
         }
     }
 
-    /// 写回当前模型的阈值，不影响另一个模型的设置。
+    /// 写回当前阈值主模型的阈值，不影响另一个模型的设置。
     pub fn set_face_threshold(&mut self, value: f32) {
-        let (min, max) = self.face_model.threshold_range();
+        self.set_face_threshold_for(self.face_model, value);
+    }
+
+    /// 写回指定模型的阈值，不影响另一个模型的设置。
+    pub fn set_face_threshold_for(&mut self, kind: FaceModelKind, value: f32) {
+        let (min, max) = kind.threshold_range();
         let value = if value.is_finite() {
             value.clamp(min, max)
         } else {
-            self.face_model.default_threshold()
+            kind.default_threshold()
         };
-        match self.face_model {
+        match kind {
             FaceModelKind::Sface128 => self.threshold = value,
             FaceModelKind::ArcFace512 => self.threshold_arcface = value,
         }
@@ -646,7 +648,6 @@ fn parse_and_migrate(p: &std::path::Path) -> Option<Config> {
         }
         c.sense.sense_rev = 2;
     }
-    c.sense.unlock_hold_secs = c.sense.unlock_hold_secs.clamp(1, 10);
     c.sense.verify_interval_secs = c.sense.verify_interval_secs.clamp(60, 3600);
     c.sense.verify_fail_limit = c.sense.verify_fail_limit.clamp(1, 20);
     Some(c)

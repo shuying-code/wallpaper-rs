@@ -6,7 +6,7 @@
 //! 显卡驱动、虚拟机或远程桌面环境直接退出。其他平台继续使用 CPU。
 
 #[cfg(windows)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tract_onnx::prelude::*;
@@ -270,10 +270,102 @@ fn load_directml(bytes: &[u8]) -> Result<ort::session::Session, String> {
 
 #[cfg(windows)]
 fn ensure_ort_gpu_runtime() -> Result<PathBuf, String> {
-    use std::sync::OnceLock;
+    ensure_ort_gpu_runtime_impl(false)
+}
 
-    static RUNTIME: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    RUNTIME.get_or_init(load_or_install_ort_gpu).clone()
+#[cfg(windows)]
+fn ensure_ort_gpu_runtime_impl(force: bool) -> Result<PathBuf, String> {
+    use std::sync::{Mutex, OnceLock};
+
+    struct RuntimeCache {
+        ready: Option<PathBuf>,
+        failed_at: Option<Instant>,
+        error: String,
+    }
+
+    const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+    static RUNTIME: OnceLock<Mutex<RuntimeCache>> = OnceLock::new();
+    let mut cache = RUNTIME
+        .get_or_init(|| {
+            Mutex::new(RuntimeCache {
+                ready: None,
+                failed_at: None,
+                error: String::new(),
+            })
+        })
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(path) = cache.ready.as_ref() {
+        return Ok(path.clone());
+    }
+    if force {
+        cache.failed_at = None;
+        cache.error.clear();
+    }
+    if cache
+        .failed_at
+        .is_some_and(|at| at.elapsed() < RETRY_AFTER)
+    {
+        return Err(cache.error.clone());
+    }
+    match load_or_install_ort_gpu() {
+        Ok(path) => {
+            cache.ready = Some(path.clone());
+            cache.failed_at = None;
+            cache.error.clear();
+            Ok(path)
+        }
+        Err(error) => {
+            cache.failed_at = Some(Instant::now());
+            cache.error = error.clone();
+            Err(error)
+        }
+    }
+}
+
+/// 启动时在后台准备 GPU 运行库。未安装时自动下载；失败后
+/// [`ensure_ort_gpu_runtime`] 会间隔 10 分钟再试。
+pub fn prefetch_runtime() -> Result<String, String> {
+    prefetch_runtime_impl(false)
+}
+
+/// 用户手动点击下载时立即重试，不等待后台 10 分钟冷却。
+pub fn prefetch_runtime_manual() -> Result<String, String> {
+    prefetch_runtime_impl(true)
+}
+
+fn prefetch_runtime_impl(force: bool) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let path = ensure_ort_gpu_runtime_impl(force)?;
+        Ok(path.display().to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = force;
+        Ok("CPU（无需额外运行库）".to_string())
+    }
+}
+
+/// 当前是否已经能复用现成的 ONNX Runtime（不触发下载）。
+pub fn runtime_present() -> bool {
+    #[cfg(windows)]
+    {
+        if std::env::var_os("ORT_DYLIB_PATH")
+            .map(PathBuf::from)
+            .is_some_and(|path| path.is_file())
+        {
+            return true;
+        }
+        ort_runtime_dirs()
+            .iter()
+            .any(|dir| dir.join("onnxruntime.dll").is_file())
+            || ort_cache_dir().join("onnxruntime.dll").is_file()
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -431,11 +523,15 @@ fn ort_cache_dir() -> std::path::PathBuf {
         .join(ORT_RUNTIME_VERSION)
 }
 
-/// `ort` / `ort-sys` 编译时绑定 ONNX Runtime 1.22 C API。缓存目录带版本号，
-/// 应用升级到新的 ORT 版本时会自动下载新目录；下载成功后清理旧版本，既不会
+/// `ort` / `ort-sys` 编译时绑定 ONNX Runtime 1.22 C API。缓存目录带 ORT 与
+/// DirectML 版本号，应用升级运行库时自动下载新目录，成功后清理旧版本，既不
 /// 永久复用过期运行库，也不会在 DLL 正被加载时原地覆盖。
+///
+/// DirectML 固定为 1.15.4：1.15.6 在部分 AMD 驱动上建会话时会以
+/// `0x80070715`（资源类型不存在）失败。目录名同时带 DirectML 后缀，确保
+/// 已缓存坏版本的机器在升级后重新下载。
 #[cfg(windows)]
-const ORT_RUNTIME_VERSION: &str = "1.22.0";
+const ORT_RUNTIME_VERSION: &str = "1.22.0-dml1.15.4";
 
 #[cfg(windows)]
 fn cleanup_old_ort_runtimes(current: &Path) {

@@ -17,6 +17,7 @@ mod infer;
 pub mod model;
 pub mod stats;
 
+pub use infer::{prefetch_runtime, prefetch_runtime_manual, runtime_present};
 pub use stats::DailyStats;
 
 /// 感知状态。
@@ -31,7 +32,7 @@ pub enum Presence {
     Countdown,
     /// 已锁定。
     Locked,
-    /// 检测到未授权人脸：本次会话不再自动解锁。
+    /// 检测到未授权人脸：已锁定，已录入本人出现时仍可解除。
     Stranger,
 }
 
@@ -61,8 +62,8 @@ pub struct FaceHit {
     /// 是否来自一次真正的身份验证。摄像头逐帧的「检测到人脸」只是在场判定，
     /// `verified = false`，不能覆盖上一次已验证的姓名与相似度。
     pub verified: bool,
-    /// 是否确认存在未授权人脸。只有它才会触发陌生人锁屏；单纯的“这次没认出来”
-    /// （例如离得太远、背光）只算验证失败，不把本人永久标成陌生人。
+    /// 是否确认存在未授权人脸；只有画面中没有已录入本人时才会触发陌生人锁屏。
+    /// 单纯的“这次没认出来”（例如离得太远、背光）只算验证失败，不误锁本人。
     pub intruder: bool,
 }
 
@@ -96,7 +97,7 @@ pub enum SenseEffect {
     CancelCountdown,
     /// 立即执行锁定动作序列。
     Lock,
-    /// 已授权人脸持续出现，解除应用锁屏（或唤醒系统锁屏）。
+    /// 识别到已授权本人，解除应用锁屏（或唤醒系统锁屏）。
     Unlock,
     /// 壁纸虚化开关。
     BlurWallpaper(bool),
@@ -120,7 +121,7 @@ pub struct SenseStatus {
     pub countdown_left: Duration,
     /// 最近一条事件文案。
     pub last_event: String,
-    /// 本次会话是否被陌生人脸锁死。
+    /// 当前是否因陌生人脸锁定；已录入本人出现后可解除。
     pub stranger_latched: bool,
 }
 
@@ -135,8 +136,6 @@ pub struct SenseEngine {
     confirm_deadline: Option<Instant>,
     face: Option<FaceHit>,
     stranger_latched: bool,
-    /// 锁定态下授权人脸开始出现的时间；用于避免一帧误识别就解锁。
-    unlock_since: Option<Instant>,
     last_event: String,
     last_input: Instant,
 }
@@ -158,7 +157,6 @@ impl SenseEngine {
             confirm_deadline: None,
             face: None,
             stranger_latched: false,
-            unlock_since: None,
             last_event: "等待首帧".to_string(),
             last_input: now,
         }
@@ -186,21 +184,42 @@ impl SenseEngine {
                 }
             }
             SenseEvent::Face(hit) => {
-                // 锁定态只接受真正的验证结果；逐帧在场检测不能重置保持计时。
+                // 锁定态只接受真正的验证结果；逐帧在场检测不能触发解锁。
                 if self.presence == Presence::Locked && !hit.verified {
                     return out;
                 }
                 if hit.verified || self.face.is_none() {
                     self.face = Some(hit.clone());
                 }
-                if hit.intruder {
+                let owner_present = hit.verified && hit.authorized && hit.enrolled;
+                // 只要验证到已录入本人，就立即解除应用锁屏；不再要求保持时间，
+                // 画面里有其他未授权人脸也不阻止本人解锁。
+                if matches!(self.presence, Presence::Locked | Presence::Stranger)
+                    && owner_present
+                    && cfg.auto_unlock
+                    && !cfg.require_pin
+                {
+                    self.presence = Presence::Present;
+                    self.present_since = Some(now);
+                    self.miss_since = None;
+                    self.countdown_deadline = None;
+                    self.confirm_deadline = None;
+                    self.countdown_total = 0;
+                    self.stranger_latched = false;
+                    out.push(SenseEffect::Unlock);
+                    out.push(SenseEffect::Log(format!(
+                        "识别到已录入本人，解除锁屏：{}",
+                        hit.name
+                    )));
+                    return out;
+                }
+                if hit.intruder && !owner_present {
                     if cfg.stranger_lock && self.presence != Presence::Stranger {
                         let was_locked = self.presence == Presence::Locked;
                         self.presence = Presence::Stranger;
                         self.stranger_latched = true;
                         self.countdown_deadline = None;
                         self.confirm_deadline = None;
-                        self.unlock_since = None;
                         if !was_locked {
                             out.push(SenseEffect::Lock);
                         }
@@ -214,34 +233,9 @@ impl SenseEngine {
                 if !hit.authorized {
                     // 只是本次没匹配上（距离、角度、光照），保持原在场状态；
                     // 定时验证失败次数由 UI 侧单独累计，避免误锁本人。
-                    if self.presence == Presence::Locked {
-                        // 连续验证被打断：下一帧必须重新累计保持时间。
-                        self.unlock_since = None;
-                    }
                     return out;
                 }
-                // 锁定态下只有「确实命中本地人脸库」的样本能解除应用锁屏。
-                // 人脸库为空时的在场检测命中（`enrolled = false`）绝不能解锁。
                 if self.presence == Presence::Locked {
-                    if !hit.enrolled
-                        || !cfg.auto_unlock
-                        || self.stranger_latched
-                        || cfg.require_pin
-                    {
-                        self.unlock_since = None;
-                        return out;
-                    }
-                    let started = *self.unlock_since.get_or_insert(now);
-                    let hold = Duration::from_secs(cfg.unlock_hold_secs.max(1) as u64);
-                    if now.saturating_duration_since(started) >= hold {
-                        self.presence = Presence::Present;
-                        self.present_since = Some(now);
-                        self.miss_since = None;
-                        self.unlock_since = None;
-                        self.stranger_latched = false;
-                        out.push(SenseEffect::Unlock);
-                        out.push(SenseEffect::Log(format!("已识别人脸，解除锁屏：{}", hit.name)));
-                    }
                     return out;
                 }
                 if self.presence == Presence::Stranger {
@@ -255,14 +249,12 @@ impl SenseEngine {
                 self.countdown_deadline = None;
                 self.confirm_deadline = None;
                 self.countdown_total = 0;
-                self.unlock_since = None;
                 if self.present_since.is_none() {
                     self.present_since = Some(now);
                 }
             }
             SenseEvent::NoFace => {
                 self.face = None;
-                self.unlock_since = None;
                 match self.presence {
                     Presence::Present => {
                         let miss = *self.miss_since.get_or_insert(now);
@@ -297,7 +289,6 @@ impl SenseEngine {
             }
             SenseEvent::CameraLost => {
                 self.face = None;
-                self.unlock_since = None;
                 match self.presence {
                     Presence::Present | Presence::Countdown => {
                         let was_counting = self.presence == Presence::Countdown;
@@ -362,7 +353,6 @@ impl SenseEngine {
                 self.countdown_deadline = None;
                 self.confirm_deadline = None;
                 self.stranger_latched = false;
-                self.unlock_since = None;
                 out.push(SenseEffect::Lock);
                 out.push(SenseEffect::Log("手动锁定".into()));
             }
@@ -375,7 +365,6 @@ impl SenseEngine {
                     self.countdown_deadline = None;
                     self.confirm_deadline = None;
                     self.stranger_latched = false;
-                    self.unlock_since = None;
                     out.push(SenseEffect::Lock);
                     out.push(SenseEffect::Log(format!(
                         "连续 {count} 次身份验证未通过，已立即锁定"
@@ -390,7 +379,6 @@ impl SenseEngine {
                 self.countdown_deadline = None;
                 self.confirm_deadline = None;
                 self.countdown_total = 0;
-                self.unlock_since = None;
                 self.stranger_latched = false;
                 out.push(SenseEffect::CancelCountdown);
                 out.push(SenseEffect::Log("我还在：重置离开计时".into()));
@@ -689,20 +677,20 @@ mod tests {
     }
 
     #[test]
-    fn stranger_locks_and_blocks_auto_unlock() {
+    fn enrolled_owner_unlocks_even_after_stranger_lock() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::Face(hit(false)), &c);
         assert_eq!(e.presence(), Presence::Stranger);
-        // 再次看到已授权人脸也不解锁
+        // 只要已录入本人重新出现，就立即解除陌生人锁定。
         let out = e.step(
             t0 + Duration::from_secs(2),
             &SenseEvent::Face(hit(true)),
             &c,
         );
-        assert!(!out.contains(&SenseEffect::Unlock));
-        assert_eq!(e.presence(), Presence::Stranger);
+        assert!(out.contains(&SenseEffect::Unlock));
+        assert_eq!(e.presence(), Presence::Present);
     }
 
     #[test]
@@ -726,19 +714,19 @@ mod tests {
     }
 
     #[test]
-    fn intruder_flag_locks_even_if_primary_face_is_authorized() {
+    fn verified_owner_wins_over_intruder_flag() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
         let t0 = Instant::now();
         let mut mixed = hit(true);
         mixed.intruder = true;
         let out = e.step(t0, &SenseEvent::Face(mixed), &c);
-        assert!(out.contains(&SenseEffect::Lock));
-        assert_eq!(e.presence(), Presence::Stranger);
+        assert!(!out.contains(&SenseEffect::Lock));
+        assert_eq!(e.presence(), Presence::Present);
     }
 
     #[test]
-    fn manual_lock_then_authorized_face_emits_unlock_after_hold() {
+    fn manual_lock_then_authorized_face_unlocks_immediately() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
         let t0 = Instant::now();
@@ -746,12 +734,6 @@ mod tests {
         assert_eq!(e.presence(), Presence::Locked);
         let out = e.step(
             t0 + Duration::from_secs(3),
-            &SenseEvent::Face(hit(true)),
-            &c,
-        );
-        assert!(!out.contains(&SenseEffect::Unlock));
-        let out = e.step(
-            t0 + Duration::from_secs(4),
             &SenseEvent::Face(hit(true)),
             &c,
         );
@@ -775,33 +757,23 @@ mod tests {
     }
 
     #[test]
-    fn failed_verification_restarts_unlock_hold() {
+    fn failed_verification_does_not_block_later_owner_unlock() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::ManualLock, &c);
-        e.step(
-            t0 + Duration::from_secs(1),
-            &SenseEvent::Face(hit(true)),
-            &c,
-        );
         let mut failed = hit(true);
         failed.authorized = false;
         failed.enrolled = false;
         failed.intruder = false;
-        e.step(
+        let out = e.step(
             t0 + Duration::from_secs(2),
             &SenseEvent::Face(failed),
             &c,
         );
-        let out = e.step(
-            t0 + Duration::from_millis(2_500),
-            &SenseEvent::Face(hit(true)),
-            &c,
-        );
         assert!(!out.contains(&SenseEffect::Unlock));
         let out = e.step(
-            t0 + Duration::from_millis(3_600),
+            t0 + Duration::from_millis(2_100),
             &SenseEvent::Face(hit(true)),
             &c,
         );
