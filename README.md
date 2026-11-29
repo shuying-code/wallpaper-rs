@@ -30,6 +30,8 @@
 
 前往 [最新 Release](https://github.com/shuying-code/wallpaper-rs/releases/latest) 下载对应平台安装包：
 
+> 每次推送 `main` 都会自动重新构建并更新 `latest` 滚动发行包；正式版本仍使用 `v*` 标签发布。
+
 | 平台 | 便携版 | 安装包 |
 |---|---|---|
 | Windows (x64) | [.zip](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64.zip) · [单文件 exe](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64.exe) | [安装器 setup.exe](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64-setup.exe) |
