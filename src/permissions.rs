@@ -96,6 +96,34 @@ pub fn open_authorization(dir: Option<&Path>) {
     } // 块结束
 } // 块结束
 
+/// Open the operating system's camera privacy page. Desktop systems do not let
+/// an app force a camera consent dialog; the system settings page is the
+/// supported place to grant it. Returns whether a page was opened.
+pub fn open_camera_privacy() -> bool {
+    #[cfg(target_os = "macos")] // 语句
+    {
+        return std::process::Command::new("open") // 返回
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") // 语句
+            .spawn() // 语句
+            .is_ok(); // 返回
+    } // 块结束
+    #[cfg(windows)] // 语句
+    {
+        return std::process::Command::new("explorer") // 返回
+            .arg("ms-settings:privacy-webcam") // 语句
+            .spawn() // 语句
+            .is_ok(); // 返回
+    } // 块结束
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))] // 语句
+    {
+        return false; // 返回
+    } // 块结束
+    #[cfg(target_os = "android")] // 语句
+    {
+        return crate::android_jni::request_media_permissions().is_ok(); // 返回
+    } // 块结束
+} // 块结束
+
 #[cfg(test)] // 语句
 mod tests {
     // 模块 tests

@@ -62,7 +62,26 @@ impl LockAction {
             LockAction::Blur => "虚化壁纸",
             LockAction::MonitorOff => "息屏",
             LockAction::Mute => "静音",
-            LockAction::Lock => "Win+L 锁屏",
+            LockAction::Lock => "锁定屏幕",
+        }
+    }
+}
+
+/// 锁屏方式。
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LockMode {
+    /// 应用内全屏锁屏：能被人脸识别自动解除，但不是 Windows 安全桌面。
+    #[default]
+    App,
+    /// 调用 `LockWorkStation()`；必须由 Windows 登录界面验证，无法自动解锁。
+    System,
+}
+
+impl LockMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            LockMode::App => "应用锁屏（可自动解锁）",
+            LockMode::System => "系统锁屏（Win+L）",
         }
     }
 }
@@ -86,21 +105,35 @@ pub struct SenseCfg {
     pub input_reset_secs: u32,
     /// 离开后按序执行的动作。
     pub lock_actions: Vec<LockAction>,
-    /// 回到座位自动解锁（普通用户态只能做到「唤醒 + 提示」）。
+    /// 锁屏方式。应用锁屏可自动解除；系统锁屏受安全桌面限制，只能唤醒提示。
+    #[serde(default)]
+    pub lock_mode: LockMode,
+    /// 回到座位自动解锁：默认解锁应用级全屏锁；系统锁屏只唤醒屏幕。
     pub auto_unlock: bool,
+    /// 授权人脸需要连续出现多久才解除应用锁屏（秒）。
+    #[serde(default = "default_unlock_hold")]
+    pub unlock_hold_secs: u32,
+    /// 身份验证间隔（秒）：解锁状态下每隔这么久核对一次人脸，不做实时比对。
+    /// 手动解锁后会从当前时刻重新计时。
+    #[serde(default = "default_verify_interval")]
+    pub verify_interval_secs: u32,
+    /// 连续多少次定时身份验证未通过后立即锁屏。
+    #[serde(default = "default_verify_fail_limit")]
+    pub verify_fail_limit: u32,
     /// 人脸之外是否还要求 PIN / 密码。
     pub require_pin: bool,
     /// 检测到未授权人脸立即锁定，且本次会话禁止自动解锁。
     pub stranger_lock: bool,
     /// 陌生人脸是否存一帧快照（隐私敏感，默认关）。
     pub stranger_snapshot: bool,
-    /// 相似度阈值（余弦距离，0–1）。
+    /// 人脸相似度阈值（余弦相似度，0–1；UI 可调范围 0.30–0.80）。
     pub threshold: f32,
     /// 活体检测：`auto` | `ir` | `motion` | `off`。
     pub liveness: String,
     /// 预览画面是否给人脸打码。
     pub privacy_mask: bool,
-    /// 授权人脸（目前只存姓名与相似度占位，特征库后续里程碑落地）。
+    /// 授权人脸姓名镜像。真实特征以 `faces/gallery.json` 为唯一来源，
+    /// 启动与增删时从本地人脸库同步。
     pub authorized_faces: Vec<String>,
 }
 
@@ -115,16 +148,32 @@ impl Default for SenseCfg {
             exempt_fullscreen: true,
             input_reset_secs: 180,
             lock_actions: vec![LockAction::Lock],
+            lock_mode: LockMode::App,
             auto_unlock: true,
+            unlock_hold_secs: 1,
+            verify_interval_secs: 180,
+            verify_fail_limit: 5,
             require_pin: false,
             stranger_lock: true,
             stranger_snapshot: false,
-            threshold: 0.55,
+            threshold: 0.50,
             liveness: "auto".to_string(),
             privacy_mask: true,
             authorized_faces: Vec::new(),
         }
     }
+}
+
+fn default_unlock_hold() -> u32 {
+    1
+}
+
+fn default_verify_interval() -> u32 {
+    180
+}
+
+fn default_verify_fail_limit() -> u32 {
+    5
 }
 
 /// 灯效（Aura）配置。
@@ -538,6 +587,14 @@ fn parse_and_migrate(p: &std::path::Path) -> Option<Config> {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())?;
     c.media.migrate_legacy();
+    c.sense.threshold = if c.sense.threshold.is_finite() {
+        c.sense.threshold.clamp(0.30, 0.80)
+    } else {
+        SenseCfg::default().threshold
+    };
+    c.sense.unlock_hold_secs = c.sense.unlock_hold_secs.clamp(1, 10);
+    c.sense.verify_interval_secs = c.sense.verify_interval_secs.clamp(60, 3600);
+    c.sense.verify_fail_limit = c.sense.verify_fail_limit.clamp(1, 20);
     Some(c)
 }
 
@@ -629,6 +686,9 @@ mod tests {
         let c: Config = serde_json::from_str(legacy).expect("legacy config should parse");
         assert!(c.sense.enable);
         assert_eq!(c.sense.away_secs, 30);
+        assert_eq!(c.sense.verify_interval_secs, 180);
+        assert_eq!(c.sense.verify_fail_limit, 5);
+        assert!((c.sense.threshold - 0.50).abs() < f32::EPSILON);
         assert_eq!(c.sense.lock_actions, vec![LockAction::Lock]);
         assert!(!c.sense.require_pin);
         assert!(c.armoury.enabled);
@@ -643,6 +703,8 @@ mod tests {
     fn sense_and_armoury_roundtrip() {
         let mut c = Config::default();
         c.sense.away_secs = 180;
+        c.sense.verify_interval_secs = 300;
+        c.sense.verify_fail_limit = 10;
         c.sense.lock_actions = vec![LockAction::MonitorOff, LockAction::Lock];
         c.armoury.lighting.color = "#F2557A".to_string();
         c.armoury
@@ -652,6 +714,8 @@ mod tests {
         let s = serde_json::to_string(&c).expect("serialize");
         let back: Config = serde_json::from_str(&s).expect("deserialize");
         assert_eq!(back.sense.away_secs, 180);
+        assert_eq!(back.sense.verify_interval_secs, 300);
+        assert_eq!(back.sense.verify_fail_limit, 10);
         assert_eq!(back.sense.lock_actions.len(), 2);
         assert_eq!(back.armoury.lighting.color, "#F2557A");
         assert_eq!(back.armoury.fans.preset, "turbo");

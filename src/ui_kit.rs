@@ -116,7 +116,7 @@ pub fn status_pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
 
 /// 34×19 胶囊开关。返回是否被点击。
 pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(34.0, 19.0), Sense::click());
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(34.0, 19.0), Sense::click());
     let enabled = ui.is_enabled();
     paint_switch(ui, rect, resp.id, *on, enabled);
     if resp.hovered() && enabled {
@@ -124,6 +124,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
     }
     if resp.clicked() && enabled {
         *on = !*on;
+        resp.mark_changed();
     }
     resp
 }
@@ -133,13 +134,14 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
 /// 自绘列表行需要把开关嵌进行内；若这里再开子 `Ui`，父行的布局游标会被
 /// 子控件高度覆盖，导致后续行重叠、副标题被裁掉（实测）。
 pub fn switch_at(ui: &mut Ui, rect: Rect, id: Id, on: &mut bool, enabled: bool) -> Response {
-    let resp = ui.interact(rect, id, Sense::click());
+    let mut resp = ui.interact(rect, id, Sense::click());
     paint_switch(ui, rect, resp.id, *on, enabled);
     if resp.hovered() && enabled {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if resp.clicked() && enabled {
         *on = !*on;
+        resp.mark_changed();
     }
     resp
 }
@@ -359,17 +361,20 @@ pub fn line_chart(ui: &mut Ui, height: f32, values: &[f32], y_max: f32, color: C
     p.add(egui::Shape::line(pts, Stroke::new(1.7_f32, color)));
 }
 
-/// 摄像头画面占位：暗场渐变 + 四角取景框 + 可选检测框。
-///
-/// 真实采集尚未接入（里程碑 M2），这里先把版式与 HUD 位置固定下来，
-/// 后续只需把 `texture` 换成 `TextureHandle` 即可。
+/// 摄像头画面：真实帧 + 四角取景框 + 可选检测框。
 pub struct CamFrame {
     pub label: String,
     pub present: bool,
+    /// 当前画面中确实命中本地人脸库；仅在场检测或陌生人时为 `false`。
+    pub authorized: bool,
     pub masked: bool,
     /// 采集后端是否真的在出帧。为 `false` 时不画检测框 / 不报「已识别」，
     /// 因为那会让人以为人脸识别已经在跑。
     pub live: bool,
+    pub texture: Option<egui::TextureHandle>,
+    /// 相对画面的归一化框 `(x1, y1, x2, y2)`。
+    pub bbox: Option<(f32, f32, f32, f32)>,
+    pub face_count: usize,
 }
 
 pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
@@ -385,21 +390,37 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
     ui.painter().add(egui::Shape::mesh(mesh));
 
     let p = ui.painter();
-    // 人形剪影：告诉用户「这里会是画面」。未接入时调暗，避免被误认为已出画面。
-    let ghost = if frame.live { 26 } else { 12 };
-    let ghost_body = if frame.live { 18 } else { 8 };
-    let head = Pos2::new(rect.center().x, rect.center().y - height * 0.1);
-    p.circle_filled(head, height * 0.13, with_alpha(Color32::WHITE, ghost));
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            Pos2::new(head.x - height * 0.17, rect.center().y + height * 0.05),
-            Pos2::new(head.x + height * 0.17, rect.center().y + height * 0.05),
-            Pos2::new(head.x + height * 0.22, rect.bottom() - height * 0.1),
-            Pos2::new(head.x - height * 0.22, rect.bottom() - height * 0.1),
-        ],
-        with_alpha(Color32::WHITE, ghost_body),
-        Stroke::NONE,
-    ));
+    let image_rect = if let Some(tex) = frame.texture.as_ref() {
+        let tex_size = tex.size_vec2();
+        let scale = (rect.width() / tex_size.x.max(1.0))
+            .min(rect.height() / tex_size.y.max(1.0));
+        let size = tex_size * scale;
+        let image_rect = Rect::from_center_size(rect.center(), size);
+        p.image(
+            tex.id(),
+            image_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        image_rect
+    } else {
+        // 人形剪影：告诉用户「这里会是画面」。没有画面时调暗。
+        let ghost = if frame.live { 26 } else { 12 };
+        let ghost_body = if frame.live { 18 } else { 8 };
+        let head = Pos2::new(rect.center().x, rect.center().y - height * 0.1);
+        p.circle_filled(head, height * 0.13, with_alpha(Color32::WHITE, ghost));
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(head.x - height * 0.17, rect.center().y + height * 0.05),
+                Pos2::new(head.x + height * 0.17, rect.center().y + height * 0.05),
+                Pos2::new(head.x + height * 0.22, rect.bottom() - height * 0.1),
+                Pos2::new(head.x - height * 0.22, rect.bottom() - height * 0.1),
+            ],
+            with_alpha(Color32::WHITE, ghost_body),
+            Stroke::NONE,
+        ));
+        rect
+    };
 
     let accent = if !frame.live {
         with_alpha(Color32::WHITE, 90)
@@ -408,10 +429,23 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
     } else {
         theme::border2()
     };
-    let det = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.center().y + height * 0.02),
-        Vec2::new(rect.width() * 0.30, height * 0.62),
-    );
+    let det = if let Some((x1, y1, x2, y2)) = frame.bbox {
+        Rect::from_min_max(
+            Pos2::new(
+                image_rect.left() + x1.clamp(0.0, 1.0) * image_rect.width(),
+                image_rect.top() + y1.clamp(0.0, 1.0) * image_rect.height(),
+            ),
+            Pos2::new(
+                image_rect.left() + x2.clamp(0.0, 1.0) * image_rect.width(),
+                image_rect.top() + y2.clamp(0.0, 1.0) * image_rect.height(),
+            ),
+        )
+    } else {
+        Rect::from_center_size(
+            Pos2::new(rect.center().x, rect.center().y + height * 0.02),
+            Vec2::new(rect.width() * 0.30, height * 0.62),
+        )
+    };
     if frame.live {
         p.rect_stroke(det, Rounding::same(4.0), Stroke::new(1.4_f32, accent));
     }
@@ -442,9 +476,11 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
         with_alpha(Color32::WHITE, 210),
     );
     let state = if !frame.live {
-        "未接入"
-    } else if frame.present {
-        "已识别"
+        "等待摄像头"
+    } else if frame.authorized {
+        "已识别授权人脸"
+    } else if frame.face_count > 0 {
+        "检测到人脸"
     } else {
         "无检测"
     };
@@ -456,10 +492,14 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
         accent,
     );
     if frame.masked && frame.live {
-        let mask = Rect::from_center_size(
-            det.center(),
-            Vec2::new(det.width() * 0.72, det.height() * 0.55),
-        );
+        let mask = if frame.bbox.is_some() {
+            det
+        } else {
+            Rect::from_center_size(
+                det.center(),
+                Vec2::new(det.width() * 0.72, det.height() * 0.55),
+            )
+        };
         p.rect_filled(mask, Rounding::same(3.0), with_alpha(theme::video2(), 210));
         p.text(
             mask.center(),
@@ -472,7 +512,11 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) {
     p.text(
         Pos2::new(rect.left() + 12.0, rect.bottom() - 10.0),
         Align2::LEFT_BOTTOM,
-        "画面采集未接入 · 里程碑 M2",
+        if frame.live {
+            "本地推理 · 画面不上传"
+        } else {
+            "等待摄像头"
+        },
         FontId::proportional(9.0),
         with_alpha(Color32::WHITE, 120),
     );
@@ -747,4 +791,74 @@ pub fn parse_hex(s: &str) -> Color32 {
 
 pub fn to_hex(c: Color32) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput};
+
+    fn run_switch_frame(
+        ctx: &Context,
+        on: &mut bool,
+        events: Vec<Event>,
+        time: f64,
+    ) -> (Response, Rect) {
+        let mut response = None;
+        let mut rect = None;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(200.0, 100.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let resp = switch(ui, on);
+                    rect = Some(resp.rect);
+                    response = Some(resp);
+                });
+            },
+        );
+        (response.expect("switch response"), rect.expect("switch rect"))
+    }
+
+    #[test]
+    fn switch_click_toggles_and_marks_changed() {
+        let ctx = Context::default();
+        let mut on = false;
+        let (_, rect) = run_switch_frame(&ctx, &mut on, Vec::new(), 0.0);
+        let hit = rect.center();
+        let click = Event::PointerButton {
+            pos: hit,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        };
+        run_switch_frame(
+            &ctx,
+            &mut on,
+            vec![Event::PointerMoved(hit), click],
+            1.0 / 60.0,
+        );
+
+        let release = Event::PointerButton {
+            pos: hit,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::default(),
+        };
+        let (response, _) = run_switch_frame(&ctx, &mut on, vec![release], 2.0 / 60.0);
+
+        assert!(on, "switch should toggle on click");
+        assert!(response.clicked(), "release frame should report a click");
+        assert!(
+            response.changed(),
+            "switch click must mark the response as changed"
+        );
+    }
 }

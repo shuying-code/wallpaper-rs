@@ -3,14 +3,15 @@
 //! 会话层不把播放地址写入配置、日志或界面快照。地址只存在于桥事件和
 //! mpv 子进程命令行中；失败提示只包含频道与原因，不包含 token / query。
 
-use super::bridge::{BridgeEvent, LiveInfo};
+use super::bridge::{formats_high_to_low, BridgeEvent, LiveInfo, StreamFormat};
 use super::host::{HostCommand, HostEvent, LiveHost};
-use super::model::{Channel, ChannelCatalog};
+use super::model::{Channel, ChannelCatalog, OverlayState, QualityOption};
 use crate::media::Mpv;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 const VOLUME_DEFAULT: f64 = 80.0;
+const QUALITY_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 直播会话阶段。`Playing` 表示 mpv 原生窗口，`Official` 表示 WebView2
 /// 官方播放器。
@@ -53,6 +54,9 @@ pub struct LiveSnapshot {
     pub phase: LivePhase,
     pub channel: Option<Channel>,
     pub definition: Option<String>,
+    pub qualities: Vec<QualityOption>,
+    pub current_quality: Option<String>,
+    pub busy: bool,
     pub volume: f64,
     pub muted: bool,
     pub fullscreen: bool,
@@ -84,6 +88,10 @@ pub struct LiveController {
     mpv: Option<Mpv>,
     mpv_start: Option<Receiver<Result<Mpv, String>>>,
     definition: Option<String>,
+    qualities: Vec<StreamFormat>,
+    current_quality: Option<String>,
+    pending_quality: Option<String>,
+    quality_started_at: Option<Instant>,
     volume: f64,
     muted: bool,
     native_fullscreen: bool,
@@ -91,6 +99,8 @@ pub struct LiveController {
     started_at: Option<Instant>,
     error: Option<String>,
     route_note: Option<String>,
+    last_overlay: OverlayState,
+    transition_pending: bool,
 }
 
 impl Default for LiveController {
@@ -115,6 +125,10 @@ impl LiveController {
             mpv: None,
             mpv_start: None,
             definition: None,
+            qualities: Vec::new(),
+            current_quality: None,
+            pending_quality: None,
+            quality_started_at: None,
             volume: VOLUME_DEFAULT,
             muted: false,
             native_fullscreen: false,
@@ -122,6 +136,8 @@ impl LiveController {
             started_at: None,
             error: None,
             route_note: None,
+            last_overlay: OverlayState::default(),
+            transition_pending: false,
         }
     }
 
@@ -138,6 +154,9 @@ impl LiveController {
             phase: self.phase,
             channel: self.selected.clone(),
             definition: self.definition.clone(),
+            qualities: self.quality_options(),
+            current_quality: self.current_quality.clone(),
+            busy: self.pending_quality.is_some(),
             volume: self.volume,
             muted: self.muted,
             fullscreen: match self.phase {
@@ -151,6 +170,52 @@ impl LiveController {
             error: self.error.clone(),
             route_note: self.route_note.clone(),
             catalog_error: self.catalog_error.clone(),
+        }
+    }
+
+    fn quality_options(&self) -> Vec<QualityOption> {
+        self.qualities
+            .iter()
+            .filter_map(|format| {
+                Some(QualityOption {
+                    definition: format.fn_name.clone()?,
+                    label: format.label(),
+                })
+            })
+            .collect()
+    }
+
+    fn overlay_state(&self) -> OverlayState {
+        let (mode, fullscreen) = match self.phase {
+            LivePhase::Playing => ("native", self.native_fullscreen),
+            LivePhase::StartingPlayer => ("native", self.native_fullscreen),
+            LivePhase::Official => ("official", self.official_fullscreen),
+            _ => ("", false),
+        };
+        OverlayState {
+            channel: self.selected.as_ref().map(|channel| channel.pid.clone()),
+            mode: (!mode.is_empty()).then(|| mode.to_string()),
+            fullscreen,
+            busy: self.pending_quality.is_some() || self.phase == LivePhase::Authenticating,
+            qualities: self.quality_options(),
+            current_quality: self.current_quality.clone(),
+            player_pid: if matches!(self.phase, LivePhase::Playing | LivePhase::StartingPlayer) {
+                self.mpv.as_ref().and_then(Mpv::process_id)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn sync_overlay(&mut self) {
+        let state = self.overlay_state();
+        if state == self.last_overlay {
+            return;
+        }
+        if let Some(host) = self.host.as_mut() {
+            if host.send(HostCommand::Overlay(state.clone())).is_ok() {
+                self.last_overlay = state;
+            }
         }
     }
 
@@ -175,9 +240,15 @@ impl LiveController {
         self.phase = LivePhase::Authenticating;
         self.host_ready = false;
         self.definition = None;
+        self.qualities.clear();
+        self.current_quality = None;
+        self.pending_quality = None;
+        self.quality_started_at = None;
         self.started_at = None;
         self.error = None;
         self.route_note = Some("正在由官方页面完成鉴权，请稍候".to_string());
+        self.last_overlay = OverlayState::default();
+        self.transition_pending = false;
 
         match LiveHost::spawn(&channel.pid) {
             Ok(host) => self.host = Some(host),
@@ -185,12 +256,106 @@ impl LiveController {
                 self.fail_with(format!("无法启动直播宿主：{error}"));
             }
         }
+        self.sync_overlay();
+    }
+
+    /// 在已启动的鉴权宿主内切台，避免反复初始化 WebView2。当前 mpv 会先
+    /// 收掉；官方窗口继续显示并导航到新频道，等新的 `live_info` 到达后再
+    /// 决定原生或官方播放。
+    pub fn switch_channel(&mut self, pid: &str) {
+        if !super::supported() {
+            self.fail_with("电视直播目前仅支持 Windows（需要 WebView2）".to_string());
+            return;
+        }
+        let Some(channel) = self.catalog.find_pid(pid).cloned() else {
+            self.fail_with("频道不存在或目录已损坏".to_string());
+            return;
+        };
+        if channel.requires_membership() {
+            self.fail_with("该频道需要会员，应用不绕过付费限制".to_string());
+            return;
+        }
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|current| current.pid == channel.pid)
+            && self.phase.active()
+        {
+            return;
+        }
+        if self.host.is_none() {
+            self.play(&channel.pid);
+            return;
+        }
+
+        self.transition_pending = true;
+        self.mpv = None;
+        self.mpv_start = None;
+        self.selected = Some(channel.clone());
+        self.phase = LivePhase::Authenticating;
+        self.host_ready = false;
+        self.definition = None;
+        self.qualities.clear();
+        self.current_quality = None;
+        self.pending_quality = None;
+        self.quality_started_at = None;
+        self.started_at = None;
+        self.error = None;
+        self.route_note = Some(format!("正在切换到「{}」…", channel.name));
+
+        let result = self
+            .host
+            .as_mut()
+            .ok_or_else(|| "直播宿主已结束".to_string())
+            .and_then(|host| host.send(HostCommand::LoadChannel(channel.pid.clone())));
+        if let Err(error) = result {
+            self.fail_with(format!("切换频道失败：{error}"));
+            return;
+        }
+        self.sync_overlay();
+    }
+
+    /// 请求官方页面切换到指定清晰度。保持当前画面直到新流返回，避免切换
+    /// 期间黑屏；新流仍按原生 / 官方两条路径重新分流。
+    pub fn set_quality(&mut self, definition: &str) {
+        if !self.phase.active() || self.pending_quality.is_some() {
+            return;
+        }
+        if !self
+            .qualities
+            .iter()
+            .any(|format| format.fn_name.as_deref() == Some(definition))
+        {
+            self.error = Some("该清晰度不在当前频道的可选范围内".to_string());
+            self.sync_overlay();
+            return;
+        }
+        if self.current_quality.as_deref() == Some(definition) {
+            return;
+        }
+        let result = self
+            .host
+            .as_mut()
+            .ok_or_else(|| "直播宿主已结束".to_string())
+            .and_then(|host| host.send(HostCommand::ApplyQuality(definition.to_string())));
+        if let Err(error) = result {
+            self.error = Some(format!("切换清晰度失败：{error}"));
+            self.sync_overlay();
+            return;
+        }
+        self.pending_quality = Some(definition.to_string());
+        self.quality_started_at = Some(Instant::now());
+        self.error = None;
+        self.route_note = Some("正在切换清晰度，当前画面会保持到新流就绪".to_string());
+        self.sync_overlay();
     }
 
     pub fn stop(&mut self) {
         self.end_session(true);
         self.error = None;
         self.route_note = None;
+        self.pending_quality = None;
+        self.quality_started_at = None;
     }
 
     /// 每帧调用。宿主事件与 mpv 启动都在后台，本函数只做非阻塞收取。
@@ -237,6 +402,7 @@ impl LiveController {
                                 let _ = mpv.set_fullscreen(true);
                             }
                         }
+                        self.finish_transition();
                     }
                 }
                 Err(error) => {
@@ -246,6 +412,16 @@ impl LiveController {
         }
 
         self.poll_mpv();
+        if self
+            .quality_started_at
+            .is_some_and(|started| started.elapsed() >= QUALITY_WAIT_TIMEOUT)
+        {
+            self.pending_quality = None;
+            self.quality_started_at = None;
+            self.error = Some("清晰度切换超时，已保留当前画面".to_string());
+            self.route_note = Some("清晰度切换超时，已保留当前画面".to_string());
+        }
+        self.sync_overlay();
     }
 
     pub fn set_volume(&mut self, volume: f64) {
@@ -293,6 +469,7 @@ impl LiveController {
             }
             _ => {}
         }
+        self.sync_overlay();
     }
 
     fn handle_host_event(&mut self, event: HostEvent) {
@@ -304,9 +481,28 @@ impl LiveController {
                 }
             }
             HostEvent::Bridge(BridgeEvent::LiveInfo(info)) => {
-                // 官方页面可能重复上报同一路流。只在首次鉴权阶段接受，
-                // 避免已经在 mpv / 官方播放器里的会话被重启。
-                if self.phase == LivePhase::Authenticating {
+                // 官方页面可能重复上报同一路流。只在首次鉴权或用户主动
+                // 切清晰度时接受，避免已经在 mpv / 官方播放器里的会话被重启。
+                if let (Some(channel), Some(live_pid)) =
+                    (self.selected.as_ref(), info.live_pid.as_deref())
+                {
+                    if !live_pid.is_empty() && channel.pid != live_pid {
+                        return;
+                    }
+                }
+                let awaiting_quality = self.pending_quality.is_some();
+                if self.phase == LivePhase::Authenticating || awaiting_quality {
+                    if let (Some(wanted), Some(actual)) =
+                        (self.pending_quality.as_deref(), info.definition.as_deref())
+                    {
+                        if wanted != actual {
+                            return;
+                        }
+                    }
+                    if awaiting_quality {
+                        self.pending_quality = None;
+                        self.quality_started_at = None;
+                    }
                     self.handle_live_info(info);
                 }
             }
@@ -328,6 +524,29 @@ impl LiveController {
                     self.phase = LivePhase::Official;
                 }
             }
+            HostEvent::SelectChannel(pid) => {
+                self.switch_channel(&pid);
+            }
+            HostEvent::Quality(definition) => {
+                self.set_quality(&definition);
+            }
+            HostEvent::QualityFailed(message) => {
+                if self.pending_quality.take().is_some() {
+                    self.error = Some(message);
+                    self.route_note = Some("清晰度切换失败，已保留当前画面".to_string());
+                }
+                self.quality_started_at = None;
+            }
+            HostEvent::Fullscreen(want) => {
+                self.set_fullscreen(want);
+            }
+            HostEvent::ExitRequested => {
+                self.end_session(false);
+                self.phase = LivePhase::Stopped;
+                self.route_note = Some("直播已退出".to_string());
+                self.pending_quality = None;
+                self.quality_started_at = None;
+            }
             HostEvent::Error(message) => {
                 self.fail_with(message);
             }
@@ -342,13 +561,24 @@ impl LiveController {
                 }
             }
         }
+        self.sync_overlay();
     }
 
     fn handle_live_info(&mut self, info: LiveInfo) {
         let Some(channel) = self.selected.as_ref() else {
             return;
         };
-        match route_decision(&info, &channel.pid) {
+        let decision = route_decision(&info, &channel.pid);
+        if decision == RouteDecision::Ignore {
+            return;
+        }
+        if !info.formats.is_empty() {
+            self.qualities = formats_high_to_low(&info.formats);
+        }
+        if let Some(definition) = info.definition.clone() {
+            self.current_quality = Some(definition);
+        }
+        match decision {
             RouteDecision::Ignore => {}
             RouteDecision::Insecure => {
                 self.fallback_official("官方接口返回的地址不是 HTTPS，已拒绝交给 mpv".to_string());
@@ -369,6 +599,8 @@ impl LiveController {
             return;
         };
         let _ = host.send(HostCommand::Native);
+        self.mpv_start = None;
+        self.mpv = None;
         self.definition = definition_label(&info);
         self.phase = LivePhase::StartingPlayer;
         self.started_at = Some(Instant::now());
@@ -421,6 +653,17 @@ impl LiveController {
         self.route_note = Some(note);
         let _ = host.send(HostCommand::Volume(self.volume));
         let _ = host.send(HostCommand::Mute(self.muted));
+        self.finish_transition();
+    }
+
+    fn finish_transition(&mut self) {
+        if !self.transition_pending {
+            return;
+        }
+        if let Some(host) = self.host.as_mut() {
+            let _ = host.send(HostCommand::TransitionDone);
+        }
+        self.transition_pending = false;
     }
 
     fn poll_mpv(&mut self) {
@@ -458,6 +701,9 @@ impl LiveController {
     fn end_session(&mut self, mark_stopped: bool) {
         self.mpv_start = None;
         self.mpv = None;
+        self.pending_quality = None;
+        self.quality_started_at = None;
+        self.transition_pending = false;
         if let Some(mut host) = self.host.take() {
             host.stop();
         }
@@ -595,5 +841,21 @@ mod tests {
             51
         );
         assert_eq!(controller.snapshot().volume, VOLUME_DEFAULT);
+    }
+
+    #[test]
+    fn overlay_state_identifies_the_channel_by_pid() {
+        let mut controller = LiveController::new();
+        let channel = controller
+            .channels()
+            .iter()
+            .find(|channel| !channel.requires_membership())
+            .cloned()
+            .unwrap();
+        controller.selected = Some(channel.clone());
+        assert_eq!(
+            controller.overlay_state().channel.as_deref(),
+            Some(channel.pid.as_str())
+        );
     }
 }

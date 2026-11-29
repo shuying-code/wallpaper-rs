@@ -61,6 +61,49 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## 人脸识别模型
+
+智能感知功能内嵌以下 OpenCV Zoo 模型，由纯 Rust `tract-onnx` 执行：
+
+- **YuNet 人脸检测模型**：`face_detection_yunet_2023mar.onnx`
+  - 上游：<https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet>
+  - 许可：MIT
+  - 版权：Copyright (c) 2020 Shiqi Yu <shiqi.yu@gmail.com>
+- **SFace 人脸特征模型**：`face_recognition_sface_2021dec.onnx`
+  - 上游：<https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface>
+  - 许可：Apache License 2.0
+
+完整许可文本随源码仓库与 Windows 安装包提供于 `assets/models/LICENSE-yunet.txt` /
+`licenses/LICENSE-yunet.txt` 与 `assets/models/LICENSE-sface.txt` /
+`licenses/LICENSE-sface.txt`。模型仅在用户本机执行推理；录入的人脸特征与缩略图
+保存在用户配置目录，不上传到本应用或模型提供方。
+
+YuNet MIT 许可正文：
+
+```text
+MIT License
+
+Copyright (c) 2020 Shiqi Yu <shiqi.yu@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## WebView2 Runtime 与 Rust WebView 库
 
 Windows 电视直播通过系统 **Microsoft Edge WebView2 Runtime** 加载央视频官方
@@ -87,7 +130,9 @@ Windows 电视直播通过系统 **Microsoft Edge WebView2 Runtime** 加载央�
 
 > This package contains no bundled mpv executable and does not redistribute
 > the WebView2 Runtime. mpv (GPL-2.0-or-later) is downloaded on demand as a
-> separate process; WebView2 is supplied by Microsoft. TV-live channel data,
+> separate process; WebView2 is supplied by Microsoft. The embedded YuNet face
+> detector is MIT-licensed and the SFace embedding model is Apache-2.0; full
+> license texts ship in `licenses/`. TV-live channel data,
 > bridge script and core rules are adapted from the MIT-licensed ysp-live
 > project; its complete MIT notice is reproduced above. wry is Apache-2.0 OR
 > MIT and tao is Apache-2.0. Live content comes from the official Yangshipin

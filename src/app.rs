@@ -12,6 +12,7 @@ use rand::Rng; // 引入依赖
 use std::collections::{BTreeSet, HashMap}; // 引入依赖
 use std::path::{Path, PathBuf}; // 引入依赖
 use std::sync::mpsc::Receiver; // 引入依赖
+use std::sync::{Arc, RwLock}; // 引入依赖
 use std::time::{Duration, Instant}; // 引入依赖
 
 const CELL_W: f32 = 176.0; // 常量 CELL_W
@@ -31,6 +32,12 @@ const PAGE_IMAGES: usize = 48; // 常量 PAGE_IMAGES
 /// scroll far out of view are evicted (and re-requested when visible again) so
 /// a 3000-image full-disk scan can't pin ~1.4 GB of textures.
 const TEX_CAP: usize = 300; // 常量 TEX_CAP
+
+struct SenseEnrollUi {
+    name: String,
+    samples: usize,
+    needed: usize,
+}
 
 /// 一级菜单。壁纸 / 音乐 / 视频 / 硬件 / 智能感知并列，各自带二级页。
 ///
@@ -312,6 +319,10 @@ enum Action {
     CollapseAllAlbums,  // 语句
     RetryPermissions,   // 语句
     OpenPermissionPage, // 语句
+    RequestCameraPermission,
+    DownloadFaceModel,
+    ImportFaceModel,
+    RestartElevated,
     DismissPermissions, // 语句
     Quit,               // 语句
     ReapplyCurrent,     // 语句
@@ -671,16 +682,45 @@ pub struct App {
     // ---- v2：智能感知 ----
     /// 三态状态机（在场 / 倒计时 / 锁定 / 陌生人）。
     sense: crate::sense::SenseEngine,
-    /// 摄像头采集线程；首版为 `None`（采集未接入），退化到系统空闲检测。
+    /// 摄像头采集线程；没有摄像头时智能感知暂停，不读取键鼠空闲。
     sense_cam: Option<crate::sense::camera::CameraWorker>,
+    /// 当前线程对应的摄像头配置（设备变化时重启）。
+    sense_cam_key: String,
+    sense_cam_status: String,
+    sense_cam_error: Option<String>,
+    sense_cam_live: bool,
+    /// 最近一帧摄像头画面的到达时间；用于识别「线程未报错但画面已停顿」。
+    sense_last_frame_at: Instant,
+    sense_cam_retry_at: Instant,
+    /// 下一次定时身份验证；不是实时逐帧比对。
+    sense_next_verify: Instant,
+    sense_last_verify: Option<Instant>,
+    /// 本轮解锁期间连续失败的定时身份验证次数。
+    sense_verify_failures: u32,
+    /// 模型下载线程与进度。
+    sense_model_rx: Option<std::sync::mpsc::Receiver<crate::sense::model::DownloadMsg>>,
+    sense_model_downloaded: u64,
+    sense_model_total: u64,
+    sense_model_error: Option<String>,
+    /// 下载模型后自动开始录入的姓名。
+    sense_pending_enroll: Option<String>,
+    /// 实时预览纹理与最新识别结果。
+    sense_preview_tex: Option<TextureHandle>,
+    sense_latest: Option<crate::sense::camera::CamUpdate>,
+    /// 本地人脸库（与采集线程共享）。
+    sense_gallery: Arc<RwLock<crate::sense::face::FaceStore>>,
+    sense_enroll: Option<SenseEnrollUi>,
+    /// 应用级锁屏覆盖层。
+    sense_lock_ui: bool,
+    sense_lock_apply: bool,
+    sense_unlock_apply: bool,
+    sense_lock_prev_fullscreen: bool,
     /// 感知事件日志（倒序，最多 40 条）。
     sense_events: Vec<(String, String)>,
     /// 今日统计。
     sense_stats: crate::sense::DailyStats,
     /// 上一次锁定动作的结果，用于 UI 如实反馈。
     sense_lock_result: Option<String>,
-    /// 上一次解锁提示的副作用（务实路线：只唤醒 + 提示）。
-    sense_unlock_hint: bool,
     /// 壁纸是否因离开被虚化。
     sense_blurred: bool,
     /// 虚化前使用的壁纸（用于还原）。
@@ -731,7 +771,11 @@ impl App {
     // 实现
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // 函数 new
-        let cfg = Config::load(); // 变量 cfg
+        let mut cfg = Config::load(); // 变量 cfg
+        // 本地人脸库是唯一事实来源；旧配置里的姓名仅同步用于兼容显示。
+        let gallery_store = crate::sense::face::FaceStore::load();
+        cfg.sense.authorized_faces = gallery_store.names();
+        let sense_gallery = Arc::new(RwLock::new(gallery_store));
                                   // Repair stale paths left by older builds, and mirror the persisted
                                   // switch into the current platform's registration on every launch.
         let autostart_error = crate::autostart::reconcile(cfg.autostart).err();
@@ -858,10 +902,31 @@ impl App {
             autostart_launch: crate::autostart::started_from_autostart(),
             sense: crate::sense::SenseEngine::default(),
             sense_cam: None,
+            sense_cam_key: String::new(),
+            sense_cam_status: String::new(),
+            sense_cam_error: None,
+            sense_cam_live: false,
+            sense_last_frame_at: Instant::now(),
+            sense_cam_retry_at: Instant::now(),
+            sense_next_verify: Instant::now() + Duration::from_secs(180),
+            sense_last_verify: None,
+            sense_verify_failures: 0,
+            sense_model_rx: None,
+            sense_model_downloaded: 0,
+            sense_model_total: crate::sense::model::SIZE,
+            sense_model_error: None,
+            sense_pending_enroll: None,
+            sense_preview_tex: None,
+            sense_latest: None,
+            sense_gallery,
+            sense_enroll: None,
+            sense_lock_ui: false,
+            sense_lock_apply: false,
+            sense_unlock_apply: false,
+            sense_lock_prev_fullscreen: false,
             sense_events: Vec::new(),
             sense_stats: crate::sense::stats::DailyStats::load(),
             sense_lock_result: None,
-            sense_unlock_hint: false,
             sense_blurred: false,
             sense_blur_restore: None,
             sense_blur_rx: None,
@@ -957,17 +1022,8 @@ impl App {
             }); // 语句
         } // 块结束
         app.scan(); // 语句
-                    // 智能感知：首版摄像头后端未编译，`start` 会直接返回失败并退化到
-                    // 系统空闲检测（真通道）。UI 会如实标注「摄像头采集尚未接入」。
         if app.cfg.sense.enable {
-            match crate::sense::camera::CameraWorker::start(&app.cfg.sense) {
-                Ok(cam) => {
-                    app.sense_cam = Some(cam);
-                }
-                Err(e) => {
-                    app.push_sense_event(format!("摄像头不可用：{e}"));
-                }
-            }
+            app.start_sense_camera();
         }
         #[cfg(target_os = "android")]
         if let Err(error) = crate::android_jni::request_media_permissions() {
@@ -1542,7 +1598,36 @@ impl App {
                     let target = self.permission_issues.first().cloned(); // 变量 target
                     crate::permissions::open_authorization(target.as_deref()); // 调用 open_authorization
                 } // 块结束
-                Action::DismissPermissions => self.permission_issues.clear(),  // 匹配分支
+                Action::RequestCameraPermission => {
+                    if crate::permissions::open_camera_privacy() {
+                        self.status =
+                            "已打开系统摄像头隐私设置；授权后回到本页即可重试".to_string();
+                    } else {
+                        self.status =
+                            "当前系统没有可自动打开的摄像头授权页，请到系统隐私设置中授权"
+                                .to_string();
+                    }
+                }
+                Action::DownloadFaceModel => {
+                    if crate::sense::model::ready() {
+                        self.status = "人脸识别模型已就绪".to_string();
+                    } else {
+                        self.start_sense_model_download();
+                    }
+                }
+                Action::ImportFaceModel => {
+                    self.import_sense_model();
+                }
+                Action::RestartElevated => match crate::elevate::relaunch_elevated() {
+                    Ok(true) => {
+                        self.exit_for_elevated_restart();
+                    }
+                    Ok(false) => {
+                        self.status = "当前已经是管理员权限".to_string();
+                    }
+                    Err(error) => self.status = error,
+                },
+                Action::DismissPermissions => self.permission_issues.clear(), // 匹配分支
                 Action::Quit => {
                     // 匹配分支
                     // Explicit quit always truly ends the process, even if
@@ -1658,6 +1743,18 @@ impl App {
         crate::instances::terminate_other_instances(); // 调用 terminate_other_instances
         std::process::exit(0) // 调用 exit
     } // 块结束
+
+    /// 提权重启时只收掉本进程持有的桌面 / 播放器资源；不能调用
+    /// `terminate_other_instances()`，否则会把刚拉起的提权副本一起关掉。
+    fn exit_for_elevated_restart(&mut self) -> ! {
+        self.force_quit = true;
+        self.cfg.save();
+        let _ = crate::livewall::stop();
+        self.live.stop();
+        self.media_mpv = None;
+        self.tray = None;
+        std::process::exit(0)
+    }
 
     /// Handle an incoming screenshot result and advance the shot plan. Returns
     /// `true` when the whole run is finished (the app then closes).
@@ -2704,32 +2801,258 @@ impl App {
         } // 块结束
     } // 块结束
 
+    fn start_sense_camera(&mut self) {
+        self.sense_cam = None;
+        self.sense_cam_live = false;
+        self.sense_latest = None;
+        self.sense_preview_tex = None;
+        self.sense_cam_error = None;
+        self.sense_cam_key = self.cfg.sense.camera_id.clone();
+        self.sense_cam_status = "正在加载人脸模型并打开摄像头…".to_string();
+        match crate::sense::camera::CameraWorker::start(
+            &self.cfg.sense,
+            self.sense_gallery.clone(),
+        ) {
+            Ok(cam) => {
+                self.push_sense_event("摄像头后台线程已启动".to_string());
+                self.sense_cam = Some(cam);
+                self.sense_cam_retry_at = Instant::now();
+            }
+            Err(e) => {
+                self.sense_cam_error = Some(e.clone());
+                self.sense_cam_status = e.clone();
+                self.sense_cam_retry_at = Instant::now() + Duration::from_secs(8);
+                self.push_sense_event(format!("摄像头不可用：{e}"));
+            }
+        }
+    }
+
+    fn stop_sense_camera(&mut self) {
+        self.sense_cam = None;
+        self.sense_cam_live = false;
+        self.sense_latest = None;
+        self.sense_preview_tex = None;
+        self.sense_cam_status = "摄像头已停止".to_string();
+    }
+
+    /// 模型刚下载/导入后重启采集线程，启动时一次性预加载 SFace，
+    /// 避免下一次定时验证才加载导致短暂停帧。
+    fn restart_sense_camera_after_model(&mut self) {
+        if self.cfg.sense.enable && self.sense_cam.is_some() {
+            self.start_sense_camera();
+        }
+    }
+
+    fn start_sense_model_download(&mut self) {
+        if self.sense_model_rx.is_some() {
+            return;
+        }
+        self.sense_model_error = None;
+        self.sense_model_downloaded = 0;
+        self.sense_model_total = crate::sense::model::SIZE;
+        self.sense_model_rx = Some(crate::sense::model::start_download());
+        self.push_sense_event(
+            "开始下载人脸识别模型（约 36.9 MB）：自动测速并选择最快渠道"
+                .to_string(),
+        );
+        self.status = "正在测速并下载人脸识别模型…".to_string();
+    }
+
+    fn poll_sense_model(&mut self, now: Instant) {
+        let mut msgs = Vec::new();
+        if let Some(rx) = self.sense_model_rx.as_ref() {
+            while let Ok(msg) = rx.try_recv() {
+                msgs.push(msg);
+            }
+        }
+        for msg in msgs {
+            match msg {
+                crate::sense::model::DownloadMsg::Progress { done, total } => {
+                    self.sense_model_downloaded = done;
+                    self.sense_model_total = total.max(1);
+                    self.status = format!(
+                        "正在下载人脸识别模型：{:.1}/{:.1} MB",
+                        done as f64 / 1_048_576.0,
+                        total as f64 / 1_048_576.0
+                    );
+                }
+                crate::sense::model::DownloadMsg::Done(path) => {
+                    self.sense_model_rx = None;
+                    self.sense_model_error = None;
+                    self.sense_model_downloaded = crate::sense::model::SIZE;
+                    self.push_sense_event(format!(
+                        "人脸识别模型已就绪：{}",
+                        path.display()
+                    ));
+                    self.status = "人脸识别模型已就绪".to_string();
+                    self.restart_sense_camera_after_model();
+                    if let Some(name) = self.sense_pending_enroll.take() {
+                        self.begin_face_enroll(name);
+                    } else if !self
+                        .sense_gallery
+                        .read()
+                        .map(|g| g.faces.is_empty())
+                        .unwrap_or(true)
+                    {
+                        self.sense_next_verify = now + Duration::from_secs(2);
+                    }
+                }
+                crate::sense::model::DownloadMsg::Failed(error) => {
+                    self.sense_model_rx = None;
+                    self.sense_model_error = Some(error.clone());
+                    self.push_sense_event(format!("人脸识别模型下载失败：{error}"));
+                    self.status = format!("模型下载失败：{error}");
+                }
+            }
+        }
+    }
+
+    fn begin_face_enroll(&mut self, name: String) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            self.status = "请先填写姓名".to_string();
+            return;
+        }
+        if self.sense_enroll.is_some() {
+            self.status = "已有录入任务，请等待完成或先取消".to_string();
+            return;
+        }
+        if !crate::sense::model::ready() {
+            self.sense_pending_enroll = Some(name);
+            self.start_sense_model_download();
+            self.status =
+                "首次录入需先下载人脸识别模型（约 36.9 MB，自动选择最快渠道）"
+                    .to_string();
+            return;
+        }
+        if self.sense_cam.is_none() {
+            self.start_sense_camera();
+        }
+        let sent = self
+            .sense_cam
+            .as_ref()
+            .map(|cam| cam.begin_enroll(name.clone()))
+            .unwrap_or(false);
+        if sent {
+            self.sense_enroll = Some(SenseEnrollUi {
+                name: name.clone(),
+                samples: 0,
+                needed: 5,
+            });
+            self.status =
+                format!("正在录入「{name}」：请正对摄像头，保持画面中只有一人");
+        } else {
+            self.status = "摄像头尚未就绪，请等待模型加载完成后再点「开始录入」".to_string();
+        }
+    }
+
+    fn import_sense_model(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            self.status = "Android 端请将模型放入应用私有目录后重试".to_string();
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("SFace ONNX 模型", &["onnx"])
+                .set_title("选择 face_recognition_sface_2021dec.onnx")
+                .pick_file()
+            else {
+                return;
+            };
+            match crate::sense::model::install_from(&path) {
+                Ok(dst) => {
+                    self.sense_model_error = None;
+                    self.sense_model_downloaded = crate::sense::model::SIZE;
+                    self.push_sense_event(format!("已导入离线人脸模型：{}", dst.display()));
+                    self.status = "离线人脸模型已安装".to_string();
+                    self.restart_sense_camera_after_model();
+                    if let Some(name) = self.sense_pending_enroll.take() {
+                        self.begin_face_enroll(name);
+                    } else if !self
+                        .sense_gallery
+                        .read()
+                        .map(|g| g.faces.is_empty())
+                        .unwrap_or(true)
+                    {
+                        self.sense_next_verify = Instant::now() + Duration::from_secs(2);
+                    }
+                }
+                Err(error) => {
+                    self.sense_model_error = Some(error.clone());
+                    self.push_sense_event(format!("导入离线模型失败：{error}"));
+                    self.status = format!("导入离线模型失败：{error}");
+                }
+            }
+        }
+    }
+
+    fn sync_face_config(&mut self) {
+        let names = self
+            .sense_gallery
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .names();
+        self.cfg.sense.authorized_faces = names;
+    }
+
     /// 组装感知页所需的只读快照。
     fn sense_view(&self) -> SenseView {
         let now = Instant::now();
         let status = self.sense.status(now);
-        // 当前构建没有采集后端：`start` 直接返回 `Err`，所以这里没有 worker 可轮询，
-        // `camera_live` 恒为 `false`。只有未来真正拿到出帧后，才允许展示识别指标。
-        let camera_live = false;
-        let camera = self.sense_cam.as_ref().map(|c| c.device.clone());
-        let camera_error = self
-            .sense_events
-            .iter()
-            .find_map(|(_, text)| text.strip_prefix("摄像头不可用：").map(str::to_string))
-            .or_else(|| {
-                self.cfg
-                    .sense
-                    .enable
-                    .then(|| "摄像头采集尚未接入（里程碑 M2）".to_string())
-            });
-        let camera_status = if camera_live {
-            "采集后端出帧中".to_string()
-        } else if !self.cfg.sense.enable {
-            "感知总开关已关闭；摄像头采集尚未接入（里程碑 M2）".to_string()
+        let camera_live = self.sense_cam_live;
+        let camera = self
+            .sense_cam
+            .as_ref()
+            .map(|c| c.device.clone())
+            .or_else(|| (!self.sense_cam_status.is_empty()).then(|| self.sense_cam_status.clone()));
+        let camera_error = self.sense_cam_error.clone();
+        let camera_status = if !self.cfg.sense.enable {
+            "智能感知总开关已关闭".to_string()
+        } else if !self.sense_cam_status.is_empty() {
+            self.sense_cam_status.clone()
         } else if let Some(err) = camera_error.as_ref() {
             err.clone()
         } else {
-            "摄像头采集尚未接入（里程碑 M2）".to_string()
+            "等待摄像头".to_string()
+        };
+
+        let latest = self.sense_latest.as_ref();
+        let preview_size = latest.map(|f| (f.width, f.height)).unwrap_or_default();
+        let preview_bbox = latest.and_then(|f| f.detection.as_ref().map(|d| d.bbox));
+        let face_count = latest
+            .and_then(|f| f.detection.as_ref().map(|d| d.face_count))
+            .unwrap_or(0);
+        let latency_ms = latest.map(|f| f.latency_ms).unwrap_or(0);
+        let fps = latest.map(|f| f.fps).unwrap_or(0.0);
+        let faces: Vec<crate::pages::FaceCardView> = self
+            .sense_gallery
+            .read()
+            .map(|g| {
+                g.faces
+                    .iter()
+                    .map(|f| crate::pages::FaceCardView {
+                        name: f.name.clone(),
+                        samples: f.embeddings.len(),
+                        thumbnail: f
+                            .thumbnail
+                            .as_ref()
+                            .map(|p| crate::sense::face::FaceStore::face_dir().join(p)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let enrolling = self.sense_enroll.as_ref().map(|e| crate::pages::EnrollView {
+            name: e.name.clone(),
+            samples: e.samples,
+            needed: e.needed,
+        });
+        let model_ready = crate::sense::model::ready();
+        let next_verify_in = if camera_live && !faces.is_empty() && model_ready {
+            Some(self.sense_next_verify.saturating_duration_since(now))
+        } else {
+            None
         };
         SenseView {
             status,
@@ -2737,13 +3060,29 @@ impl App {
             camera_live,
             camera_status,
             camera_error,
-            idle_secs: crate::sense::idle_seconds(),
             events: self.sense_events.clone(),
             locked_today: self.sense_stats.locked,
             unlock_hints_today: self.sense_stats.unlock_hints,
             strangers_today: self.sense_stats.strangers,
             away_today: self.sense_stats.away_events,
             can_lock: cfg!(windows),
+            preview_tex: self.sense_preview_tex.clone(),
+            preview_size,
+            preview_bbox,
+            face_count,
+            latency_ms,
+            fps,
+            faces,
+            enrolling,
+            face_store_path: crate::sense::face::FaceStore::gallery_path(),
+            next_verify_in,
+            last_verify_ago: self.sense_last_verify.map(|t| now.saturating_duration_since(t)),
+            verify_failures: self.sense_verify_failures,
+            model_ready,
+            model_downloading: self.sense_model_rx.is_some(),
+            model_downloaded: self.sense_model_downloaded,
+            model_total: self.sense_model_total,
+            model_error: self.sense_model_error.clone(),
         }
     }
 
@@ -2754,8 +3093,12 @@ impl App {
                 aura: w.snap_aura.clone(),
                 fans: w.snap_fans.clone(),
                 system: w.snap_system.clone(),
+                elevated: crate::elevate::is_elevated(),
             },
-            None => HardwareView::default(),
+            None => HardwareView {
+                elevated: crate::elevate::is_elevated(),
+                ..HardwareView::default()
+            },
         }
     }
 
@@ -2865,6 +3208,20 @@ impl App {
                     .map(|channel| channel.name.as_str())
                     .unwrap_or("频道");
                 self.status = format!("正在连接「{name}」官方直播…");
+            }
+            LiveAction::Switch(pid) => {
+                self.live_ui.selected_pid = Some(pid.clone());
+                self.live.switch_channel(&pid);
+                let name = self
+                    .live
+                    .channel(&pid)
+                    .map(|channel| channel.name.as_str())
+                    .unwrap_or("频道");
+                self.status = format!("正在切换到「{name}」…");
+            }
+            LiveAction::Quality(definition) => {
+                self.live.set_quality(&definition);
+                self.status = format!("正在切换清晰度（{definition}）…");
             }
             LiveAction::Stop => {
                 self.live.stop();
@@ -3212,6 +3569,22 @@ impl App {
         let before = self.live.snapshot();
         self.live.tick();
         let after = self.live.snapshot();
+        let channel_changed = before.channel.as_ref().map(|channel| &channel.pid)
+            != after.channel.as_ref().map(|channel| &channel.pid);
+        if channel_changed && after.active() {
+            let name = after
+                .channel
+                .as_ref()
+                .map(|channel| channel.name.as_str())
+                .unwrap_or("频道");
+            if let Some(channel) = after.channel.as_ref() {
+                self.live_ui.selected_pid = Some(channel.pid.clone());
+            }
+            self.status = format!("正在切换到「{name}」…");
+        }
+        if after.busy && !before.busy {
+            self.status = "正在切换清晰度，当前画面会保持到新流就绪…".to_string();
+        }
         if before.phase != after.phase {
             let name = after
                 .channel
@@ -3281,6 +3654,7 @@ impl App {
                         &self.cfg.sense,
                     );
                     self.handle_sense_effects(effects);
+                    self.sense_next_verify = now + Duration::from_secs(1);
                 }
                 PageAction::StillHere => {
                     let now = Instant::now();
@@ -3290,20 +3664,86 @@ impl App {
                         &self.cfg.sense,
                     );
                     self.handle_sense_effects(effects);
+                    self.sense_next_verify = now + self.sense_verify_interval();
+                    self.sense_verify_failures = 0;
                 }
                 PageAction::WakeScreen => match crate::sense::wake_screen() {
                     Ok(()) => self.status = "已唤醒屏幕".to_string(),
                     Err(e) => self.status = e,
                 },
                 PageAction::ManageFaces => {
-                    self.status =
-                        "授权人脸需要先接入摄像头采集与特征库（里程碑 M2 / M3）".to_string();
+                    self.tab = Tab::Policy;
+                    self.nav_from_mobile = true;
+                    self.status = "在「授权人脸」卡片中录入或删除本地人脸".to_string();
+                }
+                PageAction::StartFaceEnroll(name) => {
+                    self.begin_face_enroll(name);
+                }
+                PageAction::CancelFaceEnroll => {
+                    if let Some(cam) = self.sense_cam.as_ref() {
+                        cam.cancel_enroll();
+                    }
+                    self.sense_enroll = None;
+                    self.sense_pending_enroll = None;
+                    self.status = "已取消人脸录入".to_string();
+                }
+                PageAction::DeleteFace(name) => {
+                    let result = self
+                        .sense_gallery
+                        .write()
+                        .map_err(|_| "人脸库锁失效".to_string())
+                        .and_then(|mut g| {
+                            if g.remove(&name) {
+                                g.save()?;
+                                Ok(true)
+                            } else {
+                                Ok(false)
+                            }
+                        });
+                    match result {
+                        Ok(true) => {
+                            self.sync_face_config();
+                            self.push_sense_event(format!("已删除本地人脸：{name}"));
+                            self.status = format!("已删除「{name}」的本地人脸特征");
+                        }
+                        Ok(false) => self.status = format!("没有找到「{name}」"),
+                        Err(e) => self.status = format!("删除人脸失败：{e}"),
+                    }
                 }
                 PageAction::OpenLockSettings => {
                     #[cfg(windows)]
                     open_url("ms-settings:signinoptions");
                     self.status = "已打开「登录选项」设置".to_string();
                 }
+                PageAction::RequestCameraPermission => {
+                    if crate::permissions::open_camera_privacy() {
+                        self.status =
+                            "已打开系统摄像头隐私设置；授权后回到本页即可重试".to_string();
+                    } else {
+                        self.status =
+                            "当前系统没有可自动打开的摄像头授权页，请到系统隐私设置中授权"
+                                .to_string();
+                    }
+                }
+                PageAction::DownloadFaceModel => {
+                    if crate::sense::model::ready() {
+                        self.status = "人脸识别模型已就绪".to_string();
+                    } else {
+                        self.start_sense_model_download();
+                    }
+                }
+                PageAction::ImportFaceModel => {
+                    self.import_sense_model();
+                }
+                PageAction::RestartElevated => match crate::elevate::relaunch_elevated() {
+                    Ok(true) => {
+                        self.exit_for_elevated_restart();
+                    }
+                    Ok(false) => {
+                        self.status = "当前已经是管理员权限".to_string();
+                    }
+                    Err(error) => self.status = error,
+                },
             }
         }
         let _ = actions;
@@ -3315,7 +3755,19 @@ impl App {
             match e {
                 crate::sense::SenseEffect::Lock => {
                     // 截图模式绝不能真的锁屏：`--shots` 是在用户桌面上跑的。
-                    let results = if self.shot.is_some() {
+                    let app_lock = self.cfg.sense.lock_mode == crate::config::LockMode::App;
+                    let actions: Vec<crate::config::LockAction> = if app_lock {
+                        self.cfg
+                            .sense
+                            .lock_actions
+                            .iter()
+                            .copied()
+                            .filter(|a| *a != crate::config::LockAction::Lock)
+                            .collect()
+                    } else {
+                        self.cfg.sense.lock_actions.clone()
+                    };
+                    let results: Vec<_> = if self.shot.is_some() {
                         self.cfg
                             .sense
                             .lock_actions
@@ -3323,7 +3775,7 @@ impl App {
                             .map(|a| (*a, Ok(())))
                             .collect()
                     } else {
-                        crate::sense::run_lock_actions(&self.cfg.sense.lock_actions)
+                        crate::sense::run_lock_actions(&actions)
                     };
                     let mut ok = Vec::new();
                     let mut err = Vec::new();
@@ -3334,18 +3786,28 @@ impl App {
                         }
                     }
                     self.sense_stats.bump_lock();
+                    let mode = if app_lock { "应用锁屏" } else { "系统锁屏" };
                     self.push_sense_event(if err.is_empty() {
-                        format!("已锁定（{}）", ok.join(" → "))
+                        if app_lock {
+                            format!("{mode}已启用；已授权人脸返回可自动解锁")
+                        } else {
+                            format!("{mode}已启用（{}）", ok.join(" → "))
+                        }
                     } else {
                         format!("锁定部分失败：{}", err.join("；"))
                     });
                     self.sense_lock_result = Some(if self.shot.is_some() {
                         "截图模式：已跳过实际锁屏".to_string()
+                    } else if app_lock {
+                        "应用锁屏已启用（非 Windows 安全桌面）".to_string()
                     } else if err.is_empty() {
                         format!("已执行：{}", ok.join(" → "))
                     } else {
                         err.join("；")
                     });
+                    if app_lock && self.shot.is_none() {
+                        self.sense_lock_apply = true;
+                    }
                     if self
                         .cfg
                         .sense
@@ -3354,6 +3816,9 @@ impl App {
                     {
                         self.set_sense_blur(true);
                     }
+                    // 锁定后为了能“人回来自动解锁”，按 1 秒重试；这不是解锁状态下的实时验证。
+                    self.sense_next_verify = Instant::now() + Duration::from_secs(1);
+                    self.sense_verify_failures = 0;
                 }
                 crate::sense::SenseEffect::EnterCountdown(secs) => {
                     self.sense_stats.bump_away();
@@ -3363,11 +3828,38 @@ impl App {
                     self.push_sense_event("取消离开倒计时".to_string());
                     self.set_sense_blur(false);
                 }
-                crate::sense::SenseEffect::UnlockHint => {
-                    self.sense_stats.bump_unlock_hint();
-                    self.sense_unlock_hint = true;
+                crate::sense::SenseEffect::Unlock => {
+                    let has_enrolled_faces = self
+                        .sense_gallery
+                        .read()
+                        .map(|g| !g.faces.is_empty())
+                        .unwrap_or(false);
+                    if !has_enrolled_faces {
+                        self.push_sense_event(
+                            "本地人脸库为空，已拒绝自动解锁；请先录入授权人脸".to_string(),
+                        );
+                        continue;
+                    }
                     let _ = crate::sense::wake_screen();
-                    self.push_sense_event("检测到授权人脸：已唤醒并提示解锁".to_string());
+                    self.sense_last_verify = Some(Instant::now());
+                    self.sense_next_verify = Instant::now() + self.sense_verify_interval();
+                    self.sense_verify_failures = 0;
+                    match self.cfg.sense.lock_mode {
+                        crate::config::LockMode::App => {
+                            self.sense_stats.bump_unlock_hint();
+                            self.sense_unlock_apply = true;
+                            self.set_sense_blur(false);
+                            self.push_sense_event(
+                                "已授权人脸持续确认：解除应用锁屏".to_string(),
+                            );
+                        }
+                        crate::config::LockMode::System => {
+                            self.push_sense_event(
+                                "检测到授权人脸：已唤醒屏幕；系统安全桌面仍需 Windows 认证"
+                                    .to_string(),
+                            );
+                        }
+                    }
                 }
                 crate::sense::SenseEffect::BlurWallpaper(on) => {
                     self.set_sense_blur(on);
@@ -3442,85 +3934,592 @@ impl App {
         }
     }
 
+    fn ensure_sense_camera(&mut self) {
+        if !self.cfg.sense.enable {
+            if self.sense_cam.is_some() {
+                self.stop_sense_camera();
+            }
+            return;
+        }
+        if self.sense_cam_key != self.cfg.sense.camera_id {
+            self.start_sense_camera();
+            return;
+        }
+        if self.sense_cam.is_none() && Instant::now() >= self.sense_cam_retry_at {
+            self.start_sense_camera();
+            return;
+        }
+        if let Some(cam) = self.sense_cam.as_ref() {
+            cam.set_threshold(self.cfg.sense.threshold);
+        }
+    }
+
+    fn sense_verify_interval(&self) -> Duration {
+        Duration::from_secs(self.cfg.sense.verify_interval_secs.clamp(60, 3600) as u64)
+    }
+
+    /// 到点才请求一次身份验证；平时的摄像头帧只做在场检测。
+    fn maybe_request_sense_verify(&mut self, now: Instant, fullscreen: bool) {
+        if !self.cfg.sense.enable || !self.sense_cam_live || fullscreen {
+            return;
+        }
+        let has_faces = self
+            .sense_gallery
+            .read()
+            .map(|g| !g.faces.is_empty())
+            .unwrap_or(false);
+        if !has_faces || matches!(self.sense.presence(), crate::sense::Presence::Stranger) {
+            return;
+        }
+        let locked = matches!(self.sense.presence(), crate::sense::Presence::Locked);
+        if locked && (!self.cfg.sense.auto_unlock || self.cfg.sense.require_pin) {
+            self.sense_next_verify = now + self.sense_verify_interval();
+            return;
+        }
+        let interval = self.sense_verify_interval();
+        // 用户把间隔调短后立即按新间隔收敛，不沿用旧的更远截止时间。
+        if self.sense_next_verify > now + interval {
+            self.sense_next_verify = now + interval;
+        }
+        if !crate::sense::model::ready() {
+            if self.sense_model_rx.is_none() && self.sense_model_error.is_none() {
+                self.start_sense_model_download();
+            }
+            self.sense_next_verify = now + Duration::from_secs(30);
+            return;
+        }
+        if now < self.sense_next_verify {
+            return;
+        }
+        if let Some(cam) = self.sense_cam.as_ref() {
+            cam.verify_once();
+        }
+        let next = if locked {
+            Duration::from_secs(1)
+        } else {
+            interval
+        };
+        self.sense_next_verify = now + next;
+    }
+
+    fn poll_sense_camera(&mut self, ctx: &egui::Context) -> Vec<crate::sense::SenseEvent> {
+        let mut events = Vec::new();
+        let mut failed = false;
+        loop {
+            let msg = self.sense_cam.as_ref().and_then(|c| c.poll());
+            let Some(msg) = msg else {
+                break;
+            };
+            match msg {
+                crate::sense::camera::CamMsg::Frame(frame) => {
+                    self.sense_cam_live = true;
+                    self.sense_last_frame_at = Instant::now();
+                    self.sense_cam_error = None;
+                    self.sense_cam_status = format!(
+                        "摄像头出帧中 · {}×{} · {:.1} FPS · 身份按间隔验证",
+                        frame.width, frame.height, frame.fps
+                    );
+                    let image = ColorImage::from_rgb(
+                        [frame.width as usize, frame.height as usize],
+                        frame.rgb.as_slice(),
+                    );
+                    match self.sense_preview_tex.as_mut() {
+                        Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
+                        None => {
+                            self.sense_preview_tex = Some(ctx.load_texture(
+                                "sense_camera_preview",
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
+                    }
+                    let locked = matches!(
+                        self.sense.presence(),
+                        crate::sense::Presence::Locked | crate::sense::Presence::Stranger
+                    );
+                    // 解锁状态：逐帧只在场检测；锁定状态只理会真正的验证结果，
+                    // 避免在场占位事件反复重置解锁保持计时。
+                    if !locked {
+                        events.push(match frame.detection.as_ref() {
+                            Some(d) => crate::sense::SenseEvent::Face(
+                                crate::sense::FaceHit {
+                                    name: d.name.clone(),
+                                    similarity: d.similarity,
+                                    authorized: d.authorized,
+                                    enrolled: d.enrolled,
+                                    verified: d.verified,
+                                },
+                            ),
+                            None => crate::sense::SenseEvent::NoFace,
+                        });
+                    }
+                    if frame.verify_attempt {
+                        self.sense_last_verify = Some(Instant::now());
+                        let verified_ok = frame
+                            .verification
+                            .as_ref()
+                            .is_some_and(|d| d.verified && d.authorized && d.enrolled);
+                        if verified_ok {
+                            self.sense_verify_failures = 0;
+                        } else if !locked && crate::sense::model::ready() {
+                            self.sense_verify_failures =
+                                self.sense_verify_failures.saturating_add(1);
+                            let limit = self.cfg.sense.verify_fail_limit.clamp(1, 20);
+                            if self.sense_verify_failures >= limit {
+                                self.push_sense_event(format!(
+                                    "连续 {} 次身份验证未通过，立即锁定",
+                                    self.sense_verify_failures
+                                ));
+                                events.push(
+                                    crate::sense::SenseEvent::VerificationFailed(
+                                        self.sense_verify_failures,
+                                    ),
+                                );
+                            } else {
+                                self.push_sense_event(format!(
+                                    "身份验证未通过（{}/{}），达到上限将立即锁屏",
+                                    self.sense_verify_failures, limit
+                                ));
+                            }
+                        }
+                        if let Some(d) = frame.verification.as_ref() {
+                            events.push(crate::sense::SenseEvent::Face(
+                                crate::sense::FaceHit {
+                                    name: d.name.clone(),
+                                    similarity: d.similarity,
+                                    authorized: d.authorized,
+                                    enrolled: d.enrolled,
+                                    verified: true,
+                                },
+                            ));
+                        } else if locked {
+                            // 锁定态本轮没拿到可用识别结果：重置「持续出现」计时，
+                            // 防止旧命中在下一轮直接满足保持时间。
+                            events.push(crate::sense::SenseEvent::NoFace);
+                        }
+                    }
+                    self.sense_latest = Some(*frame);
+                }
+                crate::sense::camera::CamMsg::Status(text) => {
+                    self.sense_cam_status = text.clone();
+                    self.sense_cam_error = None;
+                    self.push_sense_event(text);
+                }
+                crate::sense::camera::CamMsg::EnrollProgress {
+                    name,
+                    samples,
+                    needed,
+                } => {
+                    match self.sense_enroll.as_mut() {
+                        Some(e) if e.name == name => {
+                            e.samples = samples;
+                            e.needed = needed;
+                        }
+                        _ => {
+                            self.sense_enroll = Some(SenseEnrollUi {
+                                name: name.clone(),
+                                samples,
+                                needed,
+                            });
+                        }
+                    }
+                    self.status =
+                        format!("正在录入「{name}」：{samples}/{needed}，请保持正对摄像头");
+                }
+                crate::sense::camera::CamMsg::Enrolled {
+                    name,
+                    embeddings,
+                    thumbnail,
+                } => {
+                    let result = self
+                        .sense_gallery
+                        .write()
+                        .map_err(|_| "人脸库锁失效".to_string())
+                        .and_then(|mut g| g.upsert(&name, embeddings, Some(&thumbnail)));
+                    match result {
+                        Ok(()) => {
+                            self.sync_face_config();
+                            self.sense_enroll = None;
+                            self.push_sense_event(format!("已录入本地人脸：{name}"));
+                            self.status = format!("「{name}」已录入，本地特征库已更新");
+                        }
+                        Err(e) => {
+                            self.sense_enroll = None;
+                            self.push_sense_event(format!("保存人脸失败：{e}"));
+                            self.status = format!("保存人脸失败：{e}");
+                        }
+                    }
+                }
+                crate::sense::camera::CamMsg::EnrollFailed { name, error } => {
+                    if self
+                        .sense_enroll
+                        .as_ref()
+                        .map(|e| e.name == name)
+                        .unwrap_or(true)
+                    {
+                        self.sense_enroll = None;
+                    }
+                    self.push_sense_event(format!("人脸录入失败：{error}"));
+                    self.status = format!("「{name}」录入失败：{error}");
+                }
+                crate::sense::camera::CamMsg::ModelMissing(error) => {
+                    self.sense_model_error = Some(error.clone());
+                    self.push_sense_event(format!("人脸识别模型尚未就绪：{error}"));
+                    let has_faces = self
+                        .sense_gallery
+                        .read()
+                        .map(|g| !g.faces.is_empty())
+                        .unwrap_or(false);
+                    if has_faces && crate::sense::model::ready() {
+                        // 模型刚出现（离线导入/下载完成），下一轮验证会自动加载。
+                        self.sense_next_verify = Instant::now() + Duration::from_secs(2);
+                    } else if has_faces && self.sense_model_error.is_none() {
+                        self.start_sense_model_download();
+                    }
+                }
+                crate::sense::camera::CamMsg::Failed(error) => {
+                    self.sense_cam_live = false;
+                    self.sense_enroll = None;
+                    self.sense_cam_error = Some(error.clone());
+                    self.sense_cam_status = error.clone();
+                    self.sense_cam_retry_at = Instant::now() + Duration::from_secs(8);
+                    self.push_sense_event(format!("摄像头不可用：{error}"));
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            self.sense_cam = None;
+        }
+        events
+    }
+
     /// 每帧推进感知：轮询采集线程、喂状态机、按现实情况补充「输入活动」。
     fn tick_sense(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.poll_sense_blur();
+        self.poll_sense_model(now);
         if !self.cfg.sense.enable {
+            self.stop_sense_camera();
             return;
         }
-        // 键鼠输入：用户正在操作本窗口 → 直接续期，取消倒计时。
-        let interacting = ctx.input(|i| {
-            i.pointer.any_down()
-                || i.pointer.is_moving()
-                || !i.events.is_empty()
-                || i.key_down(egui::Key::Space)
-        });
-        // 系统空闲：真实的退化通道。空闲达到阈值 → 视为离开（摄像头未接入时）。
-        let idle = crate::sense::idle_seconds();
-        let camera_live = false;
-        // 全屏豁免：前台窗口整屏覆盖时暂停「离开」判定，避免看视频 / 玩游戏时锁屏。
+        let was_live = self.sense_cam_live;
+        if was_live && self.sense_last_frame_at.elapsed() > Duration::from_secs(3) {
+            self.sense_cam_live = false;
+            self.sense_cam_status =
+                "摄像头超过 3 秒没有新画面；智能感知已暂停".to_string();
+            self.push_sense_event(
+                "摄像头画面停滞，已暂停智能感知（不会改用键鼠空闲锁屏）".to_string(),
+            );
+            let effects = self.sense.step(
+                now,
+                &crate::sense::SenseEvent::CameraLost,
+                &self.cfg.sense,
+            );
+            self.handle_sense_effects(effects);
+            self.sense_next_verify = now + self.sense_verify_interval();
+        }
+        self.ensure_sense_camera();
+        let camera_events = self.poll_sense_camera(ctx);
+        let camera_live = self.sense_cam_live;
         let fullscreen = self.cfg.sense.exempt_fullscreen && crate::sense::foreground_fullscreen();
 
-        let ev = if interacting {
-            Some(crate::sense::SenseEvent::InputActivity)
-        } else if let Some(cam) = self.sense_cam.as_ref() {
-            match cam.poll() {
-                Some(crate::sense::camera::CamMsg::Hit(d)) => {
-                    Some(crate::sense::SenseEvent::Face(crate::sense::FaceHit {
-                        name: d.name,
-                        similarity: d.similarity,
-                        authorized: d.authorized,
-                    }))
-                }
-                Some(crate::sense::camera::CamMsg::Empty) => Some(crate::sense::SenseEvent::NoFace),
-                _ => None,
-            }
+        if camera_live && !was_live {
+            // 摄像头刚连上：从这一刻重新计算第一个验证间隔，不做即时比对。
+            self.sense_next_verify = now + self.sense_verify_interval();
+            self.sense_last_verify = None;
+            self.sense_verify_failures = 0;
+        }
+
+        if !camera_live {
+            // 没有摄像头就不感知：取消可能存在的离开倒计时，绝不自动锁屏。
+            let effects = self.sense.step(
+                now,
+                &crate::sense::SenseEvent::CameraLost,
+                &self.cfg.sense,
+            );
+            self.handle_sense_effects(effects);
+            self.sense_next_verify = now + self.sense_verify_interval();
+            self.sense_verify_failures = 0;
         } else {
-            None
-        };
-        if let Some(ev) = ev {
-            let effects = self.sense.step(now, &ev, &self.cfg.sense);
+            // 键鼠活动只用于在摄像头仍出帧时打断误判倒计时，
+            // 绝不会在没有摄像头时充当锁屏依据。
+            let interacting = ctx.input(|i| {
+                i.pointer.any_down()
+                    || i.pointer.is_moving()
+                    || !i.events.is_empty()
+                    || i.key_down(egui::Key::Space)
+            });
+            if interacting {
+                let effects = self.sense.step(
+                    now,
+                    &crate::sense::SenseEvent::InputActivity,
+                    &self.cfg.sense,
+                );
+                self.handle_sense_effects(effects);
+            }
+            for ev in camera_events {
+                // 全屏视频 / 游戏 / 演示：不因离开或本轮人脸结果触发锁屏。
+                if fullscreen {
+                    match &ev {
+                        crate::sense::SenseEvent::NoFace => continue,
+                        crate::sense::SenseEvent::Face(hit) if hit.verified => continue,
+                        _ => {}
+                    }
+                }
+                let effects = self.sense.step(now, &ev, &self.cfg.sense);
+                self.handle_sense_effects(effects);
+            }
+            self.maybe_request_sense_verify(now, fullscreen);
+            let effects = self
+                .sense
+                .step(now, &crate::sense::SenseEvent::Tick, &self.cfg.sense);
             self.handle_sense_effects(effects);
         }
 
-        // 没有摄像头时，用「系统空闲 ≥ away_secs」驱动离开判定。
-        if !camera_live && !fullscreen {
-            if let Some(idle) = idle {
-                let away = self.cfg.sense.away_secs.max(5) as u64;
-                let presence = self.sense.presence();
-                match presence {
-                    crate::sense::Presence::Unknown => {
-                        // 首帧一律先记为「在场」：绝不因为启动时机而立刻锁屏。
-                        // 之后若 continue 无人，再按 away_secs 走倒计时——
-                        // 这样「开着程序就离开」也能被保护到。
-                        let effects = self.sense.step(
-                            now,
-                            &crate::sense::SenseEvent::Face(crate::sense::FaceHit {
-                                name: "本机用户".to_string(),
-                                similarity: 1.0,
-                                authorized: true,
-                            }),
-                            &self.cfg.sense,
-                        );
-                        self.handle_sense_effects(effects);
-                    }
-                    crate::sense::Presence::Present if idle >= away => {
-                        let effects = self.sense.step(
-                            now,
-                            &crate::sense::SenseEvent::NoFace,
-                            &self.cfg.sense,
-                        );
-                        self.handle_sense_effects(effects);
-                    }
-                    _ => {}
-                }
-            }
+        if self.sense_lock_apply {
+            self.sense_lock_apply = false;
+            self.enter_sense_lock_ui(ctx);
         }
-        let effects = self
-            .sense
-            .step(now, &crate::sense::SenseEvent::Tick, &self.cfg.sense);
+        if self.sense_unlock_apply {
+            self.sense_unlock_apply = false;
+            self.leave_sense_lock_ui(ctx);
+        }
+        if camera_live || self.sense_lock_ui {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    fn enter_sense_lock_ui(&mut self, ctx: &egui::Context) {
+        if self.sense_lock_ui {
+            return;
+        }
+        self.sense_lock_ui = true;
+        self.sense_lock_prev_fullscreen =
+            ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if self.window_hidden {
+            self.show_window(ctx);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::AlwaysOnTop,
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    fn leave_sense_lock_ui(&mut self, ctx: &egui::Context) {
+        if !self.sense_lock_ui {
+            return;
+        }
+        self.sense_lock_ui = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+            self.sense_lock_prev_fullscreen,
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.status = "应用锁屏已解除".to_string();
+    }
+
+    fn manual_unlock_sense(&mut self, ctx: &egui::Context) {
+        let effects = self.sense.step(
+            Instant::now(),
+            &crate::sense::SenseEvent::ManualPresent,
+            &self.cfg.sense,
+        );
         self.handle_sense_effects(effects);
+        self.set_sense_blur(false);
+        self.leave_sense_lock_ui(ctx);
+        self.sense_last_verify = None;
+        self.sense_next_verify = Instant::now() + self.sense_verify_interval();
+        self.sense_verify_failures = 0;
+        self.push_sense_event("手动解除应用锁屏".to_string());
+    }
+
+    fn draw_sense_lock_overlay(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let st = self.sense.status(now);
+        let presence = st.presence;
+        let enrolled_count = self
+            .sense_gallery
+            .read()
+            .map(|g| g.faces.len())
+            .unwrap_or(0);
+        let (title, subtitle, color) = match presence {
+            crate::sense::Presence::Stranger => (
+                "检测到未授权人脸",
+                "已拦截本次自动解锁；可手动解除或让已录入用户正对摄像头",
+                theme::danger(),
+            ),
+            crate::sense::Presence::Locked => (
+                "屏幕已锁定",
+                if enrolled_count == 0 {
+                    "本地人脸库为空，自动解锁已禁用；请手动解除后先录入人脸"
+                } else if !crate::sense::model::ready() {
+                    "人脸识别模型未下载，自动解锁不可用；请手动解除后下载或导入模型"
+                } else if self.cfg.sense.auto_unlock && !self.cfg.sense.require_pin {
+                    "已录入的人脸正对摄像头并保持设定时间，即可自动解锁"
+                } else {
+                    "自动解锁已关闭或要求 PIN；请手动解除"
+                },
+                theme::mint(),
+            ),
+            crate::sense::Presence::Present if enrolled_count == 0 => (
+                "屏幕已锁定",
+                "本地人脸库为空，自动解锁已禁用；请手动解除后先录入人脸",
+                theme::amber(),
+            ),
+            _ => (
+                "屏幕已锁定",
+                "等待人脸识别…",
+                theme::mint(),
+            ),
+        };
+        let mut unlock_clicked = false;
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(8, 10, 16))
+                    .inner_margin(egui::Margin::symmetric(24.0, 28.0)),
+            )
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space((ui.available_height() * 0.12).min(110.0));
+                    let (r, _) =
+                        ui.allocate_exact_size(Vec2::splat(54.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(r.center(), 27.0, theme::accent_soft());
+                    ui.painter().text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "锁",
+                        egui::FontId::proportional(24.0),
+                        color,
+                    );
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new(title)
+                            .size(28.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(subtitle).size(12.0).color(theme::subtext()));
+                    ui.add_space(8.0);
+                    ui_kit::status_pill(
+                        ui,
+                        if self.sense_cam_live {
+                            "摄像头已连接"
+                        } else {
+                            "摄像头未连接"
+                        },
+                        if self.sense_cam_live {
+                            theme::mint()
+                        } else {
+                            theme::amber()
+                        },
+                    );
+                    ui.add_space(18.0);
+
+                    let w = ui.available_width().min(440.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(w, 260.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(w);
+                            ui_kit::camera_frame(
+                                ui,
+                                250.0,
+                                &ui_kit::CamFrame {
+                                    label: if self.sense_cam_live {
+                                        "本地识别 · 画面不上传".to_string()
+                                    } else {
+                                        "等待摄像头".to_string()
+                                    },
+                                    present: matches!(
+                                        presence,
+                                        crate::sense::Presence::Present
+                                    ),
+                                    authorized: st
+                                        .face
+                                        .as_ref()
+                                        .map(|f| f.enrolled)
+                                        .unwrap_or(false),
+                                    masked: self.cfg.sense.privacy_mask,
+                                    live: self.sense_cam_live,
+                                    texture: self.sense_preview_tex.clone(),
+                                    bbox: self
+                                        .sense_latest
+                                        .as_ref()
+                                        .and_then(|f| f.detection.as_ref().map(|d| d.bbox)),
+                                    face_count: self
+                                        .sense_latest
+                                        .as_ref()
+                                        .and_then(|f| {
+                                            f.detection.as_ref().map(|d| d.face_count)
+                                        })
+                                        .unwrap_or(0),
+                                },
+                            );
+                        },
+                    );
+                    ui.add_space(12.0);
+                    if let Some(face) = st.face.as_ref() {
+                        if face.enrolled {
+                            ui.label(
+                                RichText::new(format!(
+                                    "已识别：{} · 相似度 {:.1}%",
+                                    face.name,
+                                    face.similarity * 100.0
+                                ))
+                                .size(12.0)
+                                .strong()
+                                .color(theme::mint()),
+                            );
+                        } else if face.authorized {
+                            ui.label(
+                                RichText::new("画面中有人脸，但本地人脸库为空，不会自动解锁")
+                                    .size(12.0)
+                                    .color(theme::amber()),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("未授权人脸不会被用于自动解锁")
+                                    .size(12.0)
+                                    .color(theme::danger()),
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("未检测到人脸")
+                                .size(12.0)
+                                .color(theme::faint()),
+                        );
+                    }
+                    ui.add_space(14.0);
+                    if ui_kit::small_button(ui, "手动解除应用锁屏").clicked() {
+                        unlock_clicked = true;
+                    }
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(
+                            "这是应用级锁屏，不是 Windows 安全桌面；如需系统级防护，请在锁屏策略中切换为 Win+L。",
+                        )
+                        .size(9.5)
+                        .color(theme::faint()),
+                    );
+                });
+            });
+        if unlock_clicked {
+            self.manual_unlock_sense(ctx);
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
     }
 
     /// 硬件后台采样：仅硬件页可见时激活，离开就停（跨进程 COM 不该常驻）。
@@ -4562,13 +5561,36 @@ impl App {
                                     crate::sense::Presence::Stranger => {
                                         ("陌生人锁定", theme::danger())
                                     }
-                                    crate::sense::Presence::Unknown => ("等待首帧", theme::faint()),
+                                    crate::sense::Presence::Unknown => {
+                                        if self.sense_cam_live {
+                                            ("等待首帧", theme::faint())
+                                        } else if self.sense_cam_error.is_some() {
+                                            ("无摄像头 · 感知暂停", theme::faint())
+                                        } else {
+                                            ("摄像头连接中", theme::faint())
+                                        }
+                                    }
                                 };
                                 ui_kit::status_pill(ui, text, color);
-                                if let Some(idle) = crate::sense::idle_seconds() {
+                                if self.sense_cam_live {
                                     ui_kit::badge(
                                         ui,
-                                        &format!("系统空闲 {}s", idle),
+                                        &format!(
+                                            "验证失败 {}/{}",
+                                            self.sense_verify_failures,
+                                            self.cfg.sense.verify_fail_limit
+                                        ),
+                                        theme::extreme(),
+                                        theme::subtext(),
+                                    );
+                                } else {
+                                    ui_kit::badge(
+                                        ui,
+                                        if self.sense_cam_error.is_some() {
+                                            "摄像头未连接"
+                                        } else {
+                                            "摄像头连接中"
+                                        },
                                         theme::extreme(),
                                         theme::subtext(),
                                     );
@@ -7622,7 +8644,7 @@ impl App {
         });
     }
 
-    fn ui_hardware_settings(&mut self, ui: &mut egui::Ui, _actions: &mut Vec<Action>) {
+    fn ui_hardware_settings(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         page_title(ui, "硬件设置", "Aura 灯效 · 采样 · 风扇");
         ui.add_space(14.0);
         let compact = self.compact;
@@ -7677,6 +8699,49 @@ impl App {
                 .size(10.5)
                 .color(theme::faint()),
             );
+        });
+        ui.add_space(12.0);
+
+        settings_card(ui, "系统授权", |ui| {
+            let elevated = crate::elevate::is_elevated();
+            ui.label(
+                RichText::new(if elevated {
+                    "当前以管理员权限运行，可访问仅限 Administrators 的硬件通道。"
+                } else {
+                    "风扇实时读数等受限硬件通道需要管理员权限；可在这里直接弹出系统 UAC 授权并重启。"
+                })
+                .size(10.5)
+                .color(if elevated {
+                    theme::subtext()
+                } else {
+                    theme::amber()
+                }),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui_kit::badge(
+                    ui,
+                    if elevated {
+                        "管理员模式"
+                    } else {
+                        "普通权限"
+                    },
+                    if elevated {
+                        theme::mint_soft()
+                    } else {
+                        theme::amber_soft()
+                    },
+                    if elevated {
+                        theme::mint()
+                    } else {
+                        theme::amber()
+                    },
+                );
+                if !elevated && ui_kit::primary_button(ui, "请求管理员授权并重启", false).clicked()
+                {
+                    actions.push(Action::RestartElevated);
+                }
+            });
         });
         ui.add_space(12.0);
 
@@ -7775,8 +8840,8 @@ impl App {
         });
     }
 
-    fn ui_sense_settings(&mut self, ui: &mut egui::Ui, _actions: &mut Vec<Action>) {
-        page_title(ui, "识别设置", "键鼠空闲检测可用 · 摄像头待接入");
+    fn ui_sense_settings(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        page_title(ui, "识别设置", "定时验证 · 无摄像头不感知 · 人走锁屏");
         ui.add_space(14.0);
         let compact = self.compact;
 
@@ -7785,7 +8850,7 @@ impl App {
                 ui,
                 compact,
                 "智能感知",
-                "在场检测 · 人走自动锁屏 · 人回唤醒提示",
+                "有摄像头才启用：在场检测 · 人走锁屏 · 按间隔验证身份",
                 |ui| {
                     let mut on = self.cfg.sense.enable;
                     if ui_kit::switch(ui, &mut on).changed() {
@@ -7800,7 +8865,15 @@ impl App {
                 ui,
                 compact,
                 "摄像头",
-                "采集后端尚未接入（M2）；此处设备名仅保存配置",
+                &format!(
+                    "{} · 设备 {}（填 auto 自动选择）",
+                    if self.sense_cam_live {
+                        "正在出帧"
+                    } else {
+                        "未连接"
+                    },
+                    self.cfg.sense.camera_id
+                ),
                 |ui| {
                     egui::Frame::none()
                         .fill(theme::extreme())
@@ -7814,8 +8887,62 @@ impl App {
                                     .frame(false),
                             );
                         });
+                    if ui_kit::small_button(ui, "自动选择").clicked() {
+                        self.cfg.sense.camera_id = "auto".to_string();
+                    }
+                    if ui_kit::small_button(ui, "请求系统摄像头权限").clicked() {
+                        actions.push(Action::RequestCameraPermission);
+                    }
                 },
             );
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            let model_ready = crate::sense::model::ready();
+            let _ = setting_row(
+                ui,
+                compact,
+                "人脸识别模型",
+                if model_ready {
+                    "SFace 已就绪；只在本机使用"
+                } else if self.sense_model_rx.is_some() {
+                    "正在测速并下载（约 36.9 MB，仅一次）"
+                } else {
+                    "未下载；首次使用自动选最快国内渠道，或导入离线模型包"
+                },
+                |ui| {
+                    if model_ready {
+                        ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
+                    } else if self.sense_model_rx.is_some() {
+                        ui.label(RichText::new("下载中").size(10.0).color(theme::amber()));
+                    } else {
+                        if ui_kit::small_button(ui, "下载模型").clicked() {
+                            actions.push(Action::DownloadFaceModel);
+                        }
+                        if ui_kit::small_button(ui, "导入离线模型").clicked() {
+                            actions.push(Action::ImportFaceModel);
+                        }
+                    }
+                },
+            );
+            if let Some(err) = self.sense_model_error.as_ref() {
+                ui.label(
+                    RichText::new(format!("模型状态：{err}"))
+                        .size(9.0)
+                        .color(theme::danger()),
+                );
+            }
+            if !self.sense_cam_status.is_empty() {
+                ui.label(
+                    RichText::new(&self.sense_cam_status)
+                        .size(9.5)
+                        .color(if self.sense_cam_live {
+                            theme::mint()
+                        } else {
+                            theme::faint()
+                        }),
+                );
+            }
         });
         ui.add_space(12.0);
 
@@ -7826,7 +8953,7 @@ impl App {
                 compact,
                 "人回自动唤醒",
                 if auto {
-                    "普通用户态只能「唤醒屏幕 + 提示」，不能绕过系统锁屏"
+                    "应用锁屏可直接解除；系统锁屏只能唤醒，仍需 Windows 认证"
                 } else {
                     "关闭后回到座位不会自动唤醒"
                 },
@@ -7844,7 +8971,7 @@ impl App {
                 ui,
                 compact,
                 "预览打码",
-                "在实时画面上遮挡人脸，避免旁观者看到细节",
+                "在摄像头画面上遮挡人脸，避免旁观者看到细节",
                 |ui| {
                     let mut on = self.cfg.sense.privacy_mask;
                     if ui_kit::switch(ui, &mut on).changed() {
@@ -7888,8 +9015,11 @@ impl App {
         settings_card(ui, "判定", |ui| {
             ui.label(
                 RichText::new(format!(
-                    "离开判定 {}s · 二次确认 {} · 陌生人锁定 {} · 授权人脸 {} 位",
+                    "离开判定 {}s · 身份每 {} 分钟验证一次 · 连续失败 {} 次锁定 · 相似度阈值 {:.0}% · 二次确认 {} · 陌生人锁定 {} · 授权人脸 {} 位",
                     self.cfg.sense.away_secs,
+                    self.cfg.sense.verify_interval_secs / 60,
+                    self.cfg.sense.verify_fail_limit,
+                    self.cfg.sense.threshold * 100.0,
                     if self.cfg.sense.confirm_second_pass {
                         "开"
                     } else {
@@ -7906,8 +9036,41 @@ impl App {
                 .color(theme::subtext()),
             );
             ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("相似度阈值")
+                        .size(10.5)
+                        .strong()
+                        .color(theme::text()),
+                );
+                let mut threshold = self.cfg.sense.threshold.clamp(0.30, 0.80);
+                if ui
+                    .add_sized(
+                        egui::vec2(180.0, 18.0),
+                        egui::Slider::new(&mut threshold, 0.30..=0.80)
+                            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                    )
+                    .changed()
+                {
+                    self.cfg.sense.threshold = threshold.clamp(0.30, 0.80);
+                }
+                ui.label(
+                    RichText::new(if self.sense_cam_live {
+                        "即时生效"
+                    } else {
+                        "摄像头出帧后生效"
+                    })
+                    .size(9.0)
+                    .color(theme::faint()),
+                );
+            });
+            ui.add_space(6.0);
             ui.label(
-                RichText::new("细化规则（离开时长、锁定动作、解锁兜底）请在「锁屏策略」页调整。")
+                RichText::new(format!(
+                    "锁屏方式：{}；特征库：{}",
+                    self.cfg.sense.lock_mode.label(),
+                    crate::sense::face::FaceStore::gallery_path().display()
+                ))
                     .size(10.5)
                     .color(theme::faint()),
             );
@@ -8876,6 +10039,10 @@ impl eframe::App for App {
 
         let mut actions: Vec<Action> = Vec::new(); // 变量 actions
         self.tick_sense(ctx);
+        if self.sense_lock_ui {
+            self.draw_sense_lock_overlay(ctx);
+            return;
+        }
         self.tick_hardware();
         self.tick_media(ctx);
         self.tick_live(ctx);

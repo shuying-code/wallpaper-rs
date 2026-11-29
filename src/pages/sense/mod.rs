@@ -180,7 +180,7 @@ pub fn check_item(ui: &mut Ui, done: bool, text: &str, color: Color32) {
     });
 }
 
-/// 尚未接入 / 无法判定的前置条件：画「—」而不是空心圆，避免被读成「未通过」。
+/// 当前无法判定的前置条件：画「—」而不是空心圆，避免被读成「未通过」。
 pub fn pending_item(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;

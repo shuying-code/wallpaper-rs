@@ -85,6 +85,10 @@ fn main() -> eframe::Result<()> {
         } // 块结束
     } // 块结束
 
+    if let Some(pid) = wallpaper_rs::elevate::pending_relaunch_pid(&args) {
+        wallpaper_rs::elevate::wait_for_relaunch_handoff(pid);
+    }
+
     let show_existing = !wallpaper_rs::autostart::started_from_autostart();
     if !wallpaper_rs::instances::claim_single_instance(env!("CARGO_PKG_VERSION"), show_existing) {
         return Ok(());

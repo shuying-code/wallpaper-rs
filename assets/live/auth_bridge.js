@@ -963,4 +963,24 @@
   } else {
     announceReady();
   }
+
+  // 宿主窗口内的快捷键：Esc 在官方全屏时回到窗口，在窗口模式结束本次
+  // 直播；Ctrl+Q 直接退出。事件只回传控制意图，不携带页面内容。
+  window.addEventListener(
+    "keydown",
+    function (event) {
+      if (!event || event.defaultPrevented) return;
+      if (event.key === "Escape" || event.key === "Esc") {
+        event.preventDefault();
+        post({ type: "host_escape" });
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        String(event.key || "").toLowerCase() === "q"
+      ) {
+        event.preventDefault();
+        post({ type: "host_exit" });
+      }
+    },
+    true,
+  );
 })();

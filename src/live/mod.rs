@@ -7,13 +7,16 @@
 
 mod bridge;
 mod error;
+mod guide;
 mod host;
 mod model;
+mod overlay;
 mod session;
+mod transition;
 
 pub use bridge::{BridgeEvent, LiveInfo, PlaybackStatus, StreamFormat};
 pub use error::CoreError;
-pub use model::{validate_pid, Channel, ChannelCatalog, ChannelKind};
+pub use model::{validate_pid, Channel, ChannelCatalog, ChannelKind, OverlayState, QualityOption};
 pub use session::{LiveController, LivePhase, LiveSnapshot};
 
 /// 内部 WebView2 宿主参数。它不是公开 CLI，只由 `LiveController` 拉起。

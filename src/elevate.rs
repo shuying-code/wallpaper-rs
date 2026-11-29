@@ -24,6 +24,10 @@ pub const ACTION_LOCK_SCREEN: &str = "lock-screen"; // 常量 ACTION_LOCK_SCREEN
 /// CLI switch marking this process as an elevated helper (not a normal launch).
 const HELPER_FLAG: &str = "--elevated-action"; // 常量 HELPER_FLAG
 
+/// PID handed to the elevated copy so it waits for this process to release the
+/// single-instance lock before starting.
+pub const RELAUNCH_FLAG: &str = "--elevated-relaunch";
+
 /// Outcome of asking the OS to run an action elevated.
 #[derive(Debug, Clone)] // 语句
 pub enum ElevationResult {
@@ -46,6 +50,13 @@ pub fn pending_helper_call(args: &[String]) -> Option<(String, Vec<String>)> {
     let rest = args.get(pos + 2..).map(|s| s.to_vec()).unwrap_or_default(); // 变量 rest
     Some((action, rest)) // 调用 Some
 } // 块结束
+
+/// PID of the pre-elevation process, if this launch came from
+/// [`relaunch_elevated`].
+pub fn pending_relaunch_pid(args: &[String]) -> Option<u32> {
+    let pos = args.iter().position(|arg| arg == RELAUNCH_FLAG)?;
+    args.get(pos + 1)?.parse().ok()
+}
 
 /// Run one privileged action inside the elevated helper. Returns a process exit
 /// code (0 = success) that [`run_elevated`] reads back.
@@ -199,6 +210,77 @@ pub fn run_elevated(_action: &str, _args: &[String]) -> ElevationResult {
     ElevationResult::Failed("当前平台不需要或不支持提权".to_string()) // 调用 Failed
 } // 块结束
 
+/// Ask Windows for administrator rights and relaunch the full app through the
+/// UAC prompt. Returns `Ok(true)` when a new elevated copy was started,
+/// `Ok(false)` when this process is already elevated, and `Err` when the user
+/// cancelled or the shell refused to start it.
+#[cfg(windows)] // 语句
+pub fn relaunch_elevated() -> Result<bool, String> {
+    use std::os::windows::ffi::OsStrExt; // 引入依赖
+
+    if is_elevated() {
+        return Ok(false);
+    }
+    let exe = std::env::current_exe().map_err(|error| format!("无法获取程序路径：{error}"))?;
+    let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let parameters = format!("{RELAUNCH_FLAG} {}", std::process::id());
+    let parameters: Vec<u16> = parameters
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut sei: ShellExecuteInfoW = unsafe { std::mem::zeroed() };
+    sei.cb_size = std::mem::size_of::<ShellExecuteInfoW>() as u32;
+    sei.f_mask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lp_verb = verb.as_ptr();
+    sei.lp_file = file.as_ptr();
+    sei.lp_parameters = parameters.as_ptr();
+    sei.n_show = SW_SHOWNORMAL;
+
+    let ok = unsafe { ShellExecuteExW(&mut sei) };
+    if ok == 0 {
+        let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        return if err == ERROR_CANCELLED {
+            Err("已取消管理员授权".to_string())
+        } else {
+            Err(format!("请求管理员授权失败 (code {err})"))
+        };
+    }
+    unsafe {
+        if !sei.h_process.is_null() {
+            CloseHandle(sei.h_process);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(not(windows))] // 语句
+pub fn relaunch_elevated() -> Result<bool, String> {
+    Ok(false)
+}
+
+/// Wait until the pre-elevation process exits so its single-instance mutex is
+/// released. Bounded, so a wedged old process cannot block the new one forever.
+#[cfg(windows)] // 语句
+pub fn wait_for_relaunch_handoff(pid: u32) {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const HANDOFF_TIMEOUT_MS: u32 = 10_000;
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            WaitForSingleObject(handle, HANDOFF_TIMEOUT_MS);
+            CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(not(windows))] // 语句
+pub fn wait_for_relaunch_handoff(_pid: u32) {}
+
 /// Quote one token for a Windows command line (used to build the helper's
 /// parameters, so paths with spaces survive intact).
 #[cfg(windows)] // 语句
@@ -221,6 +303,7 @@ const TOKEN_ELEVATION: u32 = 20; // 常量 TOKEN_ELEVATION
 const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040; // 常量 SEE_MASK_NOCLOSEPROCESS
 #[cfg(windows)] // 语句
 const SW_HIDE: i32 = 0; // 常量 SW_HIDE
+const SW_SHOWNORMAL: i32 = 1; // 常量 SW_SHOWNORMAL
 #[cfg(windows)] // 语句
 const INFINITE: u32 = 0xFFFF_FFFF; // 常量 INFINITE
 #[cfg(windows)] // 语句
@@ -253,6 +336,11 @@ struct ShellExecuteInfoW {
 extern "system" {
     // 语句
     fn GetCurrentProcess() -> *mut std::ffi::c_void; // 函数 GetCurrentProcess
+    fn OpenProcess(
+        desired_access: u32,
+        inherit_handle: i32,
+        process_id: u32,
+    ) -> *mut std::ffi::c_void; // 函数 OpenProcess
     fn WaitForSingleObject(h_handle: *mut std::ffi::c_void, ms: u32) -> u32; // 函数 WaitForSingleObject
     fn GetExitCodeProcess(h_process: *mut std::ffi::c_void, code: *mut u32) -> i32; // 函数 GetExitCodeProcess
     fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32; // 函数 CloseHandle
@@ -314,4 +402,19 @@ mod tests {
             ))  // 语句
         ); // 块结束
     } // 块结束
+
+    #[test] // 语句
+    fn relaunch_handoff_pid_roundtrips() {
+        assert_eq!(
+            pending_relaunch_pid(&["app.exe".into(), RELAUNCH_FLAG.into(), "4242".into()]),
+            Some(4242)
+        );
+        assert!(pending_relaunch_pid(&["app.exe".into()]).is_none());
+        assert!(pending_relaunch_pid(&[
+            "app.exe".into(),
+            RELAUNCH_FLAG.into(),
+            "not-a-pid".into()
+        ])
+        .is_none());
+    }
 } // 块结束

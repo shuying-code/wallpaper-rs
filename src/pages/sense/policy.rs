@@ -1,6 +1,6 @@
 //! 锁屏策略：场景预设、离开判定、锁定动作、解锁策略、安全兜底、授权人脸。
 
-use super::{fmt_minutes, mem_switch, setting_row, two_col, SenseCtx, AWAY_STEPS};
+use super::{fmt_minutes, setting_row, two_col, SenseCtx, AWAY_STEPS};
 use crate::config::LockAction;
 use crate::pages::PageAction;
 use crate::theme;
@@ -68,7 +68,7 @@ struct Preset {
 const PRESETS: [Preset; 3] = [
     Preset {
         name: "办公室",
-        desc: "30s · 自动唤醒提示 · 陌生人策略待接入",
+        desc: "30s · 应用锁屏 · 已录入人脸自动解锁",
         away: 30,
         pin: false,
         stranger: true,
@@ -84,7 +84,7 @@ const PRESETS: [Preset; 3] = [
     },
     Preset {
         name: "公共空间",
-        desc: "10s · 需 PIN 提示 · 快照待接入",
+        desc: "10s · 仅手动解锁 · 陌生人立即锁定",
         away: 10,
         pin: true,
         stranger: true,
@@ -204,16 +204,8 @@ fn away_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             let mut picked = None;
             setting_row(
                 ui,
-                if ctx.view.camera_live {
-                    "人脸消失时长"
-                } else {
-                    "键鼠空闲时长"
-                },
-                if ctx.view.camera_live {
-                    "连续检测不到人脸达到阈值后开始锁定倒计时"
-                } else {
-                    "摄像头未接入：连续无键鼠输入达到阈值后开始锁定倒计时"
-                },
+                "人脸消失时长",
+                "连续检测不到人脸达到此时长后锁定；没有摄像头时不进行感知",
                 super::segments_width(ui, &refs),
                 |ui| {
                     picked = super::segmented_right(ui, &refs, idx);
@@ -247,7 +239,7 @@ fn away_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         setting_row(
             ui,
             "输入活动续期",
-            "键鼠有输入时重置计时（最长豁免 3 分钟）",
+            "键鼠有输入时重置计时（最长豁免 5 分钟）",
             40.0,
             |ui| {
                 let mut on = ctx.cfg.input_reset_secs > 0;
@@ -287,47 +279,6 @@ fn away_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             });
         }
 
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("检测灵敏度")
-                    .size(11.5)
-                    .strong()
-                    .color(theme::text()),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui_kit::badge(
-                    ui,
-                    &format!("{:.0}%", ctx.cfg.threshold * 100.0),
-                    theme::accent_soft(),
-                    theme::accent_deep(),
-                );
-            });
-        });
-        ui.label(
-            RichText::new("越高越早判定离开，误锁率也越高")
-                .size(9.5)
-                .color(theme::faint()),
-        );
-        let mut t = ctx.cfg.threshold;
-        if ui_kit::coarse_slider(ui, &mut t, 0.30, 0.90, theme::accent()) {
-            ctx.cfg.threshold = t.clamp(0.30, 0.90);
-            ctx.actions.push(PageAction::Save);
-        }
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("宽松 · 少误锁")
-                    .size(8.5)
-                    .color(theme::faint()),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new("严格 · 更安全")
-                        .size(8.5)
-                        .color(theme::faint()),
-                );
-            });
-        });
     });
 }
 
@@ -351,7 +302,7 @@ fn action_icon(a: LockAction) -> &'static str {
 
 fn action_desc(a: LockAction) -> &'static str {
     match a {
-        LockAction::Lock => "系统锁定",
+        LockAction::Lock => "按上方锁屏方式执行",
         LockAction::MonitorOff => "关闭显示器",
         LockAction::Mute => "暂停媒体",
         LockAction::Blur => "隐藏壁纸",
@@ -476,7 +427,7 @@ fn actions_card(ctx: &mut SenseCtx, ui: &mut Ui) {
 
         if super::flashing(ui, "policy.need_lock") {
             ui.label(
-                RichText::new("必须保留锁屏：已自动补回「Win+L 锁屏」")
+                RichText::new("必须保留锁屏动作：已自动补回「锁定屏幕」")
                     .size(9.5)
                     .strong()
                     .color(theme::danger()),
@@ -486,7 +437,7 @@ fn actions_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.label(
             RichText::new(
-                "先关屏再锁系统，减少锁屏瞬间的画面暴露；息屏唤醒需人站在原 1.5s 以上，避免「路过瞥一眼」被当成返回。",
+                "应用锁屏会保留本地识别并自动解除；系统锁屏进入 Windows 安全桌面，摄像头只能用于唤醒提示。",
             )
             .size(9.0)
             .color(theme::faint()),
@@ -498,14 +449,21 @@ fn actions_card(ctx: &mut SenseCtx, ui: &mut Ui) {
 
 fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
     ui_kit::card(ui, |ui| {
+        let has_faces = !ctx.view.faces.is_empty();
         ui.horizontal(|ui| {
             ui_kit::card_title(ui, "解锁策略");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new(if ctx.view.camera_live {
-                        "仅授权人脸"
+                    RichText::new(if has_faces {
+                        format!(
+                            "{} 位已录入 · 阈值 {:.0}%",
+                            ctx.view.faces.len(),
+                            ctx.cfg.threshold * 100.0
+                        )
+                    } else if ctx.view.camera_live {
+                        "摄像头已连接 · 尚未录入人脸".to_string()
                     } else {
-                        "人脸识别未接入"
+                        "等待摄像头".to_string()
                     })
                     .size(9.0)
                     .color(theme::faint()),
@@ -514,79 +472,215 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         });
         ui.add_space(8.0);
 
+        let mut mode = ctx.cfg.lock_mode;
         setting_row(
             ui,
-            "回到座位自动解锁",
-            if ctx.view.camera_live {
-                "检测到已授权人脸 → 唤醒显示器并触发解锁提示"
-            } else {
-                "摄像头未接入：当前仅保存配置，不会识别人脸"
+            "锁屏方式",
+            match mode {
+                crate::config::LockMode::App => {
+                    "应用内全屏锁屏；识别到已录入人脸可自动解除（默认，推荐）"
+                }
+                crate::config::LockMode::System => {
+                    "调用 Win+L 进入 Windows 安全桌面；人回来只能唤醒，无法自动登录"
+                }
             },
-            40.0,
+            150.0,
             |ui| {
-                ui_kit::switch(ui, &mut ctx.cfg.auto_unlock);
-            },
-        );
-
-        let mut pin = ctx.cfg.require_pin;
-        setting_row(
-            ui,
-            "解锁确认强度",
-            if pin {
-                "人脸 + PIN 双因子"
-            } else {
-                "单人脸直接解锁"
-            },
-            128.0,
-            |ui| {
-                let sel = if pin { 1 } else { 0 };
-                if let Some(i) = super::segmented_right(ui, &["直接", "+PIN"], sel) {
-                    pin = i == 1;
+                let sel = if mode == crate::config::LockMode::System {
+                    1
+                } else {
+                    0
+                };
+                if let Some(i) = super::segmented_right(ui, &["应用锁屏", "系统锁屏"], sel) {
+                    mode = if i == 1 {
+                        crate::config::LockMode::System
+                    } else {
+                        crate::config::LockMode::App
+                    };
                 }
             },
         );
-        if pin != ctx.cfg.require_pin {
-            ctx.cfg.require_pin = pin;
+        if mode != ctx.cfg.lock_mode {
+            ctx.cfg.lock_mode = mode;
             ctx.actions.push(PageAction::Save);
         }
 
         setting_row(
             ui,
-            "多用户切换",
-            "识别用户 A 时切到 B，绝不自动登录他人",
+            "回到座位自动解锁",
+            if !has_faces {
+                "需先在下方「授权人脸」中录入至少一张人脸"
+            } else if ctx.cfg.lock_mode == crate::config::LockMode::System {
+                "系统锁屏下仅唤醒屏幕；Windows 安全桌面仍需人工认证"
+            } else if ctx.cfg.require_pin {
+                "当前为「仅手动解锁」，自动解锁不会触发"
+            } else if ctx.view.camera_live {
+                "已录入人脸持续出现后，解除应用级全屏锁屏"
+            } else {
+                "摄像头尚未出帧；恢复后自动生效"
+            },
             40.0,
             |ui| {
-                mem_switch(ui, "policy.multi_user", false);
+                let mut on = ctx.cfg.auto_unlock;
+                if ui_kit::switch(ui, &mut on).changed() {
+                    ctx.cfg.auto_unlock = on;
+                    ctx.actions.push(PageAction::Save);
+                }
             },
         );
+
+        let mut manual_only = ctx.cfg.require_pin;
+        setting_row(
+            ui,
+            "解锁方式",
+            if manual_only {
+                "不提供 PIN 输入；锁屏后只能点「手动解除应用锁屏」"
+            } else {
+                "命中已录入人脸并保持下方设定时间后自动解除应用锁屏"
+            },
+            146.0,
+            |ui| {
+                let sel = if manual_only { 1 } else { 0 };
+                if let Some(i) = super::segmented_right(ui, &["人脸自动", "仅手动"], sel) {
+                    manual_only = i == 1;
+                }
+            },
+        );
+        if manual_only != ctx.cfg.require_pin {
+            ctx.cfg.require_pin = manual_only;
+            ctx.actions.push(PageAction::Save);
+        }
+
+        let mut hold = ctx.cfg.unlock_hold_secs.clamp(1, 3);
+        setting_row(
+            ui,
+            "人脸保持时间",
+            "授权人脸连续出现这么久才解锁，避免路过时误触发",
+            140.0,
+            |ui| {
+                if let Some(i) =
+                    super::segmented_right(ui, &["1 秒", "2 秒", "3 秒"], (hold - 1) as usize)
+                {
+                    hold = i as u32 + 1;
+                }
+            },
+        );
+        if hold != ctx.cfg.unlock_hold_secs {
+            ctx.cfg.unlock_hold_secs = hold;
+            ctx.actions.push(PageAction::Save);
+        }
+
+        const VERIFY_STEPS: [u32; 4] = [60, 180, 300, 600];
+        let verify_sel = VERIFY_STEPS
+            .iter()
+            .position(|s| *s == ctx.cfg.verify_interval_secs)
+            .unwrap_or(1);
+        setting_row(
+            ui,
+            "身份验证间隔",
+            "解锁状态下每隔这么久核对一次人脸；手动解锁后重新计时，不做实时比对",
+            250.0,
+            |ui| {
+                if let Some(i) = super::segmented_right(
+                    ui,
+                    &["1 分钟", "3 分钟", "5 分钟", "10 分钟"],
+                    verify_sel,
+                ) {
+                    ctx.cfg.verify_interval_secs =
+                        VERIFY_STEPS[i.min(VERIFY_STEPS.len() - 1)];
+                    ctx.actions.push(PageAction::Save);
+                }
+            },
+        );
+
+        const FAIL_STEPS: [u32; 4] = [3, 5, 10, 20];
+        let fail_sel = FAIL_STEPS
+            .iter()
+            .position(|s| *s == ctx.cfg.verify_fail_limit)
+            .unwrap_or(1);
+        setting_row(
+            ui,
+            "连续失败锁定",
+            "解锁期间连续这么多次定时验证未通过就立即锁屏；验证成功或手动解锁后重新计数",
+            250.0,
+            |ui| {
+                if let Some(i) = super::segmented_right(
+                    ui,
+                    &["3 次", "5 次", "10 次", "20 次"],
+                    fail_sel,
+                ) {
+                    ctx.cfg.verify_fail_limit =
+                        FAIL_STEPS[i.min(FAIL_STEPS.len() - 1)];
+                    ctx.actions.push(PageAction::Save);
+                }
+            },
+        );
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("人脸相似度阈值")
+                    .size(11.5)
+                    .strong()
+                    .color(theme::text()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui_kit::badge(
+                    ui,
+                    &format!("{:.0}%", ctx.cfg.threshold * 100.0),
+                    theme::accent_soft(),
+                    theme::accent_deep(),
+                );
+            });
+        });
         ui.label(
-            RichText::new("多用户切换需 Credential Provider，本版仅记录偏好")
-                .size(9.0)
+            RichText::new("默认 50%；越高越严格，能减少误认；越低越容易识别，但可能认错人")
+                .size(9.5)
                 .color(theme::faint()),
         );
+        let mut threshold = ctx.cfg.threshold.clamp(0.30, 0.80);
+        if ui_kit::coarse_slider(ui, &mut threshold, 0.30, 0.80, theme::accent()) {
+            ctx.cfg.threshold = threshold.clamp(0.30, 0.80);
+            ctx.actions.push(PageAction::Save);
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("30% · 宽松").size(8.5).color(theme::faint()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new("80% · 严格").size(8.5).color(theme::faint()));
+            });
+        });
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui_kit::card_title(ui, "解锁前置条件");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new(if ctx.view.camera_live {
-                        "全部满足才自动解锁"
+                    RichText::new(if has_faces {
+                        "按最近一次定时验证判定"
                     } else {
-                        "接入后判定"
+                        "录入人脸后才能自动解锁"
                     })
                     .size(9.0)
                     .color(theme::faint()),
                 );
             });
         });
+        let face = ctx.view.status.face.as_ref();
+        let similarity_ok =
+            face.and_then(|f| f.verified.then(|| f.enrolled && f.similarity >= ctx.cfg.threshold));
         let items: [(&str, Option<bool>); 6] = [
-            ("人脸相似度 ≥ 90%", None),
-            ("Windows Hello 可用", None),
-            ("无锁定策略冲突", None),
-            ("账户在授权名单", None),
-            ("非他人会话", None),
-            ("离开时长 ≥ 5s", None),
+            ("本地已录入至少一张人脸", Some(has_faces)),
+            (
+                "锁屏方式为应用锁屏",
+                Some(ctx.cfg.lock_mode == crate::config::LockMode::App),
+            ),
+            ("自动解锁开关已开启", Some(ctx.cfg.auto_unlock)),
+            ("最近一次验证相似度达到阈值", similarity_ok),
+            ("摄像头正在出帧", Some(ctx.view.camera_live)),
+            (
+                "本次会话未被陌生人锁死",
+                Some(!ctx.view.status.stranger_latched),
+            ),
         ];
         // 行优先铺：读起来是「左、右、左、右」，而不是先读完整列。
         let rows = (items.len() + 1) / 2;
@@ -612,7 +706,7 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         });
         ui.label(
             RichText::new(
-                "摄像头采集与本地特征库尚未接入（里程碑 M2 / M3）；以上条件均标记为「—」，接入后才有真实结果。",
+                "「—」表示还没有完成一次定时验证；只有确实命中本地特征库的人脸才会触发自动解锁。",
             )
             .size(9.0)
             .color(theme::faint()),
@@ -622,7 +716,9 @@ fn unlock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("ⓘ").size(10.5).color(theme::accent()));
             ui.label(
-                RichText::new("解锁由 Credential Provider 完成；不注入密码、不改安全策略。")
+                RichText::new(
+                    "应用锁屏由本程序绘制和解除，不注入系统密码；切到 Windows 系统锁屏后无法绕过安全桌面。",
+                )
                     .size(9.0)
                     .color(theme::subtext()),
             );
@@ -645,7 +741,6 @@ fn fallback_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             });
         });
         ui.add_space(8.0);
-        let _ = ctx;
         let cols = if ui.available_width() < 380.0 { 1 } else { 2 };
         let gap = 10.0;
         let w = ui.available_width();
@@ -653,27 +748,31 @@ fn fallback_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         let items: [(&str, &str, &str, &str); 4] = [
             (
                 "policy.fb_pin",
-                "识别失败 3 次",
-                "自动退回 PIN / 密码",
-                "未接入",
+                "识别未命中",
+                "保留「手动解除应用锁屏」入口",
+                "已生效",
             ),
             (
                 "policy.fb_cam",
                 "摄像头不可用",
-                "保留锁屏与空闲检测",
+                "暂停智能感知，不自动锁屏",
                 "已生效",
             ),
             (
                 "policy.fb_stranger",
                 "陌生人脸",
-                "需人脸识别接入后生效",
-                "未接入",
+                "禁止本次会话自动解锁",
+                if ctx.cfg.stranger_lock {
+                    "已生效"
+                } else {
+                    "已关闭"
+                },
             ),
             (
                 "policy.fb_mislock",
-                "连续误锁 3 次",
-                "自动暂停感知 1 小时",
-                "未接入",
+                "系统锁屏",
+                "由 Windows 安全桌面完成认证",
+                "安全桌面",
             ),
         ];
         for row in 0..(items.len() + cols - 1) / cols {
@@ -725,7 +824,7 @@ fn fallback_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "摄像头不可用时，程序继续用键鼠空闲检测锁屏；陌生人相关规则需人脸识别接入后生效。",
+                "没有摄像头时完全不进行智能感知，也不会改用键鼠空闲检测锁屏；陌生人锁定会一直持续到手动解除或本次识别会话重置。",
             )
             .size(9.0)
             .color(theme::faint()),
@@ -737,97 +836,263 @@ fn fallback_card(ctx: &mut SenseCtx, ui: &mut Ui) {
 
 fn faces_card(ctx: &mut SenseCtx, ui: &mut Ui) {
     ui_kit::card(ui, |ui| {
+        let count = ctx.view.faces.len();
         ui.horizontal(|ui| {
             ui_kit::card_title(ui, "授权人脸");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!(
-                        "{} 人 · 仅名单占位（特征库未接入）",
-                        ctx.cfg.authorized_faces.len()
+                        "{count} 人 · {}",
+                        if ctx.view.model_ready {
+                            "模型已就绪"
+                        } else {
+                            "模型未下载"
+                        }
                     ))
-                    .size(9.0)
-                    .color(theme::faint()),
+                        .size(9.0)
+                        .color(theme::faint()),
                 );
             });
         });
         ui.add_space(8.0);
 
-        if ctx.cfg.authorized_faces.is_empty() {
-            if ui_kit::notice_card(
-                ui,
-                theme::faint(),
-                "尚无授权人脸",
-                "摄像头采集与特征库在里程碑 M2/M3；现在不会读摄像头，也不会存任何生物特征。",
-                Some("添加（需先接入摄像头）"),
-            ) {}
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("当前只保存姓名列表，不采集、不存储任何生物特征。")
-                    .size(9.0)
+        if !ctx.view.model_ready {
+            ui_kit::soft_block(ui, |ui| {
+                ui.label(
+                    RichText::new("首次使用需准备人脸识别模型")
+                        .size(11.0)
+                        .strong()
+                        .color(theme::text()),
+                );
+                ui.label(
+                    RichText::new(
+                        "轻量版只内置检测模型；识别模型约 36.9 MB，下载一次后缓存在本机。没有网络时可导入官方离线模型包。",
+                    )
+                    .size(9.2)
                     .color(theme::faint()),
-            );
-            return;
-        }
-
-        let gap = 10.0;
-        let w = ui.available_width();
-        let cols = if w < 420.0 { 2 } else { 3 };
-        let cell_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
-        for row in 0..(ctx.cfg.authorized_faces.len() + cols - 1) / cols {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for c in 0..cols {
-                    let i = row * cols + c;
-                    let Some(name) = ctx.cfg.authorized_faces.get(i).cloned() else {
-                        continue;
-                    };
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(cell_w, 0.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui_kit::soft_block(ui, |ui| {
-                                ui.vertical_centered(|ui| {
-                                    let (a, _) =
-                                        ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                                    let p = ui.painter();
-                                    p.circle_filled(a.center(), 15.0, theme::card());
-                                    p.circle_stroke(
-                                        a.center(),
-                                        15.0,
-                                        Stroke::new(1.0_f32, theme::border2()),
-                                    );
-                                    p.text(
-                                        a.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        "人",
-                                        egui::FontId::proportional(12.0),
-                                        theme::subtext(),
-                                    );
-                                    ui.label(
-                                        RichText::new(name)
-                                            .size(11.0)
-                                            .strong()
-                                            .color(theme::text()),
-                                    );
-                                    ui.label(
-                                        RichText::new("名单占位").size(9.0).color(theme::faint()),
-                                    );
-                                    super::badge_centered(
-                                        ui,
-                                        "未注册特征",
-                                        theme::extreme(),
-                                        theme::faint(),
-                                    );
-                                });
-                            });
-                        },
+                );
+                ui.add_space(5.0);
+                if ctx.view.model_downloading {
+                    let total = ctx.view.model_total.max(1) as f32;
+                    let frac = (ctx.view.model_downloaded as f32 / total).clamp(0.0, 1.0);
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .desired_width(ui.available_width())
+                            .fill(theme::accent())
+                            .text(format!(
+                                "{:.1} / {:.1} MB",
+                                ctx.view.model_downloaded as f64 / 1_048_576.0,
+                                ctx.view.model_total as f64 / 1_048_576.0
+                            )),
+                    );
+                } else {
+                    ui.horizontal(|ui| {
+                        if ui_kit::primary_button(ui, "下载模型", false).clicked() {
+                            ctx.actions.push(PageAction::DownloadFaceModel);
+                        }
+                        if ui_kit::small_button(ui, "导入离线模型").clicked() {
+                            ctx.actions.push(PageAction::ImportFaceModel);
+                        }
+                    });
+                }
+                if let Some(err) = ctx.view.model_error.as_ref() {
+                    ui.label(
+                        RichText::new(format!("最近一次失败：{err}"))
+                            .size(9.0)
+                            .color(theme::danger()),
                     );
                 }
             });
+            ui.add_space(8.0);
         }
-        ui.add_space(4.0);
+
+        if let Some(enroll) = ctx.view.enrolling.as_ref() {
+            ui_kit::soft_block(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("正在录入「{}」", enroll.name))
+                            .size(11.5)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::small_button(ui, "取消录入").clicked() {
+                            ctx.actions.push(PageAction::CancelFaceEnroll);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                let frac = enroll.samples as f32 / enroll.needed.max(1) as f32;
+                ui.add(
+                    egui::ProgressBar::new(frac)
+                        .desired_width(ui.available_width())
+                        .fill(theme::accent())
+                        .text(format!("{} / {} 次采样", enroll.samples, enroll.needed)),
+                );
+                ui.label(
+                    RichText::new("请正对摄像头，保持画面中只有一人；光线均匀时识别效果更好。")
+                        .size(9.0)
+                        .color(theme::faint()),
+                );
+            });
+            ui.add_space(8.0);
+        } else {
+            ui.label(
+                RichText::new("录入姓名")
+                    .size(10.5)
+                    .strong()
+                    .color(theme::text()),
+            );
+            ui.add_space(3.0);
+            let name_id = egui::Id::new("sense.face.enroll_name");
+            let mut name = ui
+                .data(|d| d.get_temp::<String>(name_id))
+                .unwrap_or_default();
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .hint_text("例如：张三")
+                    .desired_width(f32::INFINITY),
+            );
+            let submit = resp.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                && !name.trim().is_empty();
+            ui.data_mut(|d| d.insert_temp(name_id, name.clone()));
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                let start = ui_kit::primary_button(ui, "开始录入", false).clicked();
+                if submit || start {
+                    if name.trim().is_empty() {
+                        super::flash(ui, "policy.face_name", 2.0);
+                    } else {
+                        ctx.actions
+                            .push(PageAction::StartFaceEnroll(name.trim().to_string()));
+                    }
+                }
+                if !ctx.view.camera_live {
+                    if ui_kit::small_button(ui, "请求摄像头权限").clicked() {
+                        ctx.actions.push(PageAction::RequestCameraPermission);
+                    }
+                }
+            });
+            if super::flashing(ui, "policy.face_name") {
+                ui.label(
+                    RichText::new("请先填写姓名")
+                        .size(9.0)
+                        .strong()
+                        .color(theme::danger()),
+                );
+            }
+            ui.label(
+                RichText::new(if ctx.view.camera_live {
+                    "首次录入需要连续采样 5 次；之后按「身份验证间隔」定时核对，不做实时比对。"
+                } else {
+                    "没有可用摄像头时无法录入，也不会进行智能感知；接上摄像头后会自动重试。"
+                })
+                    .size(9.0)
+                    .color(theme::faint()),
+            );
+            ui.add_space(8.0);
+        }
+
+        if count == 0 {
+            ui_kit::notice_card(
+                ui,
+                theme::amber(),
+                "尚无授权人脸",
+                "录入前不会自动解锁；没有摄像头时不会进行在场检测，也不会用键鼠空闲代替。",
+                None,
+            );
+        } else {
+            let gap = 10.0;
+            let w = ui.available_width();
+            let cols = if w < 420.0 { 2 } else { 3 };
+            let cell_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+            let confirm_id = egui::Id::new("sense.face.delete_confirm");
+            let confirm = ui
+                .data(|d| d.get_temp::<String>(confirm_id))
+                .unwrap_or_default();
+            let mut next_confirm = confirm.clone();
+            let mut delete: Option<String> = None;
+            let faces = ctx.view.faces.clone();
+            for row in 0..(faces.len() + cols - 1) / cols {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for c in 0..cols {
+                        let i = row * cols + c;
+                        let Some(face) = faces.get(i) else {
+                            continue;
+                        };
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(cell_w, 0.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(cell_w);
+                                ui_kit::soft_block(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let (a, _) = ui.allocate_exact_size(
+                                            Vec2::splat(34.0),
+                                            Sense::hover(),
+                                        );
+                                        let p = ui.painter();
+                                        p.circle_filled(a.center(), 17.0, theme::accent_soft());
+                                        p.text(
+                                            a.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            face.name.chars().next().unwrap_or('人').to_string(),
+                                            egui::FontId::proportional(14.0),
+                                            theme::accent_deep(),
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(&face.name)
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(theme::text()),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} 组本地特征",
+                                                    face.samples
+                                                ))
+                                                .size(9.0)
+                                                .color(theme::faint()),
+                                            );
+                                        });
+                                    });
+                                    ui.add_space(3.0);
+                                    if confirm == face.name {
+                                        ui.horizontal(|ui| {
+                                            if ui_kit::primary_button(ui, "确认删除", true)
+                                                .clicked()
+                                            {
+                                                delete = Some(face.name.clone());
+                                            }
+                                            if ui_kit::small_button(ui, "取消").clicked() {
+                                                next_confirm.clear();
+                                            }
+                                        });
+                                    } else if ui_kit::small_button(ui, "删除").clicked() {
+                                        next_confirm = face.name.clone();
+                                    }
+                                });
+                            },
+                        );
+                    }
+                });
+            }
+            if let Some(name) = delete {
+                next_confirm.clear();
+                ctx.actions.push(PageAction::DeleteFace(name));
+            }
+            ui.data_mut(|d| d.insert_temp(confirm_id, next_confirm));
+        }
+
+        ui.add_space(6.0);
         ui.label(
-            RichText::new("这些姓名只是配置占位；特征采集、加密存储与本地识别将在 M3 接入。")
+            RichText::new(format!(
+                "特征只保存在本机：{}；不上传云端。缩略图仅用于本地管理。",
+                ctx.view.face_store_path.display()
+            ))
                 .size(9.0)
                 .color(theme::faint()),
         );
@@ -879,8 +1144,12 @@ fn recent_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                         ui,
                         if text.contains("陌生人") {
                             "已拦截"
-                        } else {
+                        } else if text.contains("手动") {
+                            "手动"
+                        } else if ctx.cfg.lock_mode == crate::config::LockMode::System {
                             "Win+L"
+                        } else {
+                            "应用锁"
                         },
                         fill,
                         color,
@@ -889,6 +1158,15 @@ fn recent_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             });
         }
         ui.add_space(6.0);
-        ui_kit::kv_row(ui, "锁定瞬间保存截图", "未接入（—）", theme::faint());
+        ui_kit::kv_row(
+            ui,
+            "陌生人快照",
+            if ctx.cfg.stranger_snapshot {
+                "开 · 保存在 faces/strangers"
+            } else {
+                "关"
+            },
+            theme::faint(),
+        );
     });
 }

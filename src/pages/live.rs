@@ -59,6 +59,8 @@ impl Default for LiveUiState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveAction {
     Play(String),
+    Switch(String),
+    Quality(String),
     Stop,
     Fullscreen,
     Windowed,
@@ -120,6 +122,13 @@ fn status_card(
         let selected_name = selected
             .map(|channel| channel.name.as_str())
             .unwrap_or("未选择频道");
+        let current_pid = snapshot
+            .channel
+            .as_ref()
+            .map(|channel| channel.pid.as_str())
+            .or(state.selected_pid.as_deref());
+        let previous = current_pid.and_then(|pid| adjacent_channel(channels, pid, -1));
+        let next = current_pid.and_then(|pid| adjacent_channel(channels, pid, 1));
         ui.horizontal_wrapped(|ui| {
             let (fill, color) = phase_color(snapshot.phase);
             ui_kit::badge(ui, snapshot.phase.label(), fill, color);
@@ -177,6 +186,18 @@ fn status_card(
                 if snapshot.active() && ui_kit::small_button(ui, "停止").clicked() {
                     actions.push(LiveAction::Stop);
                 }
+                if snapshot.active() {
+                    if let Some(channel) = previous {
+                        if ui_kit::small_button(ui, "⏮ 上一台").clicked() {
+                            actions.push(LiveAction::Switch(channel.pid.clone()));
+                        }
+                    }
+                    if let Some(channel) = next {
+                        if ui_kit::small_button(ui, "下一台 ⏭").clicked() {
+                            actions.push(LiveAction::Switch(channel.pid.clone()));
+                        }
+                    }
+                }
                 if snapshot.can_change_window() {
                     if ui_kit::small_button(ui, "全屏").clicked() {
                         actions.push(LiveAction::Fullscreen);
@@ -197,6 +218,18 @@ fn status_card(
                 }
                 if snapshot.active() && ui_kit::small_button(ui, "停止").clicked() {
                     actions.push(LiveAction::Stop);
+                }
+                if snapshot.active() {
+                    if let Some(channel) = previous {
+                        if ui_kit::small_button(ui, "⏮ 上一台").clicked() {
+                            actions.push(LiveAction::Switch(channel.pid.clone()));
+                        }
+                    }
+                    if let Some(channel) = next {
+                        if ui_kit::small_button(ui, "下一台 ⏭").clicked() {
+                            actions.push(LiveAction::Switch(channel.pid.clone()));
+                        }
+                    }
                 }
                 if snapshot.can_change_window() {
                     if ui_kit::small_button(ui, "全屏").clicked() {
@@ -276,11 +309,47 @@ fn status_card(
             });
         }
 
+        if !snapshot.qualities.is_empty() {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("清晰度").size(10.0).color(theme::faint()));
+                for quality in &snapshot.qualities {
+                    let selected =
+                        snapshot.current_quality.as_deref() == Some(quality.definition.as_str());
+                    let text = if selected {
+                        format!("✓ {}", quality.label)
+                    } else {
+                        quality.label.clone()
+                    };
+                    let button =
+                        egui::Button::new(RichText::new(text).size(10.5).color(if selected {
+                            theme::accent()
+                        } else {
+                            theme::subtext()
+                        }))
+                        .fill(if selected {
+                            theme::accent_soft()
+                        } else {
+                            theme::extreme()
+                        })
+                        .rounding(7.0);
+                    if ui.add_enabled(!snapshot.busy, button).clicked() {
+                        actions.push(LiveAction::Quality(quality.definition.clone()));
+                    }
+                }
+                if snapshot.busy {
+                    ui.spinner();
+                    ui.label(RichText::new("正在切换…").size(10.0).color(theme::amber()));
+                }
+            });
+        }
+
         ui.add_space(7.0);
         ui.label(
             RichText::new(
                 "清晰流在独立 mpv 窗口播放；加密频道自动使用官方播放器。\
-                 关闭播放器窗口即结束本次直播。",
+                 播放时移动鼠标可呼出频道 / 清晰度面板：Esc 或 Ctrl+Q 直接结束直播，\
+                 全屏与窗口模式用面板按钮切换。",
             )
             .size(10.0)
             .color(theme::faint()),
@@ -510,6 +579,27 @@ fn visible_channels<'a>(
         .collect()
 }
 
+fn adjacent_channel<'a>(
+    channels: &'a [Channel],
+    current_pid: &str,
+    step: i32,
+) -> Option<&'a Channel> {
+    let free = channels
+        .iter()
+        .filter(|channel| !channel.requires_membership())
+        .collect::<Vec<_>>();
+    if free.is_empty() {
+        return None;
+    }
+    let index = free
+        .iter()
+        .position(|channel| channel.pid == current_pid)
+        .unwrap_or(0);
+    let len = free.len() as i32;
+    let next = (index as i32 + step).rem_euclid(len) as usize;
+    free.get(next).copied()
+}
+
 fn search_box(ui: &mut egui::Ui, text: &mut String, width: f32) {
     egui::Frame::none()
         .fill(theme::extreme())
@@ -579,5 +669,25 @@ mod tests {
     fn missing_query_returns_empty_list() {
         let catalog = ChannelCatalog::bundled().unwrap();
         assert!(visible_channels(&catalog.channels, LiveFilter::All, "不存在的频道").is_empty());
+    }
+
+    #[test]
+    fn adjacent_channels_skip_membership_and_wrap() {
+        let catalog = ChannelCatalog::bundled().unwrap();
+        let free = catalog
+            .channels
+            .iter()
+            .filter(|channel| !channel.requires_membership())
+            .collect::<Vec<_>>();
+        let first = free.first().unwrap();
+        let last = free.last().unwrap();
+        assert_eq!(
+            adjacent_channel(&catalog.channels, &first.pid, -1).map(|channel| channel.pid.as_str()),
+            Some(last.pid.as_str())
+        );
+        assert_eq!(
+            adjacent_channel(&catalog.channels, &last.pid, 1).map(|channel| channel.pid.as_str()),
+            Some(first.pid.as_str())
+        );
     }
 }

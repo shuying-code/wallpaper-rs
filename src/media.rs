@@ -488,6 +488,10 @@ impl Mpv {
         mpv.events = Some(events);
         let _ = mpv.command(&["set_property", "pause", "no"]);
         let _ = mpv.observe(!is_live);
+        if is_live {
+            let _ = mpv.command(&["keybind", "ESC", "quit"]);
+            let _ = mpv.command(&["keybind", "Ctrl+q", "quit"]);
+        }
         Ok(mpv)
     }
 
@@ -634,6 +638,10 @@ impl Mpv {
             }
             Err(_) => false,
         }
+    }
+
+    pub fn process_id(&self) -> Option<u32> {
+        Some(self.child.id())
     }
 
     /// 有界关闭：不向可能已卡死的管道写命令，直接终止子进程并限时回收。

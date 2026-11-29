@@ -18,13 +18,29 @@ pub fn ui(ctx: &mut HwCtx, ui: &mut egui::Ui) {
     ui_kit::page_title(ui, "散热 Fan Xpert", "曲线编辑 · 实时转速需管理员");
     ui.add_space(12.0);
 
-    ui_kit::notice_card(
+    let elevated = ctx.view.elevated;
+    let request = ui_kit::notice_card(
         ui,
-        theme::amber(),
-        "只能只读",
-        r"\\.\Asusgio3 的 SDDL 只允许 SYSTEM/Administrators；AsusFanControlService 对普通会话返回 E_ACCESSDENIED。曲线编辑只写入本地配置，不会下发到主板。",
-        None,
+        if elevated {
+            theme::accent()
+        } else {
+            theme::amber()
+        },
+        if elevated {
+            "管理员权限已授予"
+        } else {
+            "需要管理员权限"
+        },
+        if elevated {
+            r"当前进程已提升权限，可以访问仅限 Administrators 的硬件通道；风扇写入协议仍未接入，曲线仅保存到本地配置。"
+        } else {
+            r"\\.\Asusgio3 的 SDDL 只允许 SYSTEM/Administrators；AsusFanControlService 对普通会话返回 E_ACCESSDENIED。可以点右侧按钮直接弹出系统 UAC 授权，重启后以管理员模式运行。"
+        },
+        (!elevated).then_some("请求管理员授权"),
     );
+    if request {
+        ctx.actions.push(PageAction::RestartElevated);
+    }
     ui.add_space(12.0);
 
     preset_row(ctx, ui);

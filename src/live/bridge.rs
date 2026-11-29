@@ -101,6 +101,117 @@ impl StreamFormat {
                     .unwrap_or_else(|| "未知清晰度".to_string())
             })
     }
+
+    pub fn is_audio(&self) -> bool {
+        self.fn_name
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case("audio"))
+            || [self.fnname.as_deref(), self.defnname.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|label| label.to_ascii_lowercase().contains("audio"))
+    }
+
+    /// 从清晰度名称中尽量提取数值档位；官方接口不同频道返回的命名并不统一。
+    pub fn quality_score(&self) -> u32 {
+        let mut best = 0;
+        for value in [
+            self.fn_name.as_deref(),
+            self.fnname.as_deref(),
+            self.defnname.as_deref(),
+            self.defnrate.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            best = best.max(quality_score_text(value));
+        }
+        if best > 0 {
+            return best;
+        }
+        match self
+            .fn_name
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "8k" | "uhd8" => 4320,
+            "4k" | "uhd" => 2160,
+            "2k" | "qhd" => 1440,
+            "fhd" => 1080,
+            "shd" => 720,
+            "hd" => 540,
+            "sd" => 360,
+            _ => 0,
+        }
+    }
+}
+
+fn quality_score_text(input: &str) -> u32 {
+    let lower = input.to_ascii_lowercase();
+    let mut best = 0;
+    if lower.contains("8k") {
+        best = 4320;
+    } else if lower.contains("4k") || lower.contains("2160") {
+        best = 2160;
+    } else if lower.contains("2k") || lower.contains("1440") {
+        best = 1440;
+    }
+
+    let bytes = lower.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_digit() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut value = 0u32;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            value = value
+                .saturating_mul(10)
+                .saturating_add((bytes[index] - b'0') as u32);
+            index += 1;
+        }
+        if index - start <= 4 && (240..=4320).contains(&value) {
+            best = best.max(value);
+        }
+    }
+
+    if best == 0 {
+        if lower.contains("蓝光") {
+            best = 1080;
+        } else if lower.contains("超清") {
+            best = 720;
+        } else if lower.contains("高清") {
+            best = 480;
+        } else if lower.contains("标清") {
+            best = 360;
+        }
+    }
+    best
+}
+
+/// 返回去重后的视频清晰度，按从高到低排列。官方接口通常按低到高排列，
+/// 同档位时保留后面的条目，避免切台回退时重复选择同一个定义。
+pub fn formats_high_to_low(formats: &[StreamFormat]) -> Vec<StreamFormat> {
+    let mut ranked: Vec<(usize, StreamFormat, u32)> = formats
+        .iter()
+        .enumerate()
+        .filter(|(_, format)| !format.is_audio() && format.fn_name.is_some())
+        .map(|(index, format)| (index, format.clone(), format.quality_score()))
+        .collect();
+    ranked.sort_by(|left, right| right.2.cmp(&left.2).then_with(|| right.0.cmp(&left.0)));
+
+    let mut seen = std::collections::HashSet::new();
+    ranked
+        .into_iter()
+        .filter_map(|(_, format, _)| {
+            let key = format.fn_name.clone()?;
+            seen.insert(key).then_some(format)
+        })
+        .collect()
 }
 
 fn deserialize_encrypt<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
@@ -364,5 +475,49 @@ mod tests {
         };
         assert_eq!(info.encryption(), Some(0));
         assert!(!info.encrypted());
+    }
+
+    #[test]
+    fn formats_are_ranked_high_to_low_and_audio_is_removed() {
+        let formats = vec![
+            StreamFormat {
+                id: Some(1),
+                encrypt: Some(0),
+                fn_name: Some("sd".into()),
+                fnname: Some("标清 360P".into()),
+                defnname: None,
+                defnrate: Some("360P".into()),
+            },
+            StreamFormat {
+                id: Some(2),
+                encrypt: Some(0),
+                fn_name: Some("audio".into()),
+                fnname: Some("audio".into()),
+                defnname: None,
+                defnrate: None,
+            },
+            StreamFormat {
+                id: Some(3),
+                encrypt: Some(0),
+                fn_name: Some("fhd".into()),
+                fnname: Some("蓝光 1080P".into()),
+                defnname: None,
+                defnrate: Some("1080P".into()),
+            },
+            StreamFormat {
+                id: Some(4),
+                encrypt: Some(0),
+                fn_name: Some("uhd".into()),
+                fnname: Some("4K".into()),
+                defnname: None,
+                defnrate: Some("2160P".into()),
+            },
+        ];
+        let ranked = formats_high_to_low(&formats);
+        let names = ranked
+            .iter()
+            .filter_map(|format| format.fn_name.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["uhd", "fhd", "sd"]);
     }
 }

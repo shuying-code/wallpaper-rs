@@ -6,6 +6,26 @@ use std::fmt;
 
 use super::error::CoreError;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityOption {
+    pub definition: String,
+    pub label: String,
+}
+
+/// 播放器悬浮控制面板的只读状态。宿主进程用它同步频道、清晰度、窗口模式
+/// 等按钮；不包含播放地址或任何鉴权参数。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayState {
+    pub channel: Option<String>,
+    pub mode: Option<String>,
+    pub fullscreen: bool,
+    pub busy: bool,
+    pub qualities: Vec<QualityOption>,
+    pub current_quality: Option<String>,
+    pub player_pid: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {

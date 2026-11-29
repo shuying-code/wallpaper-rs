@@ -10,14 +10,17 @@ use egui::{Align, Color32, Id, Layout, RichText, Rounding, Sense, Stroke, Ui, Ve
 
 pub fn ui(ctx: &mut SenseCtx, ui: &mut egui::Ui) {
     let presence = ctx.view.status.presence;
+    let cam_failed = ctx.view.camera_error.is_some();
     ui.horizontal(|ui| {
         ui_kit::page_title(
             ui,
             "智能感知",
             if ctx.view.camera_live {
-                "人脸在场 · 自动锁屏 / 唤醒提示"
+                "定时验证 · 人走锁屏 · 人回自动解锁"
+            } else if cam_failed {
+                "没有摄像头时不进行智能感知"
             } else {
-                "键鼠空闲检测 · 自动锁屏（人脸待接入）"
+                "摄像头连接中 · 出帧后开始感知"
             },
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -26,7 +29,16 @@ pub fn ui(ctx: &mut SenseCtx, ui: &mut egui::Ui) {
                 Presence::Countdown => ("即将锁定", theme::amber()),
                 Presence::Locked => ("已锁定", theme::subtext()),
                 Presence::Stranger => ("陌生人已锁定", theme::danger()),
-                Presence::Unknown => ("等待检测", theme::faint()),
+                Presence::Unknown => (
+                    if ctx.view.camera_live {
+                        "等待检测"
+                    } else if cam_failed {
+                        "无摄像头 · 感知暂停"
+                    } else {
+                        "摄像头连接中"
+                    },
+                    theme::faint(),
+                ),
             };
             ui_kit::status_pill(ui, text, color);
         });
@@ -62,16 +74,12 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         let tab_id = Id::new("sense.cam.tab");
         let mut tab = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0);
         ui.horizontal(|ui| {
-            ui_kit::card_title(ui, "实时画面");
+            ui_kit::card_title(ui, "摄像头画面");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let seg = super::segmented_ltr(ui, &["实时", "回放", "遮罩"], tab, 160.0);
+                let seg = super::segmented_ltr(ui, &["实时", "打码"], tab.min(1), 100.0);
                 if let Some(i) = seg {
-                    if i == 2 {
-                        ctx.cfg.privacy_mask = !ctx.cfg.privacy_mask;
-                        tab = if ctx.cfg.privacy_mask { 2 } else { 0 };
-                    } else {
-                        tab = i;
-                    }
+                    ctx.cfg.privacy_mask = i == 1;
+                    tab = i;
                 }
             });
         });
@@ -85,13 +93,28 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             300.0,
             &CamFrame {
                 label: if cam_live {
-                    "CAM 01 · 1920×1080 · 30 FPS".into()
+                    format!(
+                        "CAM · {}×{} · {:.1} FPS",
+                        ctx.view.preview_size.0,
+                        ctx.view.preview_size.1,
+                        ctx.view.fps
+                    )
                 } else {
-                    "摄像头未接入 · 空闲检测模式".into()
+                    "等待摄像头画面".into()
                 },
                 present,
+                authorized: ctx
+                    .view
+                    .status
+                    .face
+                    .as_ref()
+                    .map(|f| f.enrolled)
+                    .unwrap_or(false),
                 masked: ctx.cfg.privacy_mask,
                 live: cam_live,
+                texture: ctx.view.preview_tex.clone(),
+                bbox: ctx.view.preview_bbox,
+                face_count: ctx.view.face_count,
             },
         );
         ui.add_space(8.0);
@@ -101,17 +124,47 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for (label, value, unit, color) in [
-                ("帧率", na, "fps", theme::text()),
-                ("推理延迟", na, "ms", theme::text()),
-                ("检测模型", na, "", theme::accent()),
-                ("红外", na, "", theme::faint()),
+                (
+                    "帧率",
+                    if cam_live {
+                        format!("{:.1}", ctx.view.fps)
+                    } else {
+                        na.to_string()
+                    },
+                    "fps",
+                    theme::text(),
+                ),
+                (
+                    "验证间隔",
+                    format!("{}", ctx.cfg.verify_interval_secs / 60),
+                    "分钟",
+                    theme::text(),
+                ),
+                (
+                    "上次验证",
+                    ctx.view
+                        .last_verify_ago
+                        .map(fmt_short)
+                        .unwrap_or_else(|| na.to_string()),
+                    "",
+                    theme::text(),
+                ),
+                (
+                    "下次验证",
+                    ctx.view
+                        .next_verify_in
+                        .map(fmt_short)
+                        .unwrap_or_else(|| "—".to_string()),
+                    "",
+                    theme::accent(),
+                ),
             ] {
                 ui.allocate_ui_with_layout(
                     Vec2::new(cw, 0.0),
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(cw);
-                        ui_kit::metric(ui, label, value, unit, color);
+                        ui_kit::metric(ui, label, &value, unit, color);
                     },
                 );
             }
@@ -120,32 +173,46 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         for line in camera_status_lines(ctx) {
             ui.label(RichText::new(line).size(9.5).color(theme::faint()));
         }
+        if !cam_live {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui_kit::small_button(ui, "请求系统摄像头权限").clicked() {
+                    ctx.actions.push(PageAction::RequestCameraPermission);
+                }
+                ui.label(
+                    RichText::new("会打开系统隐私授权页；授权后等待摄像头自动重连")
+                        .size(9.5)
+                        .color(theme::faint()),
+                );
+            });
+        }
     });
 }
 
-/// 无采集后端时，把真实原因、退化通道与「开关只保存配置」写清楚。
 fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
     if ctx.view.camera_live {
-        let mut lines = vec!["采集后端出帧中。".to_string()];
+        let mut lines = vec![
+            "画面本地处理、不上传；身份按间隔验证，不是实时比对。".to_string(),
+            format!(
+                "连续验证失败 {}/{} 次后立即锁屏；验证成功或手动解锁后重新计数。",
+                ctx.view.verify_failures, ctx.cfg.verify_fail_limit
+            ),
+        ];
         if let Some(cam) = &ctx.view.camera {
-            lines.push(format!("设备：{cam}"));
+            lines.push(format!("状态：{cam}"));
         }
         return lines;
     }
     if !ctx.cfg.enable {
         return vec![
-            "智能感知已关闭；摄像头采集尚未接入（里程碑 M2）。".to_string(),
-            "键鼠空闲检测与人脸相关开关当前都不会运行。".to_string(),
+            "智能感知已关闭；摄像头与自动锁屏都不会运行。".to_string(),
         ];
     }
     let mut lines = vec![
-        "摄像头采集尚未接入（里程碑 M2），当前使用键鼠空闲检测；人脸相关开关仅保存配置。"
-            .to_string(),
+        "没有可用摄像头时不进行智能感知，也不会改用键鼠空闲检测锁屏。".to_string(),
     ];
     if let Some(err) = &ctx.view.camera_error {
-        if !err.contains("尚未接入") {
-            lines.push(format!("采集失败：{err}"));
-        }
+        lines.push(format!("采集失败：{err}"));
     } else if !ctx.view.camera_status.is_empty() {
         lines.push(format!("采集状态：{}", ctx.view.camera_status));
     }
@@ -154,14 +221,12 @@ fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
 
 // ---- 在场时间线 -------------------------------------------------------------
 
-/// 时间线目前只有「本次连续在场」这一条真实状态，没有 60 分钟历史采样。
 fn timeline_notes(ctx: &SenseCtx) -> Vec<String> {
     let mut notes = vec![
-        "时间线仅示意本次连续检测状态，未保存 60 分钟历史采样。".to_string(),
-        "响应时间与误锁统计尚未接入真实采集，使用「—」占位。".to_string(),
+        "时间线展示本次连续识别状态；今日锁定与离开次数会持久化。".to_string(),
     ];
     if !ctx.view.camera_live {
-        notes.push("当前由键鼠空闲检测驱动，不是人脸在场识别。".to_string());
+        notes.push("没有摄像头时感知暂停；时间线只保留此前的人脸在场记录。".to_string());
     }
     notes
 }
@@ -377,12 +442,17 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 ui.label(
                     RichText::new(if ctx.cfg.enable {
                         if ctx.view.camera_live {
-                            "自动保护已开启"
+                            format!(
+                                "每 {} 分钟验证一次",
+                                ctx.cfg.verify_interval_secs / 60
+                            )
+                        } else if ctx.view.camera_error.is_some() {
+                            "无摄像头 · 感知暂停".to_string()
                         } else {
-                            "键鼠空闲保护已开启"
+                            "摄像头连接中".to_string()
                         }
                     } else {
-                        "保护已停用"
+                        "保护已停用".to_string()
                     })
                     .size(9.0)
                     .color(theme::faint()),
@@ -417,40 +487,52 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                             .color(color),
                     );
                     if let Some(face) = st.face.as_ref().filter(|_| ctx.view.camera_live) {
-                        if face.authorized {
+                        if !face.verified {
+                            ui_kit::badge(ui, "待验证", theme::amber_soft(), theme::amber());
+                        } else if face.enrolled {
                             ui_kit::badge(ui, "已授权", theme::mint_soft(), theme::mint());
+                        } else if face.authorized {
+                            ui_kit::badge(ui, "仅在场", theme::amber_soft(), theme::amber());
                         } else {
                             ui_kit::badge(ui, "未授权", theme::danger_soft(), theme::danger());
                         }
                     }
                 });
-                // 未接入采集时 `face` 只是「用空闲检测顶上的占位人脸」，
-                // 显示相似度 / 人脸框数会变成编造数据，这里只报空闲检测判定。
                 let detail = if !ctx.view.camera_live {
-                    if let Some(idle) = ctx.view.idle_secs {
+                    if ctx.view.camera_error.is_some() {
+                        "未检测到可用摄像头 · 智能感知暂停（不会改用键鼠空闲锁屏）"
+                            .to_string()
+                    } else {
+                        "摄像头正在连接或等待首帧；出帧前不进行离开判定".to_string()
+                    }
+                } else if let Some(face) = st.face.as_ref().filter(|f| f.verified) {
+                    if face.enrolled {
                         format!(
-                            "空闲检测判定在场 · 连续 {} · 系统空闲 {}s",
-                            fmt_clock(st.present_for),
-                            idle
+                            "{} · 相似度 {:.0}% · 上次验证 {} · 人脸框 {}",
+                            face.name,
+                            face.similarity * 100.0,
+                            ctx.view
+                                .last_verify_ago
+                                .map(fmt_short)
+                                .unwrap_or_else(|| "—".to_string()),
+                            ctx.view.face_count.max(1)
                         )
                     } else {
-                        format!("空闲检测判定在场 · 连续 {}", fmt_clock(st.present_for))
+                        format!(
+                            "最近一次验证未命中本地人脸库 · 相似度 {:.0}%",
+                            face.similarity * 100.0
+                        )
                     }
-                } else if let Some(face) = &st.face {
+                } else if st.face.is_some() {
                     format!(
-                        "{} · 连续识别 {} · 置信度 {:.0}% · 人脸框 1",
-                        face.name,
-                        fmt_clock(st.present_for),
-                        face.similarity * 100.0
-                    )
-                } else if let Some(idle) = ctx.view.idle_secs {
-                    format!(
-                        "连续识别 {} · 系统空闲 {}s",
-                        fmt_clock(st.present_for),
-                        idle
+                        "画面中有人脸 · 等待下次定时验证{}",
+                        ctx.view
+                            .next_verify_in
+                            .map(|d| format!("（{} 后）", fmt_short(d)))
+                            .unwrap_or_default()
                     )
                 } else {
-                    format!("连续识别 {}", fmt_clock(st.present_for))
+                    format!("未检测到人脸 · 连续在场 {}", fmt_clock(st.present_for))
                 };
                 ui.label(RichText::new(detail).size(9.5).color(theme::faint()));
             });
@@ -461,10 +543,14 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         // 窄栏时三格并排会让值折行，改为竖排三个 soft_block。
         let cols = if w < 330.0 { 1 } else { 3 };
         let cw = (w - 10.0 * (cols as f32 - 1.0)) / cols as f32;
-        let unlock = if !ctx.view.camera_live {
-            "唤醒提示"
-        } else if ctx.cfg.require_pin {
-            "需 PIN"
+        let unlock = if ctx.cfg.lock_mode == crate::config::LockMode::System {
+            "系统认证"
+        } else if ctx.view.faces.is_empty() {
+            "需先录入"
+        } else if !ctx.view.camera_live {
+            "等待摄像头"
+        } else if ctx.cfg.require_pin || !ctx.cfg.auto_unlock {
+            "仅手动"
         } else {
             "自动"
         };
@@ -512,6 +598,17 @@ fn fmt_clock(d: std::time::Duration) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
+fn fmt_short(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m{:02}s", s / 60, s % 60)
+    } else {
+        format!("{}h{:02}m", s / 3600, (s / 60) % 60)
+    }
+}
+
 // ---- 离开后自动锁屏 ---------------------------------------------------------
 
 fn auto_lock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
@@ -534,9 +631,9 @@ fn auto_lock_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         });
         ui.label(
             RichText::new(if ctx.view.camera_live {
-                "检测不到人脸开始计时，可随时打断"
+                "连续检测不到人脸开始计时；没有摄像头时不会锁屏"
             } else {
-                "摄像头未接入：连续无键鼠输入开始计时，可随时打断"
+                "没有可用摄像头：智能感知暂停，不会用键鼠空闲计时"
             })
             .size(9.5)
             .color(theme::faint()),
@@ -658,9 +755,9 @@ fn privacy_card(ctx: &mut SenseCtx, ui: &mut Ui) {
             ui,
             "摄像头",
             if ctx.view.camera_live {
-                "已接入 · 独占中"
+                "已连接 · 定时验证"
             } else {
-                "未接入 · 使用键鼠空闲检测"
+                "未连接 · 感知暂停"
             },
             if ctx.view.camera_live {
                 theme::mint()
@@ -672,26 +769,56 @@ fn privacy_card(ctx: &mut SenseCtx, ui: &mut Ui) {
         ui.add_space(6.0);
         ui_kit::notice_card(
             ui,
-            theme::amber(),
-            "解锁说明",
-            "人回自动解锁在普通用户态做不到（锁屏是 LogonUI 的 secure desktop，第三方进程无法注入凭据），这里只做「唤醒 + 提示」。",
+            if ctx.cfg.lock_mode == crate::config::LockMode::App {
+                theme::mint()
+            } else {
+                theme::amber()
+            },
+            if ctx.cfg.lock_mode == crate::config::LockMode::App {
+                "应用锁屏 · 可自动解锁"
+            } else {
+                "系统锁屏 · 无法自动解锁"
+            },
+            if ctx.cfg.lock_mode == crate::config::LockMode::App {
+                "应用内全屏锁屏识别到已授权人脸后自动解除；它不是 Windows 安全桌面，不能替代系统级安全登录。"
+            } else {
+                "Win+L 进入 LogonUI 安全桌面，第三方程序无法注入凭据；人回来只能唤醒屏幕，仍需 Windows 认证。"
+            },
             None,
         );
         ui.add_space(4.0);
         let bw = ui.available_width();
-        if super::wide_ghost(ui, "授权人脸（待接入）", bw).clicked() {
+        if super::wide_ghost(ui, "管理授权人脸", bw).clicked() {
             ctx.actions.push(PageAction::ManageFaces);
         }
         ui.label(
-            RichText::new("摄像头采集尚未接入（里程碑 M2）；人脸开关当前只保存配置。")
-                .size(9.0)
-                .color(theme::faint()),
+            RichText::new(format!(
+                "本地已录入 {} 位 · 特征保存在配置目录 faces/gallery.json",
+                ctx.view.faces.len()
+            ))
+            .size(9.0)
+            .color(theme::faint()),
         );
         ui.add_space(4.0);
-        ui.label(
-            RichText::new("识别质量：—（接入后显示真实指标，不使用示意数据）")
-                .size(9.0)
-                .color(theme::faint()),
-        );
+        if let Some(face) = ctx.view.status.face.as_ref() {
+            if face.enrolled {
+                ui.label(
+                    RichText::new(format!(
+                        "最近识别：{} · 相似度 {:.1}% · 阈值 {:.0}%",
+                        face.name,
+                        face.similarity * 100.0,
+                        ctx.cfg.threshold * 100.0
+                    ))
+                    .size(9.0)
+                    .color(theme::faint()),
+                );
+            } else if face.authorized {
+                ui.label(
+                    RichText::new("本地人脸库为空：当前只做在场检测，不会自动解锁")
+                        .size(9.0)
+                        .color(theme::amber()),
+                );
+            }
+        }
     });
 }

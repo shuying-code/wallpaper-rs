@@ -39,6 +39,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 Source: "..\..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\packaging\windows\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\assets\models\LICENSE-yunet.txt"; DestDir: "{app}\licenses"; DestName: "LICENSE-yunet.txt"; Flags: ignoreversion
+Source: "..\..\assets\models\LICENSE-sface.txt"; DestDir: "{app}\licenses"; DestName: "LICENSE-sface.txt"; Flags: ignoreversion
+Source: "..\..\packaging\windows\FACE-MODEL-README.txt"; DestDir: "{app}"; DestName: "FACE-MODEL-README.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

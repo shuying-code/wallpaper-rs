@@ -103,6 +103,9 @@ fn current_exe() -> Result<PathBuf, String> {
 #[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
+const STARTUP_APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+#[cfg(windows)]
 const RUN_VALUE: &str = "wallpaper-rs";
 
 #[cfg(windows)]
@@ -113,17 +116,56 @@ fn windows_command() -> Result<String, String> {
 
 #[cfg(windows)]
 fn windows_run_key(write: bool) -> Result<winreg::RegKey, String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if write {
+        hkcu.create_subkey(RUN_KEY)
+            .map(|(key, _)| key)
+            .map_err(|error| format!("创建 Windows 自启注册表失败：{error}"))
+    } else {
+        hkcu.open_subkey_with_flags(RUN_KEY, KEY_READ)
+            .map_err(|error| format!("打开 Windows 自启注册表失败：{error}"))
+    }
+}
+
+#[cfg(windows)]
+fn startup_approved_disabled(bytes: &[u8]) -> bool {
+    // Explorer uses 02/06 for enabled and 03/07 for disabled.
+    bytes.first().is_some_and(|byte| byte & 1 == 1)
+}
+
+#[cfg(windows)]
+fn windows_startup_approved_disabled() -> bool {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey_with_flags(STARTUP_APPROVED_KEY, KEY_READ) else {
+        return false;
+    };
+    key.get_raw_value(RUN_VALUE)
+        .map(|value| startup_approved_disabled(&value.bytes))
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn windows_clear_startup_approval() -> Result<(), String> {
     use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
     use winreg::RegKey;
 
-    let access = if write {
-        KEY_READ | KEY_WRITE
-    } else {
-        KEY_READ
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = match hkcu.open_subkey_with_flags(STARTUP_APPROVED_KEY, KEY_READ | KEY_WRITE) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("打开 Windows 启动审批注册表失败：{error}")),
     };
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(RUN_KEY, access)
-        .map_err(|error| format!("打开 Windows 自启注册表失败：{error}"))
+    match key.delete_value(RUN_VALUE) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("清理 Windows 启动审批记录失败：{error}")),
+    }
 }
 
 #[cfg(windows)]
@@ -135,7 +177,7 @@ fn windows_is_enabled() -> bool {
         return false;
     };
     key.get_value::<String, _>(RUN_VALUE)
-        .map(|actual| actual.trim() == expected.trim())
+        .map(|actual| actual.trim() == expected.trim() && !windows_startup_approved_disabled())
         .unwrap_or(false)
 }
 
@@ -148,6 +190,7 @@ fn windows_set(enable: bool) -> Result<(), String> {
                 return Err(format!("删除 Windows 自启项失败：{error}"));
             }
         }
+        windows_clear_startup_approval()?;
         if windows_is_enabled() {
             return Err("关闭 Windows 自启后回读仍存在，请检查注册表权限".to_string());
         }
@@ -157,6 +200,10 @@ fn windows_set(enable: bool) -> Result<(), String> {
     let expected = windows_command()?;
     key.set_value(RUN_VALUE, &expected)
         .map_err(|error| format!("写入 Windows 自启项失败：{error}"))?;
+    if let Err(error) = windows_clear_startup_approval() {
+        let _ = key.delete_value(RUN_VALUE);
+        return Err(error);
+    }
     let actual = key
         .get_value::<String, _>(RUN_VALUE)
         .map_err(|error| format!("回读 Windows 自启项失败：{error}"))?;
@@ -295,4 +342,85 @@ fn android_set(enable: bool) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::{
+        set_enabled, startup_approved_disabled, windows_command, windows_is_enabled,
+        windows_startup_approved_disabled, RUN_KEY, RUN_VALUE, STARTUP_APPROVED_KEY,
+    };
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::{RegKey, RegValue};
+
+    fn read_value(path: &str) -> Option<RegValue> {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(path, KEY_READ)
+            .ok()?
+            .get_raw_value(RUN_VALUE)
+            .ok()
+    }
+
+    fn restore_value(path: &str, value: Option<RegValue>) {
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(path)
+            .expect("open registry key for restore");
+        match value {
+            Some(value) => key
+                .set_raw_value(RUN_VALUE, &value)
+                .expect("restore registry value"),
+            None => match key.delete_value(RUN_VALUE) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("remove test registry value: {error}"),
+            },
+        }
+    }
+
+    struct Restore {
+        run: Option<RegValue>,
+        approved: Option<RegValue>,
+    }
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            restore_value(STARTUP_APPROVED_KEY, self.approved.take());
+            restore_value(RUN_KEY, self.run.take());
+        }
+    }
+
+    #[test]
+    fn parses_windows_startup_approval_state() {
+        assert!(!startup_approved_disabled(&[]));
+        assert!(!startup_approved_disabled(&[0x02, 0, 0, 0]));
+        assert!(!startup_approved_disabled(&[0x06, 0, 0, 0]));
+        assert!(startup_approved_disabled(&[0x03, 0, 0, 0]));
+        assert!(startup_approved_disabled(&[0x07, 0, 0, 0]));
+    }
+
+    #[test]
+    #[ignore = "writes and restores the current user's autostart registry values"]
+    fn windows_autostart_round_trip() {
+        let _restore = Restore {
+            run: read_value(RUN_KEY),
+            approved: read_value(STARTUP_APPROVED_KEY),
+        };
+
+        set_enabled(true).expect("enable autostart");
+        assert!(windows_is_enabled());
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(RUN_KEY, KEY_READ)
+            .expect("open Run key");
+        assert_eq!(
+            key.get_value::<String, _>(RUN_VALUE)
+                .expect("read Run value"),
+            windows_command().expect("current command")
+        );
+        assert!(!windows_startup_approved_disabled());
+
+        set_enabled(false).expect("disable autostart");
+        assert!(!windows_is_enabled());
+        assert!(key.get_value::<String, _>(RUN_VALUE).is_err());
+        assert!(read_value(STARTUP_APPROVED_KEY).is_none());
+    }
 }

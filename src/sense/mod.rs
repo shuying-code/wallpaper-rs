@@ -2,15 +2,18 @@
 //!
 //! 设计约束（见 `智能感知与UI重设计方案.md` 第 3 节）：
 //! - 状态机是**纯函数**，不依赖摄像头也能单测；
-//! - 摄像头采集失败时退化到「键鼠空闲检测」，仍然能真实完成人走锁屏；
-//! - 「人回自动解锁」在普通用户态做不到（LogonUI 是 secure desktop），
-//!   默认只做「唤醒 + 提示」，不假装成功。
+//! - 没有摄像头 / 摄像头不可用时**不进行智能感知**，也不再用键鼠空闲检测
+//!   代替，避免在无法确认人脸的情况下自动锁屏；
+//! - 「应用锁屏」可由命中的本地人脸解除；Windows 系统锁屏位于 secure desktop，
+//!   普通进程无法绕过，只做「唤醒 + 提示」，不假装已登录。
 
 use crate::config::{LockAction, SenseCfg};
 use std::time::{Duration, Instant};
 
 pub mod blur;
 pub mod camera;
+pub mod face;
+pub mod model;
 pub mod stats;
 
 pub use stats::DailyStats;
@@ -49,8 +52,14 @@ pub struct FaceHit {
     pub name: String,
     /// 余弦相似度，0–1。
     pub similarity: f32,
-    /// 是否为已授权人脸。
+    /// 是否通过相似度阈值，可作为授权人脸处理。
     pub authorized: bool,
+    /// 是否确实命中本地已录入的人脸。人脸库为空时仅用于在场检测，
+    /// 即使 `authorized` 为真也不得触发自动解锁。
+    pub enrolled: bool,
+    /// 是否来自一次真正的身份验证。摄像头逐帧的「检测到人脸」只是在场判定，
+    /// `verified = false`，不能覆盖上一次已验证的姓名与相似度。
+    pub verified: bool,
 }
 
 /// 喂给状态机的事件。
@@ -60,12 +69,16 @@ pub enum SenseEvent {
     Face(FaceHit),
     /// 本帧没有检测到人脸。
     NoFace,
+    /// 摄像头不可用：暂停感知并取消倒计时，但不执行锁屏。
+    CameraLost,
     /// 键鼠 / 触控有输入。
     InputActivity,
     /// 时间推进（由 UI 每帧调用，内部按 wall clock 计算）。
     Tick,
     /// 用户手动「立即锁定」。
     ManualLock,
+    /// 连续多次定时身份验证未通过，立即锁定。
+    VerificationFailed(u32),
     /// 用户手动「我还在」。
     ManualPresent,
 }
@@ -79,8 +92,8 @@ pub enum SenseEffect {
     CancelCountdown,
     /// 立即执行锁定动作序列。
     Lock,
-    /// 解锁提示（务实路线：唤醒屏幕 + 提示，不注入凭据）。
-    UnlockHint,
+    /// 已授权人脸持续出现，解除应用锁屏（或唤醒系统锁屏）。
+    Unlock,
     /// 壁纸虚化开关。
     BlurWallpaper(bool),
     /// 记录一条事件。
@@ -118,6 +131,8 @@ pub struct SenseEngine {
     confirm_deadline: Option<Instant>,
     face: Option<FaceHit>,
     stranger_latched: bool,
+    /// 锁定态下授权人脸开始出现的时间；用于避免一帧误识别就解锁。
+    unlock_since: Option<Instant>,
     last_event: String,
     last_input: Instant,
 }
@@ -139,6 +154,7 @@ impl SenseEngine {
             confirm_deadline: None,
             face: None,
             stranger_latched: false,
+            unlock_since: None,
             last_event: "等待首帧".to_string(),
             last_input: now,
         }
@@ -166,13 +182,20 @@ impl SenseEngine {
                 }
             }
             SenseEvent::Face(hit) => {
-                self.face = Some(hit.clone());
+                // 锁定态只接受真正的验证结果；逐帧在场检测不能重置保持计时。
+                if self.presence == Presence::Locked && !hit.verified {
+                    return out;
+                }
+                if hit.verified || self.face.is_none() {
+                    self.face = Some(hit.clone());
+                }
                 if !hit.authorized {
                     if cfg.stranger_lock && self.presence != Presence::Stranger {
                         self.presence = Presence::Stranger;
                         self.stranger_latched = true;
                         self.countdown_deadline = None;
                         self.confirm_deadline = None;
+                        self.unlock_since = None;
                         out.push(SenseEffect::Lock);
                         out.push(SenseEffect::Log(format!(
                             "检测到陌生人脸（{}），已立即锁定",
@@ -181,10 +204,27 @@ impl SenseEngine {
                     }
                     return out;
                 }
-                // 锁定态下只有「已授权人脸」能发出解锁提示，且被陌生人锁死时不做。
+                // 锁定态下只有「确实命中本地人脸库」的样本能解除应用锁屏。
+                // 人脸库为空时的在场检测命中（`enrolled = false`）绝不能解锁。
                 if self.presence == Presence::Locked {
-                    if cfg.auto_unlock && !self.stranger_latched && !cfg.require_pin {
-                        out.push(SenseEffect::UnlockHint);
+                    if !hit.enrolled
+                        || !cfg.auto_unlock
+                        || self.stranger_latched
+                        || cfg.require_pin
+                    {
+                        self.unlock_since = None;
+                        return out;
+                    }
+                    let started = *self.unlock_since.get_or_insert(now);
+                    let hold = Duration::from_secs(cfg.unlock_hold_secs.max(1) as u64);
+                    if now.saturating_duration_since(started) >= hold {
+                        self.presence = Presence::Present;
+                        self.present_since = Some(now);
+                        self.miss_since = None;
+                        self.unlock_since = None;
+                        self.stranger_latched = false;
+                        out.push(SenseEffect::Unlock);
+                        out.push(SenseEffect::Log(format!("已识别人脸，解除锁屏：{}", hit.name)));
                     }
                     return out;
                 }
@@ -199,28 +239,36 @@ impl SenseEngine {
                 self.countdown_deadline = None;
                 self.confirm_deadline = None;
                 self.countdown_total = 0;
+                self.unlock_since = None;
                 if self.present_since.is_none() {
                     self.present_since = Some(now);
                 }
             }
             SenseEvent::NoFace => {
                 self.face = None;
+                self.unlock_since = None;
                 match self.presence {
                     Presence::Present => {
                         let miss = *self.miss_since.get_or_insert(now);
-                        // 宽限期内的丢帧不算离开。
+                        // 宽限期内的短暂丢帧不算离开；超过宽限后立刻进入倒计时，
+                        // 但锁定截止时间从第一次丢脸算起，保证「设置多少秒就等多少秒」。
                         let away = now.saturating_duration_since(miss);
-                        let need = Duration::from_secs(cfg.away_secs as u64);
-                        if away + grace >= need && cfg.away_secs > 0 {
+                        if cfg.away_secs > 0 && away >= grace {
+                            let need = Duration::from_secs(cfg.away_secs.max(1) as u64);
+                            let deadline = miss + need;
+                            let left = deadline
+                                .saturating_duration_since(now)
+                                .as_secs()
+                                .max(1) as u32;
                             self.presence = Presence::Countdown;
                             self.countdown_total = cfg.away_secs;
-                            self.countdown_deadline =
-                                Some(now + Duration::from_secs(cfg.away_secs as u64));
+                            self.countdown_deadline = Some(deadline);
                             self.confirm_deadline = None;
-                            out.push(SenseEffect::EnterCountdown(cfg.away_secs));
+                            out.push(SenseEffect::EnterCountdown(left));
                             out.push(SenseEffect::Log(format!(
-                                "离线 {} 秒，开始离开倒计时",
-                                cfg.away_secs
+                                "连续 {} 秒无人脸，{} 秒后锁定",
+                                away.as_secs(),
+                                left
                             )));
                         }
                     }
@@ -229,6 +277,31 @@ impl SenseEngine {
                         self.present_since = None;
                     }
                     _ => {}
+                }
+            }
+            SenseEvent::CameraLost => {
+                self.face = None;
+                self.unlock_since = None;
+                match self.presence {
+                    Presence::Present | Presence::Countdown => {
+                        let was_counting = self.presence == Presence::Countdown;
+                        self.presence = Presence::Unknown;
+                        self.present_since = None;
+                        self.miss_since = None;
+                        self.countdown_deadline = None;
+                        self.confirm_deadline = None;
+                        self.countdown_total = 0;
+                        if was_counting {
+                            out.push(SenseEffect::CancelCountdown);
+                        }
+                        out.push(SenseEffect::Log(
+                            "摄像头不可用：已暂停智能感知，不执行自动锁屏".into(),
+                        ));
+                    }
+                    Presence::Locked | Presence::Stranger => {
+                        // 已经锁定就保持锁定，只是暂停自动解锁。
+                    }
+                    Presence::Unknown => {}
                 }
             }
             SenseEvent::Tick => {
@@ -273,16 +346,36 @@ impl SenseEngine {
                 self.countdown_deadline = None;
                 self.confirm_deadline = None;
                 self.stranger_latched = false;
+                self.unlock_since = None;
                 out.push(SenseEffect::Lock);
                 out.push(SenseEffect::Log("手动锁定".into()));
             }
+            SenseEvent::VerificationFailed(count) => {
+                if matches!(
+                    self.presence,
+                    Presence::Present | Presence::Countdown | Presence::Unknown
+                ) {
+                    self.presence = Presence::Locked;
+                    self.countdown_deadline = None;
+                    self.confirm_deadline = None;
+                    self.stranger_latched = false;
+                    self.unlock_since = None;
+                    out.push(SenseEffect::Lock);
+                    out.push(SenseEffect::Log(format!(
+                        "连续 {count} 次身份验证未通过，已立即锁定"
+                    )));
+                }
+            }
             SenseEvent::ManualPresent => {
                 self.presence = Presence::Present;
+                self.face = None;
                 self.present_since = Some(now);
                 self.miss_since = None;
                 self.countdown_deadline = None;
                 self.confirm_deadline = None;
                 self.countdown_total = 0;
+                self.unlock_since = None;
+                self.stranger_latched = false;
                 out.push(SenseEffect::CancelCountdown);
                 out.push(SenseEffect::Log("我还在：重置离开计时".into()));
             }
@@ -315,11 +408,6 @@ impl SenseEngine {
             stranger_latched: self.stranger_latched,
         }
     }
-}
-
-/// 系统空闲秒数（键鼠无输入）。摄像头不可用时的真实退化通道。
-pub fn idle_seconds() -> Option<u64> {
-    platform_idle_seconds()
 }
 
 /// 前台窗口是否覆盖整块显示器（视频 / 游戏 / 演示）。仅 Windows 有可靠实现；
@@ -395,35 +483,6 @@ fn platform_foreground_fullscreen() -> bool {
 #[cfg(not(windows))]
 fn platform_foreground_fullscreen() -> bool {
     false
-}
-
-#[cfg(windows)]
-fn platform_idle_seconds() -> Option<u64> {
-    #[repr(C)]
-    struct LastInputInfo {
-        cb_size: u32,
-        dw_time: u32,
-    }
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetLastInputInfo(pli: *mut LastInputInfo) -> i32;
-        fn GetTickCount() -> u32;
-    }
-    let mut li = LastInputInfo {
-        cb_size: std::mem::size_of::<LastInputInfo>() as u32,
-        dw_time: 0,
-    };
-    if unsafe { GetLastInputInfo(&mut li) } == 0 {
-        return None;
-    }
-    let now = unsafe { GetTickCount() };
-    let idle = now.wrapping_sub(li.dw_time) as u64 / 1000;
-    Some(idle)
-}
-
-#[cfg(not(windows))]
-fn platform_idle_seconds() -> Option<u64> {
-    None
 }
 
 /// 执行「锁定动作」序列。返回每一步的结果，UI 按实际结果展示。
@@ -538,6 +597,8 @@ mod tests {
             name: "张 Z".into(),
             similarity: 0.98,
             authorized,
+            enrolled: authorized,
+            verified: true,
         }
     }
 
@@ -562,17 +623,17 @@ mod tests {
         // 丢帧：进入 present 后第一次 miss 记录起点
         e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
         assert_eq!(e.presence(), Presence::Present);
-        // 超过 away + grace → 倒计时
-        let out = e.step(t0 + Duration::from_secs(14), &SenseEvent::NoFace, &c);
+        // 超过宽限 → 倒计时；截止时间从第一次丢脸（t+1）起算 10 秒
+        let out = e.step(t0 + Duration::from_secs(4), &SenseEvent::NoFace, &c);
         assert_eq!(e.presence(), Presence::Countdown);
         assert!(out
             .iter()
             .any(|x| matches!(x, SenseEffect::EnterCountdown(_))));
         // 倒计时未到点：不锁
-        let out = e.step(t0 + Duration::from_secs(15), &SenseEvent::Tick, &c);
+        let out = e.step(t0 + Duration::from_secs(10), &SenseEvent::Tick, &c);
         assert!(out.is_empty());
         // 到点锁屏
-        let out = e.step(t0 + Duration::from_secs(25), &SenseEvent::Tick, &c);
+        let out = e.step(t0 + Duration::from_secs(11), &SenseEvent::Tick, &c);
         assert_eq!(e.presence(), Presence::Locked);
         assert!(out.contains(&SenseEffect::Lock));
     }
@@ -584,10 +645,10 @@ mod tests {
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::Face(hit(true)), &c);
         e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
-        e.step(t0 + Duration::from_secs(9), &SenseEvent::NoFace, &c);
+        e.step(t0 + Duration::from_secs(4), &SenseEvent::NoFace, &c);
         assert_eq!(e.presence(), Presence::Countdown);
         let out = e.step(
-            t0 + Duration::from_secs(10),
+            t0 + Duration::from_secs(5),
             &SenseEvent::Face(hit(true)),
             &c,
         );
@@ -608,12 +669,12 @@ mod tests {
             &SenseEvent::Face(hit(true)),
             &c,
         );
-        assert!(!out.contains(&SenseEffect::UnlockHint));
+        assert!(!out.contains(&SenseEffect::Unlock));
         assert_eq!(e.presence(), Presence::Stranger);
     }
 
     #[test]
-    fn manual_lock_then_authorized_face_emits_unlock_hint() {
+    fn manual_lock_then_authorized_face_emits_unlock_after_hold() {
         let mut e = SenseEngine::new(Instant::now());
         let c = cfg(10);
         let t0 = Instant::now();
@@ -624,7 +685,14 @@ mod tests {
             &SenseEvent::Face(hit(true)),
             &c,
         );
-        assert!(out.contains(&SenseEffect::UnlockHint));
+        assert!(!out.contains(&SenseEffect::Unlock));
+        let out = e.step(
+            t0 + Duration::from_secs(4),
+            &SenseEvent::Face(hit(true)),
+            &c,
+        );
+        assert!(out.contains(&SenseEffect::Unlock));
+        assert_eq!(e.presence(), Presence::Present);
     }
 
     #[test]
@@ -639,7 +707,69 @@ mod tests {
             &SenseEvent::Face(hit(true)),
             &c,
         );
-        assert!(!out.contains(&SenseEffect::UnlockHint));
+        assert!(!out.contains(&SenseEffect::Unlock));
+    }
+
+    #[test]
+    fn presence_only_face_never_unlocks() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(10);
+        let t0 = Instant::now();
+        e.step(t0, &SenseEvent::ManualLock, &c);
+        let hit = FaceHit {
+            name: "未录入人脸".into(),
+            similarity: 0.0,
+            authorized: true,
+            enrolled: false,
+            verified: false,
+        };
+        e.step(
+            t0 + Duration::from_secs(3),
+            &SenseEvent::Face(hit.clone()),
+            &c,
+        );
+        let out = e.step(
+            t0 + Duration::from_secs(8),
+            &SenseEvent::Face(hit),
+            &c,
+        );
+        assert!(!out.contains(&SenseEffect::Unlock));
+        assert_eq!(e.presence(), Presence::Locked);
+    }
+
+    #[test]
+    fn camera_lost_cancels_countdown_without_locking() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(5);
+        let t0 = Instant::now();
+        e.step(t0, &SenseEvent::Face(hit(true)), &c);
+        e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
+        e.step(t0 + Duration::from_secs(4), &SenseEvent::NoFace, &c);
+        assert_eq!(e.presence(), Presence::Countdown);
+        let out = e.step(t0 + Duration::from_secs(5), &SenseEvent::CameraLost, &c);
+        assert_eq!(e.presence(), Presence::Unknown);
+        assert!(out.contains(&SenseEffect::CancelCountdown));
+        assert!(!out.contains(&SenseEffect::Lock));
+        // 后续 Tick 不能因为旧倒计时继续锁屏。
+        let out = e.step(t0 + Duration::from_secs(30), &SenseEvent::Tick, &c);
+        assert!(!out.contains(&SenseEffect::Lock));
+    }
+
+    #[test]
+    fn presence_only_hit_does_not_overwrite_verified_identity() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(10);
+        let t0 = Instant::now();
+        e.step(t0, &SenseEvent::Face(hit(true)), &c);
+        let mut presence = hit(true);
+        presence.name = "待验证人脸".into();
+        presence.similarity = 0.0;
+        presence.enrolled = false;
+        presence.verified = false;
+        e.step(t0 + Duration::from_secs(1), &SenseEvent::Face(presence), &c);
+        let face = e.status(t0 + Duration::from_secs(1)).face.expect("face");
+        assert_eq!(face.name, "张 Z");
+        assert!(face.verified);
     }
 
     #[test]
@@ -649,9 +779,9 @@ mod tests {
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::Face(hit(true)), &c);
         e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
-        e.step(t0 + Duration::from_secs(9), &SenseEvent::NoFace, &c);
+        e.step(t0 + Duration::from_secs(4), &SenseEvent::NoFace, &c);
         assert_eq!(e.presence(), Presence::Countdown);
-        let out = e.step(t0 + Duration::from_secs(10), &SenseEvent::InputActivity, &c);
+        let out = e.step(t0 + Duration::from_secs(5), &SenseEvent::InputActivity, &c);
         assert!(out.contains(&SenseEffect::CancelCountdown));
     }
 
@@ -666,17 +796,17 @@ mod tests {
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::Face(hit(true)), &c);
         e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
-        e.step(t0 + Duration::from_secs(9), &SenseEvent::NoFace, &c);
+        e.step(t0 + Duration::from_secs(3), &SenseEvent::NoFace, &c);
         assert_eq!(e.presence(), Presence::Countdown);
 
         // 倒计时到点：进入二次确认，不立即锁。
-        let out = e.step(t0 + Duration::from_secs(15), &SenseEvent::Tick, &c);
+        let out = e.step(t0 + Duration::from_secs(6), &SenseEvent::Tick, &c);
         assert_eq!(e.presence(), Presence::Countdown);
         assert!(!out.contains(&SenseEffect::Lock));
 
         // 宽限期内回来：取消，不锁。
         let out = e.step(
-            t0 + Duration::from_secs(16),
+            t0 + Duration::from_secs(7),
             &SenseEvent::Face(hit(true)),
             &c,
         );
@@ -694,11 +824,11 @@ mod tests {
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::Face(hit(true)), &c);
         e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
-        e.step(t0 + Duration::from_secs(9), &SenseEvent::NoFace, &c);
+        e.step(t0 + Duration::from_secs(3), &SenseEvent::NoFace, &c);
         assert_eq!(e.presence(), Presence::Countdown);
-        e.step(t0 + Duration::from_secs(15), &SenseEvent::Tick, &c);
+        e.step(t0 + Duration::from_secs(6), &SenseEvent::Tick, &c);
         assert_eq!(e.presence(), Presence::Countdown);
-        let out = e.step(t0 + Duration::from_secs(18), &SenseEvent::Tick, &c);
+        let out = e.step(t0 + Duration::from_secs(8), &SenseEvent::Tick, &c);
         assert_eq!(e.presence(), Presence::Locked);
         assert!(out.contains(&SenseEffect::Lock));
     }
@@ -712,9 +842,29 @@ mod tests {
         let t0 = Instant::now();
         e.step(t0, &SenseEvent::Face(hit(true)), &c);
         e.step(t0 + Duration::from_secs(1), &SenseEvent::NoFace, &c);
-        e.step(t0 + Duration::from_secs(9), &SenseEvent::NoFace, &c);
-        let out = e.step(t0 + Duration::from_secs(15), &SenseEvent::Tick, &c);
+        e.step(t0 + Duration::from_secs(4), &SenseEvent::NoFace, &c);
+        let out = e.step(t0 + Duration::from_secs(6), &SenseEvent::Tick, &c);
         assert_eq!(e.presence(), Presence::Locked);
         assert!(out.contains(&SenseEffect::Lock));
+    }
+
+    #[test]
+    fn repeated_verification_failures_lock_immediately() {
+        let mut e = SenseEngine::new(Instant::now());
+        let c = cfg(10);
+        let t0 = Instant::now();
+        e.step(t0, &SenseEvent::Face(hit(true)), &c);
+        assert_eq!(e.presence(), Presence::Present);
+        let out = e.step(
+            t0 + Duration::from_secs(180),
+            &SenseEvent::VerificationFailed(5),
+            &c,
+        );
+        assert_eq!(e.presence(), Presence::Locked);
+        assert!(out.contains(&SenseEffect::Lock));
+        assert!(out.iter().any(|effect| matches!(
+            effect,
+            SenseEffect::Log(text) if text.contains("5 次")
+        )));
     }
 }

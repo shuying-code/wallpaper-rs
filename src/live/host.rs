@@ -1,7 +1,8 @@
 //! Hidden WebView2 host process and the small JSON-Lines protocol it shares
 //! with the main wallpaper-rs process.
 
-use super::{BridgeEvent, ChannelCatalog};
+use super::guide::{self, EpgProgram};
+use super::{overlay, transition, BridgeEvent, ChannelCatalog, OverlayState};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -13,6 +14,11 @@ pub(crate) enum HostEvent {
     Ready,
     Bridge(BridgeEvent),
     Official { fullscreen: bool },
+    SelectChannel(String),
+    Quality(String),
+    QualityFailed(String),
+    Fullscreen(bool),
+    ExitRequested,
     Error(String),
     Closed,
 }
@@ -21,6 +27,10 @@ pub(crate) enum HostEvent {
 pub(crate) enum HostCommand {
     Native,
     Official { fullscreen: bool },
+    LoadChannel(String),
+    ApplyQuality(String),
+    Overlay(OverlayState),
+    TransitionDone,
     Fullscreen,
     Windowed,
     Volume(f64),
@@ -102,6 +112,16 @@ impl LiveHost {
             HostCommand::Official { fullscreen } => {
                 serde_json::json!({ "cmd": "official", "fullscreen": fullscreen })
             }
+            HostCommand::LoadChannel(pid) => {
+                serde_json::json!({ "cmd": "load_channel", "pid": pid })
+            }
+            HostCommand::ApplyQuality(definition) => {
+                serde_json::json!({ "cmd": "quality", "definition": definition })
+            }
+            HostCommand::Overlay(state) => {
+                serde_json::json!({ "cmd": "overlay", "state": state })
+            }
+            HostCommand::TransitionDone => serde_json::json!({ "cmd": "transition_done" }),
             HostCommand::Fullscreen => serde_json::json!({ "cmd": "fullscreen" }),
             HostCommand::Windowed => serde_json::json!({ "cmd": "windowed" }),
             HostCommand::Volume(volume) => {
@@ -163,6 +183,32 @@ fn parse_host_line(line: &str) -> Option<HostEvent> {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true),
         }),
+        "host_channel" => Some(HostEvent::SelectChannel(
+            value
+                .get("pid")
+                .and_then(serde_json::Value::as_str)?
+                .to_string(),
+        )),
+        "host_quality" => Some(HostEvent::Quality(
+            value
+                .get("definition")
+                .and_then(serde_json::Value::as_str)?
+                .to_string(),
+        )),
+        "host_quality_error" => Some(HostEvent::QualityFailed(
+            value
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("当前频道暂不支持切换清晰度")
+                .to_string(),
+        )),
+        "host_fullscreen" => Some(HostEvent::Fullscreen(
+            value
+                .get("fullscreen")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        )),
+        "host_exit" => Some(HostEvent::ExitRequested),
         "host_error" => Some(HostEvent::Error(
             value
                 .get("message")
@@ -192,27 +238,67 @@ pub(crate) fn run_helper_cli(_pid: &str) -> i32 {
 #[cfg(windows)]
 mod windows_impl {
     use super::*;
-    use std::collections::VecDeque;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
-    use tao::dpi::{LogicalSize, PhysicalSize};
+    use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
-    use tao::window::{Fullscreen, WindowBuilder};
-    use wry::WebViewBuilder;
+    #[cfg(windows)]
+    use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+    use tao::window::{Fullscreen, Window, WindowBuilder};
+    use wry::{WebView, WebViewBuilder};
 
     const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
+    const QUALITY_TIMEOUT: Duration = Duration::from_secs(12);
     const POLL_INTERVAL: Duration = Duration::from_millis(40);
+    const OVERLAY_HIDE_DELAY: Duration = Duration::from_secs(5);
+    const TRANSITION_TIMEOUT: Duration = Duration::from_secs(20);
+    const TRANSITION_NATIVE_SETTLE: Duration = Duration::from_millis(450);
+    const TRANSITION_RAISE_INTERVAL: Duration = Duration::from_millis(350);
 
     #[derive(Debug, Clone)]
     enum HelperCommand {
         Native,
         Official { fullscreen: bool },
+        LoadChannel(String),
+        Quality(String),
+        Overlay(OverlayState),
+        TransitionDone,
         Fullscreen,
         Windowed,
         Volume(f64),
         Mute(bool),
         Stop,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum HostControl {
+        Escape,
+        Exit,
+    }
+
+    #[derive(Default)]
+    struct TransitionState {
+        active: bool,
+        done: bool,
+        started_at: Option<Instant>,
+        done_at: Option<Instant>,
+        last_raised_at: Option<Instant>,
+    }
+
+    struct EpgResult {
+        generation: u64,
+        pid: String,
+        result: Result<Vec<EpgProgram>, String>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct ScreenBounds {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
     }
 
     pub(crate) fn run_helper_cli(pid: &str) -> i32 {
@@ -258,6 +344,26 @@ mod windows_impl {
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(true),
                     }),
+                    Some("load_channel") => Some(HelperCommand::LoadChannel(
+                        value
+                            .get("pid")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    )),
+                    Some("quality") => Some(HelperCommand::Quality(
+                        value
+                            .get("definition")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    )),
+                    Some("overlay") => serde_json::from_value::<OverlayState>(
+                        value.get("state").cloned().unwrap_or_default(),
+                    )
+                    .ok()
+                    .map(HelperCommand::Overlay),
+                    Some("transition_done") => Some(HelperCommand::TransitionDone),
                     Some("fullscreen") => Some(HelperCommand::Fullscreen),
                     Some("windowed") => Some(HelperCommand::Windowed),
                     Some("volume") => Some(HelperCommand::Volume(
@@ -291,13 +397,107 @@ mod windows_impl {
             .build(&event_loop)
             .map_err(|error| format!("创建直播窗口失败：{error}"))?;
 
+        let overlay_html = overlay::build_html(&catalog, Some(pid))?;
+        let overlay_window = WindowBuilder::new()
+            .with_title("Wallpaper Studio · 直播控制")
+            .with_inner_size(LogicalSize::new(470.0, 720.0))
+            .with_visible(false)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_skip_taskbar(true)
+            .build(&event_loop)
+            .map_err(|error| format!("创建直播控制面板失败：{error}"))?;
+        overlay_window.set_visible(false);
+        let overlay_window_id = overlay_window.id();
+
+        let screen = primary_screen_bounds(&event_loop);
+        let transition_window = WindowBuilder::new()
+            .with_title("Wallpaper Studio · 正在切换频道")
+            .with_inner_size(PhysicalSize::new(screen.width, screen.height))
+            .with_position(PhysicalPosition::new(screen.x, screen.y))
+            .with_visible(false)
+            .with_focused(false)
+            .with_focusable(false)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_skip_taskbar(true)
+            .build(&event_loop)
+            .map_err(|error| format!("创建切台过渡窗口失败：{error}"))?;
+        transition_window.set_visible(false);
+
         let bridge_events = Arc::new(Mutex::new(VecDeque::<String>::new()));
         let handler_events = Arc::clone(&bridge_events);
+        let control_events = Arc::new(Mutex::new(VecDeque::<HostControl>::new()));
+        let handler_controls = Arc::clone(&control_events);
         let ipc = move |request: wry::http::Request<String>| {
             let raw = request.body();
-            if raw.len() <= 64 * 1024 && BridgeEvent::from_ipc(raw).is_ok() {
+            if raw.len() > 64 * 1024 {
+                return;
+            }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
+                let control = match value
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                {
+                    "host_escape" => Some(HostControl::Escape),
+                    "host_exit" => Some(HostControl::Exit),
+                    _ => None,
+                };
+                if let Some(control) = control {
+                    if let Ok(mut events) = handler_controls.lock() {
+                        if events.len() < 32 {
+                            events.push_back(control);
+                        }
+                    }
+                    return;
+                }
+            }
+            if BridgeEvent::from_ipc(raw).is_ok() {
                 if let Ok(mut events) = handler_events.lock() {
                     if events.len() < 128 {
+                        events.push_back(raw.clone());
+                    }
+                }
+            }
+        };
+
+        let transition_controls = Arc::clone(&control_events);
+        let transition_ipc = move |request: wry::http::Request<String>| {
+            let raw = request.body();
+            if raw.len() > 64 * 1024 {
+                return;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+                return;
+            };
+            let control = match value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+            {
+                "host_escape" => Some(HostControl::Escape),
+                "host_exit" => Some(HostControl::Exit),
+                _ => None,
+            };
+            if let Some(control) = control {
+                if let Ok(mut events) = transition_controls.lock() {
+                    if events.len() < 32 {
+                        events.push_back(control);
+                    }
+                }
+            }
+        };
+
+        let overlay_events = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        let handler_overlay = Arc::clone(&overlay_events);
+        let overlay_ipc = move |request: wry::http::Request<String>| {
+            let raw = request.body();
+            if raw.len() <= 64 * 1024 {
+                if let Ok(mut events) = handler_overlay.lock() {
+                    if events.len() < 64 {
                         events.push_back(raw.clone());
                     }
                 }
@@ -316,17 +516,52 @@ mod windows_impl {
             .with_ipc_handler(ipc)
             .build(&window)
             .map_err(|error| format!("创建 WebView2 失败：{error}"))?;
+        let overlay_webview = WebViewBuilder::new()
+            .with_html(overlay_html)
+            .with_ipc_handler(overlay_ipc)
+            .build(&overlay_window)
+            .map_err(|error| format!("创建直播控制面板 WebView2 失败：{error}"))?;
+        let transition_webview = WebViewBuilder::new()
+            .with_html(transition::build_html())
+            .with_ipc_handler(transition_ipc)
+            .build(&transition_window)
+            .map_err(|error| format!("创建切台过渡页面失败：{error}"))?;
 
         emit(&serde_json::json!({ "type": "host_ready" }));
         let mut got_info = false;
         let mut official = false;
-        let deadline = Instant::now() + AUTH_TIMEOUT;
+        let mut deadline = Instant::now() + AUTH_TIMEOUT;
+        let mut quality_deadline: Option<Instant> = None;
         let mut exiting = false;
+        let mut overlay_state = OverlayState::default();
+        let mut overlay_visible = false;
+        let mut overlay_hide_at: Option<Instant> = None;
+        let mut last_cursor: Option<(i32, i32)> = None;
+        let mut last_overlay_bounds: Option<ScreenRect> = None;
+        let mut transition = TransitionState::default();
+        let mut official_info_seen = false;
+        let mut official_ready = false;
+        let mut epg_cache: HashMap<String, (String, Vec<EpgProgram>)> = HashMap::new();
+        let (epg_tx, epg_rx) = mpsc::channel::<EpgResult>();
+        let mut guide_generation = 0u64;
+        let mut guide_request_pid: Option<String> = None;
+        let screen_scale = event_loop
+            .primary_monitor()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(1.0);
 
         event_loop.run(move |event, _, control_flow| {
             *control_flow = ControlFlow::WaitUntil(Instant::now() + POLL_INTERVAL);
 
-            if !got_info && Instant::now() >= deadline {
+            if quality_deadline.is_some_and(|limit| Instant::now() >= limit) {
+                quality_deadline = None;
+                got_info = true;
+                emit(&serde_json::json!({
+                    "type": "host_quality_error",
+                    "message": "清晰度请求超时，已保留当前画面",
+                }));
+            }
+            if !got_info && quality_deadline.is_none() && Instant::now() >= deadline {
                 emit(&serde_json::json!({
                     "type": "host_error",
                     "message": "官方页面在 60 秒内未返回可用直播流",
@@ -351,9 +586,149 @@ mod windows_impl {
                     .unwrap_or_default();
                 if kind == "live_info" {
                     got_info = true;
+                    quality_deadline = None;
+                    official_info_seen = true;
+                    official_ready = false;
                     pause_official(&webview);
                 }
+                if official_info_seen && kind == "playing" {
+                    official_ready = true;
+                }
+                if official_info_seen && kind == "video_size" {
+                    let width = value
+                        .get("width")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    let height = value
+                        .get("height")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    if width > 0 && height > 0 {
+                        official_ready = true;
+                    }
+                }
                 emit(&serde_json::json!({ "type": "bridge", "payload": value }));
+            }
+
+            let mut pending_controls = Vec::new();
+            if let Ok(mut events) = control_events.lock() {
+                while let Some(control) = events.pop_front() {
+                    pending_controls.push(control);
+                }
+            }
+            for control in pending_controls {
+                match control {
+                    HostControl::Escape => {
+                        if !exiting {
+                            exiting = true;
+                            emit(&serde_json::json!({ "type": "host_exit" }));
+                        }
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    HostControl::Exit => {
+                        if !exiting {
+                            exiting = true;
+                            emit(&serde_json::json!({ "type": "host_exit" }));
+                        }
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                }
+            }
+
+            let mut pending_overlay = Vec::new();
+            if let Ok(mut events) = overlay_events.lock() {
+                while let Some(raw) = events.pop_front() {
+                    pending_overlay.push(raw);
+                }
+            }
+            for raw in pending_overlay {
+                let Some(message) = overlay::OverlayMessage::parse(&raw) else {
+                    continue;
+                };
+                match message {
+                    overlay::OverlayMessage::SelectChannel(target_pid) => {
+                        if let Some(channel) = catalog.find_pid(&target_pid) {
+                            show_transition(
+                                &transition_window,
+                                &transition_webview,
+                                &channel.name,
+                                screen,
+                                &mut transition,
+                            );
+                        }
+                        official_info_seen = false;
+                        official_ready = false;
+                        hide_overlay(
+                            &overlay_window,
+                            &mut overlay_visible,
+                            &mut overlay_hide_at,
+                        );
+                        emit(&serde_json::json!({
+                            "type": "host_channel",
+                            "pid": target_pid,
+                        }));
+                    }
+                    overlay::OverlayMessage::Quality(definition) => {
+                        emit(&serde_json::json!({
+                            "type": "host_quality",
+                            "definition": definition,
+                        }));
+                    }
+                    overlay::OverlayMessage::Windowed => {
+                        if official {
+                            show_official(&window, &webview, false);
+                            emit(&serde_json::json!({
+                                "type": "host_official",
+                                "fullscreen": false,
+                            }));
+                        } else {
+                            emit(&serde_json::json!({
+                                "type": "host_fullscreen",
+                                "fullscreen": false,
+                            }));
+                        }
+                    }
+                    overlay::OverlayMessage::Fullscreen => {
+                        if official {
+                            show_official(&window, &webview, true);
+                            emit(&serde_json::json!({
+                                "type": "host_official",
+                                "fullscreen": true,
+                            }));
+                        } else {
+                            emit(&serde_json::json!({
+                                "type": "host_fullscreen",
+                                "fullscreen": true,
+                            }));
+                        }
+                    }
+                    overlay::OverlayMessage::Exit => {
+                        if !exiting {
+                            exiting = true;
+                            emit(&serde_json::json!({ "type": "host_exit" }));
+                        }
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    overlay::OverlayMessage::Escape => {
+                        if !exiting {
+                            exiting = true;
+                            emit(&serde_json::json!({ "type": "host_exit" }));
+                        }
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    overlay::OverlayMessage::Close => {
+                        hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
+                    }
+                    overlay::OverlayMessage::Activity => {
+                        if overlay_visible {
+                            overlay_hide_at = Some(Instant::now() + OVERLAY_HIDE_DELAY);
+                        }
+                    }
+                }
             }
 
             match event {
@@ -373,19 +748,127 @@ mod windows_impl {
                             "fullscreen": want,
                         }));
                     }
-                    HelperCommand::Fullscreen if official => {
-                        show_official(&window, &webview, true);
-                        emit(&serde_json::json!({
-                            "type": "host_official",
-                            "fullscreen": true,
-                        }));
+                    HelperCommand::LoadChannel(target_pid) => {
+                        if let Some(channel) = catalog.find_pid(&target_pid) {
+                            show_transition(
+                                &transition_window,
+                                &transition_webview,
+                                &channel.name,
+                                screen,
+                                &mut transition,
+                            );
+                            official_info_seen = false;
+                            official_ready = false;
+                            match channel.page_url() {
+                                Ok(target_url) => {
+                                    if let Ok(mut events) = bridge_events.lock() {
+                                        events.clear();
+                                    }
+                                    pause_official(&webview);
+                                    if let Err(error) = webview.load_url(&target_url) {
+                                        emit(&serde_json::json!({
+                                            "type": "host_error",
+                                            "message": format!("切换频道页面失败：{error}"),
+                                        }));
+                                    } else {
+                                        got_info = false;
+                                        quality_deadline = None;
+                                        deadline = Instant::now() + AUTH_TIMEOUT;
+                                    }
+                                }
+                                Err(error) => emit(&serde_json::json!({
+                                    "type": "host_error",
+                                    "message": format!("生成官方页面地址失败：{error}"),
+                                })),
+                            }
+                        } else {
+                            emit(&serde_json::json!({
+                                "type": "host_error",
+                                "message": "频道不存在或目录已损坏",
+                            }));
+                        }
                     }
-                    HelperCommand::Windowed if official => {
-                        show_official(&window, &webview, false);
-                        emit(&serde_json::json!({
-                            "type": "host_official",
-                            "fullscreen": false,
-                        }));
+                    HelperCommand::Quality(definition) => {
+                        if let Ok(quoted) = serde_json::to_string(&definition) {
+                            got_info = false;
+                            quality_deadline = Some(Instant::now() + QUALITY_TIMEOUT);
+                            let script = format!(
+                                "(function(){{try{{return (window.__yspApplyLiveQuality&&\
+                                 window.__yspApplyLiveQuality({quoted}))?'ok':'unsupported';}}\
+                                 catch(_){{return 'error';}}}})();"
+                            );
+                            let callback_definition = definition.clone();
+                            if webview
+                                .evaluate_script_with_callback(&script, move |result| {
+                                    if result.contains("unsupported") || result.contains("error") {
+                                        emit(&serde_json::json!({
+                                            "type": "host_quality_error",
+                                            "message": format!(
+                                                "「{callback_definition}」清晰度请求未被官方页面接受"
+                                            ),
+                                        }));
+                                    }
+                                })
+                                .is_err()
+                            {
+                                emit(&serde_json::json!({
+                                    "type": "host_quality_error",
+                                    "message": "无法向官方页面请求清晰度",
+                                }));
+                            }
+                        } else {
+                            emit(&serde_json::json!({
+                                "type": "host_quality_error",
+                                "message": "清晰度参数无效",
+                            }));
+                        }
+                    }
+                    HelperCommand::TransitionDone => {
+                        transition.done = true;
+                        transition.done_at = Some(Instant::now());
+                    }
+                    HelperCommand::Overlay(state) => {
+                        let channel_changed = overlay_state.channel != state.channel;
+                        overlay_state = state;
+                        sync_overlay(&overlay_webview, &overlay_state);
+                        if channel_changed {
+                            request_guide(
+                                &overlay_webview,
+                                &overlay_state,
+                                &mut epg_cache,
+                                &epg_tx,
+                                &mut guide_generation,
+                                &mut guide_request_pid,
+                            );
+                        }
+                    }
+                    HelperCommand::Fullscreen => {
+                        if official {
+                            show_official(&window, &webview, true);
+                            emit(&serde_json::json!({
+                                "type": "host_official",
+                                "fullscreen": true,
+                            }));
+                        } else {
+                            emit(&serde_json::json!({
+                                "type": "host_fullscreen",
+                                "fullscreen": true,
+                            }));
+                        }
+                    }
+                    HelperCommand::Windowed => {
+                        if official {
+                            show_official(&window, &webview, false);
+                            emit(&serde_json::json!({
+                                "type": "host_official",
+                                "fullscreen": false,
+                            }));
+                        } else {
+                            emit(&serde_json::json!({
+                                "type": "host_fullscreen",
+                                "fullscreen": false,
+                            }));
+                        }
                     }
                     HelperCommand::Volume(volume) => {
                         let volume = volume.clamp(0.0, 100.0) / 100.0;
@@ -407,12 +890,20 @@ mod windows_impl {
                         exiting = true;
                         *control_flow = ControlFlow::Exit;
                     }
-                    _ => {}
                 },
                 Event::WindowEvent {
+                    window_id,
                     event: WindowEvent::CloseRequested,
                     ..
                 } => {
+                    if window_id == overlay_window_id {
+                        hide_overlay(
+                            &overlay_window,
+                            &mut overlay_visible,
+                            &mut overlay_hide_at,
+                        );
+                        return;
+                    }
                     if !exiting {
                         exiting = true;
                         emit(&serde_json::json!({ "type": "host_closed" }));
@@ -420,6 +911,122 @@ mod windows_impl {
                     *control_flow = ControlFlow::Exit;
                 }
                 _ => {}
+            }
+
+            while let Ok(result) = epg_rx.try_recv() {
+                if result.generation != guide_generation {
+                    continue;
+                }
+                if overlay_state.channel.as_deref() != Some(result.pid.as_str()) {
+                    guide_request_pid = None;
+                    continue;
+                }
+                guide_request_pid = None;
+                match result.result {
+                    Ok(programs) => {
+                        let status = if programs.is_empty() { "empty" } else { "ready" };
+                        epg_cache.insert(
+                            result.pid.clone(),
+                            (guide::today_key(), programs.clone()),
+                        );
+                        set_guide(&overlay_webview, &result.pid, &programs, status, "");
+                    }
+                    Err(error) => {
+                        set_guide(&overlay_webview, &result.pid, &[], "error", &error);
+                    }
+                }
+            }
+
+            if transition.active {
+                let should_raise = transition
+                    .last_raised_at
+                    .is_none_or(|raised| raised.elapsed() >= TRANSITION_RAISE_INTERVAL);
+                if should_raise {
+                    raise_topmost(&transition_window);
+                    transition.last_raised_at = Some(Instant::now());
+                }
+                let native_settled = transition.done
+                    && !official
+                    && transition
+                        .done_at
+                        .is_some_and(|done| done.elapsed() >= TRANSITION_NATIVE_SETTLE);
+                let official_settled = transition.done && official && official_ready;
+                let timed_out = transition
+                    .started_at
+                    .is_some_and(|started| started.elapsed() >= TRANSITION_TIMEOUT);
+                if native_settled || official_settled || timed_out {
+                    hide_transition(&transition_window, &mut transition);
+                }
+            }
+
+            let playback_bounds = match overlay_state.mode.as_deref() {
+                Some("native") => overlay_state
+                    .player_pid
+                    .and_then(|pid| process_window_rect(pid, screen_scale)),
+                Some("official") => {
+                    if official && window.is_visible() {
+                        window_rect(&window)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let foreground_ok = foreground_pid().is_some_and(|pid| {
+                pid == std::process::id() || Some(pid) == overlay_state.player_pid
+            });
+            let cursor = cursor_position();
+            let cursor_moved = cursor.is_some() && cursor != last_cursor;
+            last_cursor = cursor;
+
+            let overlay_rect = window_rect(&overlay_window);
+            let cursor_on_overlay = cursor
+                .zip(overlay_rect)
+                .is_some_and(|((x, y), rect)| rect.contains(x, y));
+
+            if let Some(bounds) = playback_bounds {
+                let cursor_on_video = cursor.is_some_and(|(x, y)| bounds.contains(x, y));
+                let should_show = foreground_ok
+                    && !transition.active
+                    && cursor_moved
+                    && (cursor_on_video || cursor_on_overlay);
+                if should_show {
+                    layout_overlay(&overlay_window, bounds);
+                    if !overlay_visible {
+                        overlay_window.set_visible(true);
+                        overlay_visible = true;
+                        sync_overlay(&overlay_webview, &overlay_state);
+                        request_guide(
+                            &overlay_webview,
+                            &overlay_state,
+                            &mut epg_cache,
+                            &epg_tx,
+                            &mut guide_generation,
+                            &mut guide_request_pid,
+                        );
+                    }
+                    overlay_hide_at = Some(Instant::now() + OVERLAY_HIDE_DELAY);
+                    last_overlay_bounds = Some(bounds);
+                } else if overlay_visible && last_overlay_bounds != Some(bounds) {
+                    layout_overlay(&overlay_window, bounds);
+                    last_overlay_bounds = Some(bounds);
+                }
+            }
+
+            if overlay_visible {
+                let expired = overlay_hide_at.is_some_and(|limit| Instant::now() >= limit);
+                if !foreground_ok
+                    || expired
+                    || playback_bounds.is_none()
+                    || transition.active
+                {
+                    hide_overlay(
+                        &overlay_window,
+                        &mut overlay_visible,
+                        &mut overlay_hide_at,
+                    );
+                    last_overlay_bounds = None;
+                }
             }
         });
     }
@@ -453,6 +1060,323 @@ mod windows_impl {
                       window.__yspUseOfficialPlayer&&window.__yspUseOfficialPlayer();\
                       window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();";
         let _ = webview.evaluate_script(script);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct ScreenRect {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        scale: f64,
+    }
+
+    impl ScreenRect {
+        fn contains(self, x: i32, y: i32) -> bool {
+            x >= self.x
+                && y >= self.y
+                && x < self.x + self.width as i32
+                && y < self.y + self.height as i32
+        }
+    }
+
+    fn window_rect(window: &Window) -> Option<ScreenRect> {
+        let position = window.outer_position().ok()?;
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return None;
+        }
+        Some(ScreenRect {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+            scale: window.scale_factor(),
+        })
+    }
+
+    fn primary_screen_bounds(
+        event_loop: &tao::event_loop::EventLoop<HelperCommand>,
+    ) -> ScreenBounds {
+        if let Some(monitor) = event_loop.primary_monitor() {
+            let position = monitor.position();
+            let size = monitor.size();
+            if size.width > 0 && size.height > 0 {
+                return ScreenBounds {
+                    x: position.x,
+                    y: position.y,
+                    width: size.width,
+                    height: size.height,
+                };
+            }
+        }
+        ScreenBounds {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+        }
+    }
+
+    fn show_transition(
+        window: &Window,
+        webview: &WebView,
+        channel_name: &str,
+        screen: ScreenBounds,
+        state: &mut TransitionState,
+    ) {
+        window.set_outer_position(PhysicalPosition::new(screen.x, screen.y));
+        window.set_inner_size(PhysicalSize::new(screen.width.max(1), screen.height.max(1)));
+        window.set_always_on_top(true);
+        let script = transition::channel_script(channel_name);
+        let _ = webview.evaluate_script(&script);
+        window.set_visible(true);
+        raise_topmost(window);
+        let now = Instant::now();
+        state.active = true;
+        state.done = false;
+        state.started_at = Some(now);
+        state.done_at = None;
+        state.last_raised_at = Some(now);
+    }
+
+    fn hide_transition(window: &Window, state: &mut TransitionState) {
+        if !state.active {
+            return;
+        }
+        window.set_visible(false);
+        *state = TransitionState::default();
+    }
+
+    fn set_guide(
+        webview: &WebView,
+        pid: &str,
+        programs: &[EpgProgram],
+        status: &str,
+        message: &str,
+    ) {
+        if let Ok(script) = overlay::guide_script(pid, programs, status, message) {
+            let _ = webview.evaluate_script(&script);
+        }
+    }
+
+    fn request_guide(
+        webview: &WebView,
+        state: &OverlayState,
+        cache: &mut HashMap<String, (String, Vec<EpgProgram>)>,
+        tx: &mpsc::Sender<EpgResult>,
+        generation: &mut u64,
+        pending: &mut Option<String>,
+    ) {
+        let Some(pid) = state
+            .channel
+            .as_deref()
+            .filter(|pid| !pid.is_empty())
+            .map(str::to_string)
+        else {
+            set_guide(webview, "", &[], "idle", "");
+            *pending = None;
+            return;
+        };
+
+        let date = guide::today_key();
+        if let Some((cached_date, programs)) = cache.get(&pid) {
+            if cached_date == &date {
+                let status = if programs.is_empty() {
+                    "empty"
+                } else {
+                    "ready"
+                };
+                set_guide(webview, &pid, programs, status, "");
+                return;
+            }
+        }
+        if pending.as_deref() == Some(pid.as_str()) {
+            return;
+        }
+
+        *generation = generation.wrapping_add(1);
+        let request_generation = *generation;
+        *pending = Some(pid.clone());
+        set_guide(webview, &pid, &[], "loading", "");
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let result = guide::fetch_today(&pid);
+            let _ = tx.send(EpgResult {
+                generation: request_generation,
+                pid,
+                result,
+            });
+        });
+    }
+
+    fn layout_overlay(window: &Window, bounds: ScreenRect) {
+        let scale = bounds.scale.max(1.0);
+        let margin = (12.0 * scale) as u32;
+        let max_width = bounds.width.saturating_sub(margin * 2).max(280);
+        let width = ((470.0 * scale) as u32)
+            .min(max_width)
+            .max((280u32).min(bounds.width))
+            .min(bounds.width);
+        let height = bounds
+            .height
+            .saturating_sub(margin * 2)
+            .max((240u32).min(bounds.height))
+            .min(bounds.height);
+        window.set_outer_position(PhysicalPosition::new(
+            bounds.x + margin as i32,
+            bounds.y + margin as i32,
+        ));
+        window.set_inner_size(PhysicalSize::new(width, height));
+        raise_topmost(window);
+    }
+
+    fn hide_overlay(window: &Window, visible: &mut bool, hide_at: &mut Option<Instant>) {
+        if *visible {
+            window.set_visible(false);
+            *visible = false;
+        }
+        *hide_at = None;
+    }
+
+    fn sync_overlay(webview: &WebView, state: &OverlayState) {
+        if let Ok(script) = overlay::state_script(state) {
+            let _ = webview.evaluate_script(&script);
+        }
+    }
+
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    type Hwnd = isize;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetForegroundWindow() -> *mut std::ffi::c_void;
+        fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process_id: *mut u32) -> u32;
+        fn GetWindowRect(window: *mut std::ffi::c_void, rect: *mut Rect) -> i32;
+        fn IsWindowVisible(window: Hwnd) -> i32;
+        fn EnumWindows(
+            callback: Option<unsafe extern "system" fn(Hwnd, isize) -> i32>,
+            lparam: isize,
+        ) -> i32;
+        fn SetWindowPos(
+            window: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    fn cursor_position() -> Option<(i32, i32)> {
+        let mut point = Point { x: 0, y: 0 };
+        (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+    }
+
+    fn foreground_pid() -> Option<u32> {
+        let window = unsafe { GetForegroundWindow() };
+        if window.is_null() {
+            return None;
+        }
+        let mut process_id = 0u32;
+        unsafe { GetWindowThreadProcessId(window, &mut process_id) };
+        (process_id != 0).then_some(process_id)
+    }
+
+    fn process_window_rect(process_id: u32, scale: f64) -> Option<ScreenRect> {
+        struct Search {
+            process_id: u32,
+            window: Hwnd,
+            area: i64,
+        }
+
+        unsafe extern "system" fn callback(window: Hwnd, lparam: isize) -> i32 {
+            let search = &mut *(lparam as *mut Search);
+            let mut owner = 0u32;
+            GetWindowThreadProcessId(window as *mut std::ffi::c_void, &mut owner);
+            if owner != search.process_id || IsWindowVisible(window) == 0 {
+                return 1;
+            }
+            let mut rect = Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetWindowRect(window as *mut std::ffi::c_void, &mut rect) == 0 {
+                return 1;
+            }
+            let width = (rect.right - rect.left).max(0) as i64;
+            let height = (rect.bottom - rect.top).max(0) as i64;
+            let area = width * height;
+            if area > search.area {
+                search.window = window;
+                search.area = area;
+            }
+            1
+        }
+
+        let mut search = Search {
+            process_id,
+            window: 0,
+            area: 0,
+        };
+        unsafe {
+            EnumWindows(Some(callback), &mut search as *mut Search as isize);
+        }
+        if search.window == 0 {
+            return None;
+        }
+        let mut rect = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(search.window as *mut std::ffi::c_void, &mut rect) } == 0 {
+            return None;
+        }
+        Some(ScreenRect {
+            x: rect.left,
+            y: rect.top,
+            width: (rect.right - rect.left).max(0) as u32,
+            height: (rect.bottom - rect.top).max(0) as u32,
+            scale,
+        })
+    }
+
+    fn raise_topmost(window: &Window) {
+        let hwnd = window.hwnd() as *mut std::ffi::c_void;
+        const HWND_TOPMOST: isize = -1;
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOMOVE: u32 = 0x0002;
+        const SWP_SHOWWINDOW: u32 = 0x0040;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST as *mut std::ffi::c_void,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
     }
 
     fn emit(value: &serde_json::Value) {
