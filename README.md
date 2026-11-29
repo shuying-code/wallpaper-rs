@@ -30,7 +30,7 @@
 
 前往 [最新 Release](https://github.com/shuying-code/wallpaper-rs/releases/latest) 下载对应平台安装包：
 
-> 每次推送 `main` 都会自动重新构建并更新 `latest` 滚动发行包；正式版本仍使用 `v*` 标签发布。
+> 每次推送 `main` 都会自动递增补丁版本并发布新 Release（例如 `v0.14.14` → `v0.14.15`），`latest` 下载链接随之更新。
 
 | 平台 | 便携版 | 安装包 |
 |---|---|---|

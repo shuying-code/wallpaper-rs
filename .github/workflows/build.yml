@@ -22,11 +22,53 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # --------------------------------------------------------------- Version --
+  prepare-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          version="$current"
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            major="${current%%.*}"
+            minor="${current#*.}"
+            minor="${minor%%.*}"
+            latest=$(gh release list --exclude-drafts --limit 200 --json tagName \
+              --jq '.[].tagName' \
+              | sed -n "s/^v\(${major}\.${minor}\.[0-9][0-9]*\)$/\1/p" \
+              | sort -V | tail -n1)
+            base="${latest:-$current}"
+            patch="${base##*.}"
+            version="${major}.${minor}.$((patch + 1))"
+          fi
+          echo "Resolved release version: v${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
   # ---------------------------------------------------------------- Windows --
   windows:
+    needs: prepare-version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set build version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          line=$(grep -n '^version = ' Cargo.toml | head -n1 | cut -d: -f1)
+          sed -i.bak "${line}s/.*/version = \"${VERSION}\"/" Cargo.toml
+          rm -f Cargo.toml.bak
+          grep -m1 '^version = ' Cargo.toml
       - uses: dtolnay/rust-toolchain@stable
       - name: Build (release)
         run: cargo build --release
@@ -67,9 +109,20 @@ jobs:
 
   # ------------------------------------------------------------------ macOS --
   macos:
+    needs: prepare-version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set build version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          line=$(grep -n '^version = ' Cargo.toml | head -n1 | cut -d: -f1)
+          sed -i.bak "${line}s/.*/version = \"${VERSION}\"/" Cargo.toml
+          rm -f Cargo.toml.bak
+          grep -m1 '^version = ' Cargo.toml
       - uses: dtolnay/rust-toolchain@stable
       - name: Build universal (arm64 + x86_64)
         run: |
@@ -112,9 +165,20 @@ jobs:
 
   # ------------------------------------------------------------------ Linux --
   linux:
+    needs: prepare-version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set build version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          line=$(grep -n '^version = ' Cargo.toml | head -n1 | cut -d: -f1)
+          sed -i.bak "${line}s/.*/version = \"${VERSION}\"/" Cargo.toml
+          rm -f Cargo.toml.bak
+          grep -m1 '^version = ' Cargo.toml
       - name: Install Linux GUI deps
         run: |
           sudo apt-get update
@@ -169,10 +233,21 @@ jobs:
 
   # ---------------------------------------------------------------- Android --
   android:
+    needs: prepare-version
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Set build version
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          line=$(grep -n '^version = ' Cargo.toml | head -n1 | cut -d: -f1)
+          sed -i.bak "${line}s/.*/version = \"${VERSION}\"/" Cargo.toml
+          rm -f Cargo.toml.bak
+          grep -m1 '^version = ' Cargo.toml
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -223,48 +298,34 @@ jobs:
 
   # ---------------------------------------------------------------- Release --
   release:
-    needs: [ windows, macos, linux, android ]
+    needs: [ prepare-version, windows, macos, linux, android ]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        if: github.ref == 'refs/heads/main'
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
       - name: List assets
         run: ls -laR release-assets
-      - name: Publish rolling latest build
+      - name: Publish versioned main build
         if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG=latest
-          NOTES=$(cat <<EOF
-          自动构建自 main 最新提交。
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.prepare-version.outputs.version }}
+          name: v${{ needs.prepare-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: |
+            自动构建自 main 最新提交。
 
-          - Commit: \`${GITHUB_SHA}\`
-          - Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
-          EOF
-          )
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push --force origin "refs/tags/$TAG"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Latest build (main)" --latest --notes "$NOTES"
-          else
-            gh release create "$TAG" --title "Latest build (main)" --latest --notes "$NOTES"
-          fi
-          gh release upload "$TAG" release-assets/* --clobber
-          mapfile -t CURRENT_ASSETS < <(gh release view "$TAG" --json assets --jq '.assets[].name')
-          for asset in "${CURRENT_ASSETS[@]}"; do
-            if [[ ! -f "release-assets/$asset" ]]; then
-              gh release delete-asset "$TAG" "$asset" --yes
-            fi
-          done
-      - uses: softprops/action-gh-release@v2
+            - Commit: `${{ github.sha }}`
+            - Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          files: release-assets/*
+          fail_on_unmatched_files: false
+      - name: Publish tagged build
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: ${{ inputs.tag || github.ref_name }}
