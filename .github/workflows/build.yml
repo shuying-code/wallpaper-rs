@@ -257,6 +257,12 @@ jobs:
             gh release create "$TAG" --title "Latest build (main)" --latest --notes "$NOTES"
           fi
           gh release upload "$TAG" release-assets/* --clobber
+          mapfile -t CURRENT_ASSETS < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for asset in "${CURRENT_ASSETS[@]}"; do
+            if [[ ! -f "release-assets/$asset" ]]; then
+              gh release delete-asset "$TAG" "$asset" --yes
+            fi
+          done
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
