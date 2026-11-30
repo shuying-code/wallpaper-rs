@@ -20,6 +20,8 @@
 
 /// Action id: set the system lock screen image. Payload: one filesystem path.
 pub const ACTION_LOCK_SCREEN: &str = "lock-screen"; // 常量 ACTION_LOCK_SCREEN
+/// Action id: terminate an unresponsive wallpaper-rs instance. Payload: PID.
+pub const ACTION_TERMINATE_INSTANCE: &str = "terminate-instance";
 
 /// CLI switch marking this process as an elevated helper (not a normal launch).
 const HELPER_FLAG: &str = "--elevated-action"; // 常量 HELPER_FLAG
@@ -64,6 +66,17 @@ pub fn run_helper_action(action: &str, args: &[String]) -> i32 {
     // 函数 run_helper_action
     match action {
         // 分支匹配
+        ACTION_TERMINATE_INSTANCE => match args.first().and_then(|pid| pid.parse::<u32>().ok()) {
+            Some(pid) if crate::instances::terminate_instance(pid) => 0,
+            Some(pid) => {
+                eprintln!("elevated action '{action}': failed to terminate pid {pid}");
+                1
+            }
+            None => {
+                eprintln!("elevated action '{action}': missing or invalid PID");
+                2
+            }
+        },
         ACTION_LOCK_SCREEN => match args.first() {
             // 匹配分支
             Some(p) => match crate::wallpaper::set_lock_screen(std::path::Path::new(p)) {

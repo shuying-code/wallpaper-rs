@@ -13,6 +13,8 @@ const EXE_STEM: &str = "wallpaper-rs";
 const STARTUP_ATTEMPTS: usize = 10;
 const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 const SHOW_REQUEST_PREFIX: &str = "show-main-";
+const SHOW_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+const SHOW_REQUEST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[cfg(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios"))))]
 pub fn claim_single_instance(current_version: &str, show_existing: bool) -> bool {
@@ -28,6 +30,34 @@ pub fn claim_single_instance(current_version: &str, show_existing: bool) -> bool
 #[cfg(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios"))))]
 pub fn take_show_request() -> bool {
     desktop::take_show_request()
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios"))))]
+pub fn show_request_pending() -> bool {
+    desktop::show_request_pending()
+}
+
+#[cfg(not(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios")))))]
+pub fn show_request_pending() -> bool {
+    false
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios"))))]
+pub fn acknowledge_show_request() {
+    desktop::acknowledge_show_request();
+}
+
+#[cfg(not(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios")))))]
+pub fn acknowledge_show_request() {}
+
+#[cfg(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios"))))]
+pub fn terminate_instance(pid: u32) -> bool {
+    desktop::terminate_instance(pid)
+}
+
+#[cfg(not(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios")))))]
+pub fn terminate_instance(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(not(any(windows, all(unix, not(target_os = "android"), not(target_os = "ios")))))]
@@ -51,7 +81,10 @@ mod desktop {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    use super::{EXE_STEM, RETRY_DELAY, SHOW_REQUEST_PREFIX, STARTUP_ATTEMPTS};
+    use super::{
+        EXE_STEM, RETRY_DELAY, SHOW_REQUEST_POLL, SHOW_REQUEST_PREFIX, SHOW_REQUEST_TIMEOUT,
+        STARTUP_ATTEMPTS,
+    };
 
     const VERSION_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -59,6 +92,12 @@ mod desktop {
     struct RunningCopy {
         pid: u32,
         version: Option<Version>,
+    }
+
+    enum PeerOutcome {
+        Handled,
+        Retry,
+        GiveUp,
     }
 
     struct ProcessEntry {
@@ -97,8 +136,10 @@ mod desktop {
             if current_is_newer(&current, best) {
                 let survivors = terminate_copies(&copies);
                 if let Some(survivor) = best_copy(&survivors) {
-                    forward_to(survivor, show_existing);
-                    return false;
+                    match forward_or_recover(survivor, &current, show_existing) {
+                        PeerOutcome::Retry => continue,
+                        PeerOutcome::Handled | PeerOutcome::GiveUp => return false,
+                    }
                 }
                 continue;
             }
@@ -106,19 +147,25 @@ mod desktop {
             if best.version.as_ref() == Some(&current) && platform::acquire_lock() {
                 let survivors = terminate_copies(&copies);
                 if let Some(survivor) = best_copy(&survivors) {
-                    forward_to(survivor, show_existing);
-                    return false;
+                    match forward_or_recover(survivor, &current, show_existing) {
+                        PeerOutcome::Retry => continue,
+                        PeerOutcome::Handled | PeerOutcome::GiveUp => return false,
+                    }
                 }
                 return true;
             }
 
-            for copy in &copies {
-                if copy.pid != best.pid {
-                    let _ = platform::terminate(copy.pid);
+            match forward_or_recover(best, &current, show_existing) {
+                PeerOutcome::Retry => continue,
+                PeerOutcome::Handled | PeerOutcome::GiveUp => {
+                    for copy in &copies {
+                        if copy.pid != best.pid {
+                            let _ = platform::terminate(copy.pid);
+                        }
+                    }
+                    return false;
                 }
             }
-            forward_to(best, show_existing);
-            return false;
         }
 
         if let Some(best) = best_copy(&running_copies(self_pid)) {
@@ -143,6 +190,22 @@ mod desktop {
         }
         let _ = std::fs::remove_file(&path);
         true
+    }
+
+    pub fn show_request_pending() -> bool {
+        show_request_path(std::process::id()).is_file()
+    }
+
+    pub fn acknowledge_show_request() {
+        let path = show_ack_path(std::process::id());
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, format!("pid={}\n", std::process::id()));
+    }
+
+    pub fn terminate_instance(pid: u32) -> bool {
+        platform::terminate(pid)
     }
 
     fn running_copies(self_pid: u32) -> Vec<RunningCopy> {
@@ -170,6 +233,12 @@ mod desktop {
             .is_some_and(|version| current > version)
     }
 
+    fn current_can_replace(current: &Version, copy: &RunningCopy) -> bool {
+        copy.version
+            .as_ref()
+            .is_some_and(|version| current >= version)
+    }
+
     fn best_copy(copies: &[RunningCopy]) -> Option<&RunningCopy> {
         copies.iter().reduce(|best, next| {
             if copy_precedes(next, best) {
@@ -189,20 +258,86 @@ mod desktop {
         }
     }
 
-    fn forward_to(copy: &RunningCopy, show_existing: bool) {
-        if show_existing {
-            #[cfg(windows)]
-            platform::allow_foreground(copy.pid);
-            let _ = request_show(copy.pid);
+    fn forward_or_recover(
+        copy: &RunningCopy,
+        current: &Version,
+        show_existing: bool,
+    ) -> PeerOutcome {
+        let forwarded = forward_to(copy, show_existing);
+        if forwarded == Some(true) {
+            return PeerOutcome::Handled;
         }
+        if !show_existing || forwarded.is_none() || !current_can_replace(current, copy) {
+            return PeerOutcome::GiveUp;
+        }
+
+        crate::report::note("单实例：旧实例未响应，尝试结束并接管");
+        if terminate_with_fallback(copy.pid) {
+            PeerOutcome::Retry
+        } else {
+            crate::report::note("单实例：旧实例无法结束，本次启动取消");
+            PeerOutcome::GiveUp
+        }
+    }
+
+    /// Ask the running copy to show its window. `Some(true)` means its UI thread
+    /// acknowledged the request, `Some(false)` means the acknowledgement timed
+    /// out, and `None` means we could not create the request at all (so the peer
+    /// must not be killed).
+    fn forward_to(copy: &RunningCopy, show_existing: bool) -> Option<bool> {
+        if !show_existing {
+            return None;
+        }
+        #[cfg(windows)]
+        platform::allow_foreground(copy.pid);
+        let ack = show_ack_path(copy.pid);
+        let request = show_request_path(copy.pid);
+        request_show(copy.pid).ok()?;
+
+        let deadline = Instant::now() + SHOW_REQUEST_TIMEOUT;
+        while Instant::now() < deadline {
+            if ack.is_file() {
+                let _ = std::fs::remove_file(&ack);
+                return Some(true);
+            }
+            std::thread::sleep(SHOW_REQUEST_POLL);
+        }
+        let _ = std::fs::remove_file(&request);
+        Some(false)
+    }
+
+    fn terminate_with_fallback(pid: u32) -> bool {
+        if platform::terminate(pid) {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            if !crate::elevate::is_elevated()
+                && matches!(
+                    crate::elevate::run_elevated(
+                        crate::elevate::ACTION_TERMINATE_INSTANCE,
+                        &[pid.to_string()],
+                    ),
+                    crate::elevate::ElevationResult::Ok
+                )
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn show_request_path(pid: u32) -> PathBuf {
         crate::config::config_dir().join(format!("{SHOW_REQUEST_PREFIX}{pid}.request"))
     }
 
+    fn show_ack_path(pid: u32) -> PathBuf {
+        crate::config::config_dir().join(format!("{SHOW_REQUEST_PREFIX}{pid}.ack"))
+    }
+
     fn request_show(pid: u32) -> std::io::Result<()> {
         let target = show_request_path(pid);
+        let _ = std::fs::remove_file(show_ack_path(pid));
         let dir = target
             .parent()
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent"))?;
@@ -287,9 +422,9 @@ mod desktop {
         const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
         const PROCESS_TERMINATE: u32 = 0x0001;
         const SYNCHRONIZE: u32 = 0x0010_0000;
-        const WAIT_OBJECT_0: u32 = 0;
         const WAIT_TIMEOUT: u32 = 258;
         const ERROR_ALREADY_EXISTS: u32 = 183;
+        const ERROR_INVALID_PARAMETER: u32 = 87;
         const INSTANCE_MUTEX: &str = "Local\\wallpaper-rs-single-instance-v1";
 
         pub fn allow_foreground(pid: u32) {
@@ -347,23 +482,31 @@ mod desktop {
                 if handle.is_null() {
                     return !process_alive(pid);
                 }
-                let _ = TerminateProcess(handle, 1);
-                let wait = WaitForSingleObject(handle, 3000);
+                if TerminateProcess(handle, 1) != 0 {
+                    WaitForSingleObject(handle, 3000);
+                }
                 CloseHandle(handle);
-                wait == WAIT_OBJECT_0 || !process_alive(pid)
+                !process_alive(pid)
             }
         }
 
         fn process_alive(pid: u32) -> bool {
             unsafe {
-                let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+                let handle = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
                 if handle.is_null() {
-                    return false;
+                    // Access denied still means the process exists. Treating it
+                    // as dead made terminate() report success without killing
+                    // an elevated / otherwise protected stale instance.
+                    return process_open_error_means_alive(GetLastError());
                 }
                 let wait = WaitForSingleObject(handle, 0);
                 CloseHandle(handle);
                 wait == WAIT_TIMEOUT
             }
+        }
+
+        fn process_open_error_means_alive(error: i32) -> bool {
+            error as u32 != ERROR_INVALID_PARAMETER
         }
 
         fn full_image_path(pid: u32) -> Option<PathBuf> {
@@ -412,6 +555,17 @@ mod desktop {
         #[link(name = "user32")]
         extern "system" {
             fn AllowSetForegroundWindow(pid: u32) -> i32;
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::process_open_error_means_alive;
+
+            #[test]
+            fn access_denied_is_not_death() {
+                assert!(process_open_error_means_alive(5)); // ERROR_ACCESS_DENIED
+                assert!(!process_open_error_means_alive(87)); // ERROR_INVALID_PARAMETER
+            }
         }
     }
 
@@ -558,7 +712,8 @@ mod desktop {
     #[cfg(test)]
     mod tests {
         use super::{
-            best_copy, copy_precedes, current_is_newer, parse_version_output, RunningCopy,
+            best_copy, copy_precedes, current_can_replace, current_is_newer, parse_version_output,
+            RunningCopy,
         };
         use semver::Version;
 
@@ -600,6 +755,20 @@ mod desktop {
         }
 
         #[test]
+        fn unresponsive_equal_version_instance_can_be_replaced() {
+            let current = Version::new(0, 14, 13);
+            let running = copy(10, "0.14.13");
+            assert!(current_can_replace(&current, &running));
+        }
+
+        #[test]
+        fn unresponsive_newer_instance_is_not_replaced() {
+            let current = Version::new(0, 14, 12);
+            let running = copy(10, "0.14.13");
+            assert!(!current_can_replace(&current, &running));
+        }
+
+        #[test]
         fn unknown_running_version_is_not_killed() {
             let current = Version::new(99, 0, 0);
             let running = RunningCopy {
@@ -607,6 +776,7 @@ mod desktop {
                 version: None,
             };
             assert!(!current_is_newer(&current, &running));
+            assert!(!current_can_replace(&current, &running));
         }
 
         #[test]

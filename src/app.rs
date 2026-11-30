@@ -1048,12 +1048,20 @@ impl App {
             // thread so opening the app always restores the running window.
             let c = cc.egui_ctx.clone();
             let hwnd = window_hwnd;
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(200));
-                if crate::instances::take_show_request() {
-                    unsafe { crate::winhide::show_from_tray(hwnd) };
-                    crate::report::note("单实例：原生线程唤回主界面");
-                    c.request_repaint();
+            std::thread::spawn(move || {
+                let mut announced = false;
+                loop {
+                    std::thread::sleep(Duration::from_millis(200));
+                    if crate::instances::show_request_pending() {
+                        unsafe { crate::winhide::show_from_tray(hwnd) };
+                        if !announced {
+                            crate::report::note("单实例：原生线程唤回主界面");
+                            announced = true;
+                        }
+                        c.request_repaint();
+                    } else {
+                        announced = false;
+                    }
                 }
             });
         }
@@ -10349,6 +10357,7 @@ impl eframe::App for App {
             self.autostart_launch = false;
             crate::report::note("单实例：唤回主界面");
             self.show_window(ctx);
+            crate::instances::acknowledge_show_request();
         }
         // 本帧开始时的配置基线：必须在处理任何后台任务结果（下载完成 → 加入轮播 /
         // 在线壁纸日期等）之前取，否则这些异步改动会被算进基线，末尾的自动保存
