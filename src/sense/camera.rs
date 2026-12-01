@@ -24,7 +24,12 @@ use std::sync::{mpsc, Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const ANALYSIS_MS: u64 = 180;
+/// 分析节奏按场景自适应：无人时低频巡检，有人时保证交互，录入 / 验证时更快。
+/// 固定 180ms（约 5.5 fps）会让老机器在没人看镜头时也持续满负荷解码和推理。
+const ANALYSIS_IDLE_MS: u64 = 450;
+const ANALYSIS_FACE_MS: u64 = 220;
+const ANALYSIS_VERIFY_MS: u64 = 150;
+const ANALYSIS_ENROLL_MS: u64 = 100;
 /// 多维度录入顺序：正面 → 左右侧脸 → 抬头 / 低头。
 pub const ENROLL_POSES: [FacePose; 5] = [
     FacePose::Front,
@@ -66,10 +71,11 @@ fn fusion_window(kind: FaceModelKind) -> Duration {
 }
 
 fn faces_per_scan(models: &[FaceModelKind]) -> usize {
+    // 单帧最多处理 4 张足够大的人脸，避免多人画面把 CPU 推理量放大数倍。
     if models.contains(&FaceModelKind::ArcFace512) {
         3
     } else {
-        6
+        4
     }
 }
 
@@ -607,6 +613,7 @@ fn scan_identity(
     store: &FaceStore,
     frame: &RgbImage,
     faces: &[FaceDetection],
+    models: &[FaceModelKind],
     sface_threshold: f32,
     arcface_threshold: f32,
 ) -> ScanFrame {
@@ -621,8 +628,7 @@ fn scan_identity(
     let mut unknown_candidates: Vec<UnknownObs> = Vec::new();
     let mut best_known_px = 0.0f32;
 
-    let ready_models = engine.ready_models();
-    for face in ranked.into_iter().take(faces_per_scan(&ready_models)) {
+    for face in ranked.into_iter().take(faces_per_scan(models)) {
         let (x1, y1, x2, y2) = bbox_px(face.bbox, fw, fh);
         let w = (x2 - x1).max(0.0);
         let h = (y2 - y1).max(0.0);
@@ -635,7 +641,7 @@ fn scan_identity(
         if min_px < MATCH_MIN_FACE_PX || face.score < MATCH_MIN_SCORE {
             continue;
         }
-        let Ok((embeddings, _)) = engine.embed_all(frame, face) else {
+        let Ok((embeddings, _)) = engine.embed_models(frame, face, models) else {
             continue;
         };
         let quality = face_quality(min_px, face.score, region_sharpness(frame, face.bbox));
@@ -972,10 +978,13 @@ fn worker_loop(
 
         let now = Instant::now();
         if now < next_analysis {
-            std::thread::sleep(Duration::from_millis(15));
+            // 用 100ms 的短等待兼顾命令响应，避免原来 15ms 空转轮询。
+            let wait = next_analysis
+                .saturating_duration_since(now)
+                .min(Duration::from_millis(100));
+            std::thread::sleep(wait);
             continue;
         }
-        next_analysis = now + Duration::from_millis(ANALYSIS_MS);
 
         let started = Instant::now();
         let buffer = match camera.frame() {
@@ -1246,11 +1255,29 @@ fn worker_loop(
                             f32::from_bits(threshold_arcface.load(Ordering::Relaxed));
                         let frame_scan = {
                             let store = gallery.read().unwrap_or_else(|e| e.into_inner());
+                            let scan_models: Vec<FaceModelKind> = if verifying {
+                                // 定时验证 / 解锁必须使用全部可用模型，保持原有双模型判定。
+                                engine.ready_models()
+                            } else {
+                                // 日常陌生人巡检优先只跑轻量 SFace；但旧档案可能只有
+                                // ArcFace 特征，此时必须改用有档案的模型，避免把本人
+                                // 误判成陌生人。两个模型都有档案时仍优先 SFace。
+                                FaceModelKind::ALL
+                                    .into_iter()
+                                    .find(|kind| {
+                                        engine.has_recognizer_for(*kind) && store.has_model(*kind)
+                                    })
+                                    .map(|kind| vec![kind])
+                                    .unwrap_or_else(|| {
+                                        engine.ready_models().into_iter().take(1).collect()
+                                    })
+                            };
                             scan_identity(
                                 &mut engine,
                                 &store,
                                 &frame,
                                 &faces,
+                                &scan_models,
                                 sface_threshold,
                                 arcface_threshold,
                             )
@@ -1336,6 +1363,17 @@ fn worker_loop(
             verification = None;
             verify_attempt = true;
         }
+
+        let analysis_gap_ms = if enroll.is_some() {
+            ANALYSIS_ENROLL_MS
+        } else if verify_started.is_some() {
+            ANALYSIS_VERIFY_MS
+        } else if faces.is_empty() {
+            ANALYSIS_IDLE_MS
+        } else {
+            ANALYSIS_FACE_MS
+        };
+        next_analysis = Instant::now() + Duration::from_millis(analysis_gap_ms);
 
         let elapsed = started.elapsed();
         let since_emit = last_emit.elapsed().as_secs_f32().max(0.001);

@@ -65,6 +65,7 @@ pub fn work_dir() -> PathBuf {
 pub fn ensure_bridge() -> Result<PathBuf, String> {
     let dir = work_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
+    cleanup_stale_snapshots(&dir);
     let script = dir.join("aura_bridge.ps1");
     let need_write = std::fs::read_to_string(&script)
         .map(|s| s != BRIDGE)
@@ -74,6 +75,43 @@ pub fn ensure_bridge() -> Result<PathBuf, String> {
             .map_err(|e| format!("无法写入桥脚本 {}：{e}", script.display()))?;
     }
     Ok(script)
+}
+
+/// 应用启动时清理旧版本遗留的 Aura 采样临时文件（无需执行 PowerShell）。
+pub fn cleanup_stale_files() {
+    let dir = work_dir();
+    if dir.is_dir() {
+        cleanup_stale_snapshots(&dir);
+    }
+}
+
+/// 旧版本每次采样都会把 `snap-<pid>.*` 写在配置目录里且从不删除，长期使用会
+/// 留下成百上千个临时文件。启动后清理超过 1 小时的残留（当前采样的文件会
+/// 在读取完成后立即删除）。
+fn cleanup_stale_snapshots(dir: &Path) {
+    static CLEANED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    CLEANED.get_or_init(|| {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with("snap-") {
+                continue;
+            }
+            let stale = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| now.duration_since(t).ok())
+                .map(|age| age > std::time::Duration::from_secs(3600))
+                .unwrap_or(false);
+            if stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    });
 }
 
 fn powershell() -> &'static str {
@@ -133,10 +171,16 @@ pub fn sample(cfg: &ArmouryCfg) -> AuraSnapshot {
         .stderr(std::process::Stdio::null())
         .status();
     let read = |ext: &str| std::fs::read_to_string(format!("{out_s}.{ext}")).unwrap_or_default();
+    let cleanup = || {
+        for ext in ["devices", "caps", "status", "excl", "error"] {
+            let _ = std::fs::remove_file(format!("{out_s}.{ext}"));
+        }
+    };
     let err = read("error");
     match status {
         Ok(s) if s.success() && err.is_empty() => {}
         _ => {
+            cleanup();
             let why = if err.trim().is_empty() {
                 "powershell 调用失败（Aura 服务未安装或 COM 被拦截）".to_string()
             } else {
@@ -154,6 +198,8 @@ pub fn sample(cfg: &ArmouryCfg) -> AuraSnapshot {
     let caps = read("caps");
     let status_xml = read("status");
     let excl = read("excl");
+    // 读取完成后立即删除本次采样的临时文件，避免无限累积。
+    cleanup();
 
     let mut snap = AuraSnapshot {
         health: Some(AuraHealth::Ready),

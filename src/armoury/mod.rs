@@ -245,16 +245,16 @@ fn sample_loop(
         let active_now = active.load(std::sync::atomic::Ordering::Relaxed);
         let kicked = kick.swap(false, std::sync::atomic::Ordering::Relaxed);
         crate::report::thread_state("armoury", "硬件采样（Aura / 风扇）", true);
-        // 系统概览：每轮都便宜，直接刷。
-        let sys = system::sample();
-        if tx.send(ArmouryMsg::System(sys)).is_err() {
-            break;
-        }
-        // 硬件页不可见：不碰 COM / 设备文件，只维持心跳。
+        // 硬件页不可见：完全不采样（连系统概览也不读注册表 / 内存），只等信号。
         if !active_now && !kicked {
             crate::report::thread_state("armoury", "硬件采样（Aura / 风扇）", false);
             std::thread::sleep(interval);
             continue;
+        }
+        // 系统概览：CPU / 内存 / 显卡，和硬件页同一节奏刷新。
+        let sys = system::sample();
+        if tx.send(ArmouryMsg::System(sys)).is_err() {
+            break;
         }
         // Aura：COM 调用较重（LocalServer 跨进程），每 3 轮刷一次。
         if aura_slow % 3 == 0 || kicked {

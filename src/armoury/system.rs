@@ -43,12 +43,17 @@ impl SystemSnapshot {
 
 #[cfg(windows)]
 fn cpu_name() -> String {
-    winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
-        .open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
-        .ok()
-        .and_then(|k| k.get_value::<String, _>("ProcessorNameString").ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+    // CPU 型号在运行期不会变化：缓存一次，避免硬件页每秒读一次注册表。
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("ProcessorNameString").ok())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    })
+    .clone()
 }
 
 #[cfg(not(windows))]
@@ -149,23 +154,28 @@ fn memory_gb() -> Option<(f32, f32)> {
 /// 显卡型号：注册表 `SYSTEM\CurrentControlSet\Control\Class\{4d36e968-...}\0000`。
 #[cfg(windows)]
 fn gpu_name() -> Option<String> {
-    let root = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
-    let class = root
-        .open_subkey(
-            r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}",
-        )
-        .ok()?;
-    for i in 0..8 {
-        let key = format!("{i:04}");
-        if let Ok(sub) = class.open_subkey(&key) {
-            if let Ok(name) = sub.get_value::<String, _>("DriverDesc") {
-                if !name.trim().is_empty() {
-                    return Some(name.trim().to_string());
+    // 显卡型号同样固定；缓存后硬件页轮询不再访问注册表。
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let root = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+        let class = root
+            .open_subkey(
+                r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}",
+            )
+            .ok()?;
+        for i in 0..8 {
+            let key = format!("{i:04}");
+            if let Ok(sub) = class.open_subkey(&key) {
+                if let Ok(name) = sub.get_value::<String, _>("DriverDesc") {
+                    if !name.trim().is_empty() {
+                        return Some(name.trim().to_string());
+                    }
                 }
             }
         }
-    }
-    None
+        None
+    })
+    .clone()
 }
 
 #[cfg(not(windows))]

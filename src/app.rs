@@ -12,7 +12,7 @@ use egui::{Color32, ColorImage, RichText, Rounding, Stroke, TextureHandle, Vec2}
 use std::collections::{BTreeSet, HashMap, VecDeque}; // 引入依赖
 use std::path::{Path, PathBuf}; // 引入依赖
 use std::sync::mpsc::Receiver; // 引入依赖
-use std::sync::{Arc, RwLock}; // 引入依赖
+use std::sync::{Arc, Condvar, Mutex, RwLock}; // 引入依赖
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH}; // 引入依赖
 
 const CELL_W: f32 = 176.0; // 常量 CELL_W
@@ -31,7 +31,7 @@ const PAGE_IMAGES: usize = 48; // 常量 PAGE_IMAGES
 /// Upper bound on decoded thumbnail textures kept in RAM/VRAM. Cards that
 /// scroll far out of view are evicted (and re-requested when visible again) so
 /// a 3000-image full-disk scan can't pin ~1.4 GB of textures.
-const TEX_CAP: usize = 300; // 常量 TEX_CAP
+const TEX_CAP: usize = 180; // 常量 TEX_CAP
 /// 依赖下载失败后的自动重试间隔。
 const SENSE_DEP_RETRY: Duration = Duration::from_secs(10 * 60);
 
@@ -565,6 +565,51 @@ fn spawn_live_worker() -> (LiveSlot, Receiver<(Option<PathBuf>, Result<(), Strin
 /// 是否把动态壁纸宿主操作放到后台线程（仅 Windows）。
 const LIVE_ASYNC: bool = cfg!(windows);
 
+/// 托盘隐藏时的后台唤醒闸门。
+///
+/// 只有轮播、每日壁纸、下载、媒体播放等确实需要 UI 线程推进的任务才置位；
+/// 固定壁纸且无其他后台任务时线程阻塞在条件变量上，不再周期性空唤醒。
+struct BackgroundPulse {
+    demanded: Mutex<bool>,
+    wake: Condvar,
+}
+
+impl BackgroundPulse {
+    fn new() -> Self {
+        Self {
+            demanded: Mutex::new(false),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn set(&self, on: bool) {
+        let mut guard = match self.demanded.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        if *guard == on {
+            return;
+        }
+        *guard = on;
+        if on {
+            self.wake.notify_all();
+        }
+    }
+
+    fn wait(&self) {
+        let mut guard = match self.demanded.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        while !*guard {
+            guard = match self.wake.wait(guard) {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+        }
+    }
+}
+
 pub struct App {
     // 结构体 App
     cfg: Config,          // 字段 cfg
@@ -613,6 +658,10 @@ pub struct App {
     scan_rx: Option<Receiver<Vec<PathBuf>>>, // 字段 scan_rx
     scanning: bool,       // 字段 scanning
     window_hidden: bool,  // 字段 window_hidden
+    /// 托盘隐藏时，后台定时线程是否还需要叫醒 UI。固定壁纸且无感知时保持关闭。
+    background_pulse: Arc<BackgroundPulse>,
+    /// 上次清理 / 补全轮播清单的时间（`sync_playlist` 限流）。
+    playlist_sync_at: Instant,
     force_quit: bool,     // 字段 force_quit
     /// 「关于 → 遇到问题？」里的反馈描述（仅当前会话保存，不写入配置）。
     feedback_text: String,
@@ -832,6 +881,8 @@ impl App {
                                                                               // 把 egui 上下文交给监控线程：它会在空闲 / 隐藏到托盘时主动请求重绘，
                                                                               // 避免「界面没在重绘」被误判成卡死。
         crate::report::bind_ui(cc.egui_ctx.clone()); // 调用 bind_ui
+        // 清理旧版本 Aura 采样留下的临时文件；只是读目录，不启动 PowerShell。
+        crate::armoury::aura::cleanup_stale_files();
         crate::report::note("应用启动"); // 语句
         #[cfg(windows)] // 语句
         let window_hwnd = {
@@ -879,6 +930,8 @@ impl App {
             scan_rx: None, // 字段 scan_rx
             scanning: false, // 字段 scanning
             window_hidden: false, // 字段 window_hidden
+            background_pulse: Arc::new(BackgroundPulse::new()),
+            playlist_sync_at: Instant::now() - Duration::from_secs(60),
             force_quit: false, // 字段 force_quit
             feedback_text: String::new(),
             feedback_note: None,
@@ -1065,22 +1118,24 @@ impl App {
                 }
             });
         }
-        // Keep timers (slideshow / daily wallpaper) ticking even while hidden.
+        // 托盘隐藏时只为真正需要的后台任务叫醒 UI；固定壁纸 + 无感知时线程
+        // 阻塞在条件变量上，不产生任何周期性唤醒。
         {
-            // 语句
-            let c = cc.egui_ctx.clone(); // 变量 c
+            let c = cc.egui_ctx.clone();
+            let pulse = app.background_pulse.clone();
             std::thread::spawn(move || loop {
-                // 调用 spawn
-                std::thread::sleep(Duration::from_secs(1)); // 调用 sleep
-                c.request_repaint(); // 语句
-            }); // 语句
+                pulse.wait();
+                c.request_repaint();
+                // 保持 1Hz 的后台定时精度；任务结束后下一轮会重新阻塞。
+                std::thread::sleep(Duration::from_secs(1));
+            });
         } // 块结束
         app.scan(); // 语句
         if app.cfg.sense.enable {
             app.start_sense_camera();
+            // 只有确实启用了智能感知（且本地有人脸档案）才准备大模型与 GPU 运行库。
+            app.bootstrap_sense_dependencies();
         }
-        // 512 维模型、128 维模型与推理运行库都在后台准备；缓存齐全时不联网。
-        app.bootstrap_sense_dependencies();
         #[cfg(target_os = "android")]
         if let Err(error) = crate::android_jni::request_media_permissions() {
             app.status = format!("请求媒体权限失败：{error}");
@@ -1298,6 +1353,12 @@ impl App {
         if self.cfg.slideshow.is_empty() {
             return;
         }
+        // 这个函数会 stat 清单里的每个文件并查询系统当前壁纸（注册表级调用），
+        // 不适合每一帧都跑。清单本身变化不频繁，半分钟同步一次足够。
+        if self.playlist_sync_at.elapsed() < Duration::from_secs(30) {
+            return;
+        }
+        self.playlist_sync_at = Instant::now();
         self.cfg
             .slideshow
             .retain(|p| p.is_file() && !is_generated_poster(p)); // 语句
@@ -1709,6 +1770,80 @@ impl App {
         }; // 块结束
     } // 块结束
 
+    /// 窗口隐藏后，是否还有必须由 UI 线程继续推进的后台任务。
+    ///
+    /// 固定壁纸、无轮播、无下载、无感知是空闲场景：此时不请求重绘，让整个
+    /// 事件循环真正休眠。注意这里宁可多算几项，也不能漏掉会在后台自动应用
+    /// 壁纸 / 媒体播放的流程。
+    fn background_pulse_needed(&self) -> bool {
+        if self.cfg.mode == Mode::Slideshow && self.cfg.running && self.slide_count() > 0 {
+            return true;
+        }
+        if self.scanning
+            || self.scan_rx.is_some()
+            || self.online_loading
+            || self.online_rx.is_some()
+            || self.web_loading
+            || self.web_list_rx.is_some()
+            || self.web_full_rx.is_some()
+            || !self.web_video_jobs.is_empty()
+            || self.mpv_dl_busy
+            || self.mpv_dl_rx.is_some()
+            || self.mpv_after.is_some()
+            || self.lock_elev_rx.is_some()
+        {
+            return true;
+        }
+        if self.pending_live.is_some()
+            || self.stop_live_after_set.is_some()
+            || !self.posters_pending.is_empty()
+            || self.media_start_rx.is_some()
+            || self.media_mpv.is_some()
+            || self.live.snapshot().active()
+            || self.aura_apply_rx.is_some()
+        {
+            return true;
+        }
+        // 智能感知需要持续读取摄像头事件并执行锁屏 / 解锁动作。
+        self.cfg.sense.enable
+            || self.sense_enroll.is_some()
+            || self.sense_blur_rx.is_some()
+            || self.sense_model_rx.is_some()
+            || self.sense_runtime_rx.is_some()
+    }
+
+    /// 当前窗口是否被最小化。Windows 直接询问系统，避免 egui 状态滞后。
+    fn window_minimized(&self, ctx: &egui::Context) -> bool {
+        #[cfg(windows)]
+        {
+            let _ = ctx;
+            unsafe { crate::winhide::is_minimized(self.window_hwnd) }
+        }
+        #[cfg(not(windows))]
+        {
+            ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+        }
+    }
+
+    /// 同步「隐藏后是否需要唤醒」的闸门，并告诉看门狗：完全空闲的隐藏窗口
+    /// 不再打心跳，避免把正常的休眠误报成卡死。
+    fn sync_background_mode(&mut self, ctx: &egui::Context) {
+        let minimized = self.window_minimized(ctx);
+        if !self.window_hidden && !minimized {
+            self.background_pulse.set(false);
+            crate::report::set_ui_idle(false);
+            return;
+        }
+        // 托盘隐藏或最小化后硬件页不可见：立即释放采样线程，避免继续每秒读
+        // 注册表 / 调 Aura COM，结果也没人消费。
+        if self.armoury.take().is_some() {
+            self.armoury_active = false;
+        }
+        let pulse = self.background_pulse_needed();
+        self.background_pulse.set(pulse);
+        crate::report::set_ui_idle(!pulse);
+    }
+
     /// Hide the main window into the system tray while keeping the app running
     /// (slideshow / daily wallpaper continue in the background).
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
@@ -1729,6 +1864,7 @@ impl App {
         } // 块结束
         let _ = ctx; // 变量 _
         self.window_hidden = true; // 语句
+        self.sync_background_mode(ctx);
         self.status = "已隐藏到系统托盘，点击托盘图标可唤回".to_string(); // 语句
     } // 块结束
 
@@ -1765,6 +1901,7 @@ impl App {
         } // 块结束
         let _ = ctx; // 变量 _
         self.window_hidden = false; // 语句
+        self.sync_background_mode(ctx);
                                     // Keep the status line consistent (otherwise it can keep showing
                                     // "已隐藏到系统托盘…" after the window is back).
         self.status = "已唤回窗口".to_string(); // 语句
@@ -2896,7 +3033,7 @@ impl App {
     /// 网上壁纸库缩略图纹理上限（滚动出屏的会被逐出并允许重新拉取）。
     fn enforce_web_tex_cap(&mut self) {
         // 函数 enforce_web_tex_cap
-        const WEB_CAP: usize = 160; // 常量 WEB_CAP
+        const WEB_CAP: usize = 100; // 常量 WEB_CAP
         if self.web_thumb_order.len() <= WEB_CAP {
             // 条件分支
             return; // 返回
@@ -2980,8 +3117,23 @@ impl App {
         }
     }
 
+    /// 当前是否真的需要 128 / 512 维特征模型：已录入过人脸，或正在首次录入。
+    /// 只做在场检测（没有档案）时用内嵌的 YuNet 即可。
+    fn sense_needs_models(&self) -> bool {
+        if self.sense_enroll.is_some() || self.sense_pending_enroll.is_some() {
+            return true;
+        }
+        self.sense_gallery
+            .read()
+            .map(|gallery| !gallery.faces.is_empty())
+            .unwrap_or(false)
+    }
+
     /// 启动后自动补齐双模型与 GPU 运行库；已经缓存的依赖不会重复下载。
     fn bootstrap_sense_dependencies(&mut self) {
+        if !self.cfg.sense.enable || !self.sense_needs_models() {
+            return;
+        }
         for kind in FaceModelKind::ALL.into_iter().rev() {
             if !crate::sense::model::ready(kind) {
                 self.sense_model_queue.push_back(kind);
@@ -3054,6 +3206,11 @@ impl App {
     }
 
     fn retry_sense_dependencies(&mut self, now: Instant) {
+        // 关闭智能感知或还没有任何人脸档案时，不自动下载近 300 MB 的模型；
+        // 首次录入会在 begin_face_enroll 里按需触发。
+        if !self.cfg.sense.enable || !self.sense_needs_models() {
+            return;
+        }
         if self.sense_model_rx.is_none() {
             for kind in FaceModelKind::ALL.into_iter().rev() {
                 if crate::sense::model::ready(kind)
@@ -4537,6 +4694,7 @@ impl App {
             };
             match msg {
                 crate::sense::camera::CamMsg::Frame(frame) => {
+                    let mut frame = *frame;
                     self.sense_cam_live = true;
                     self.sense_last_frame_at = Instant::now();
                     self.sense_cam_error = None;
@@ -4544,19 +4702,31 @@ impl App {
                         "摄像头出帧中 · {}×{} · {:.1} FPS · 身份按间隔验证",
                         frame.width, frame.height, frame.fps
                     );
-                    let image = ColorImage::from_rgb(
-                        [frame.width as usize, frame.height as usize],
-                        frame.rgb.as_slice(),
-                    );
-                    match self.sense_preview_tex.as_mut() {
-                        Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
-                        None => {
-                            self.sense_preview_tex = Some(ctx.load_texture(
-                                "sense_camera_preview",
-                                image,
-                                egui::TextureOptions::LINEAR,
-                            ));
+                    // 只有感知页、录入页或应用锁屏真正显示画面时才做 RGB→RGBA 转换
+                    // 和纹理上传；在壁纸 / 音乐等页面及托盘隐藏时不做无用的显存传输。
+                    let preview_visible = self.sense_lock_ui
+                        || self.sense_enroll.is_some()
+                        || (!self.window_hidden
+                            && !self.window_minimized(ctx)
+                            && self.tab == Tab::Sense);
+                    if preview_visible {
+                        let image = ColorImage::from_rgb(
+                            [frame.width as usize, frame.height as usize],
+                            frame.rgb.as_slice(),
+                        );
+                        match self.sense_preview_tex.as_mut() {
+                            Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
+                            None => {
+                                self.sense_preview_tex = Some(ctx.load_texture(
+                                    "sense_camera_preview",
+                                    image,
+                                    egui::TextureOptions::LINEAR,
+                                ));
+                            }
                         }
+                    } else if self.sense_preview_tex.is_some() {
+                        // 离开预览页 / 隐藏到托盘后释放这块显存，回来时按需重建。
+                        self.sense_preview_tex = None;
                     }
                     let locked = matches!(
                         self.sense.presence(),
@@ -4631,7 +4801,9 @@ impl App {
                             events.push(crate::sense::SenseEvent::NoFace);
                         }
                     }
-                    self.sense_latest = Some(*frame);
+                    // 预览纹理已经上传，检测结果之外的整帧像素无需继续保留。
+                    frame.rgb = Arc::new(Vec::new());
+                    self.sense_latest = Some(frame);
                 }
                 crate::sense::camera::CamMsg::Status(text) => {
                     self.sense_cam_status = text.clone();
@@ -4871,10 +5043,19 @@ impl App {
             self.sense_unlock_apply = false;
             self.leave_sense_lock_ui(ctx);
         }
-        if camera_live || self.sense_lock_ui {
+        if self.sense_lock_ui {
+            // 锁屏界面需要快速响应人脸解锁。
             ctx.request_repaint_after(Duration::from_millis(100));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(500));
+        } else if camera_live {
+            // 500ms 一次即可覆盖 220–450ms 的分析节奏；不必以 10fps 空转。
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else if self.cfg.sense.enable {
+            // 摄像头未就绪时只需在重试时间点醒来，避免无摄像头也每 500ms 重绘。
+            let wait = self
+                .sense_cam_retry_at
+                .saturating_duration_since(Instant::now())
+                .clamp(Duration::from_secs(1), Duration::from_secs(8));
+            ctx.request_repaint_after(wait);
         }
     }
 
@@ -5369,36 +5550,28 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 
-    /// 硬件后台采样：仅硬件页可见时激活，离开就停（跨进程 COM 不该常驻）。
-    fn tick_hardware(&mut self) {
-        if !self.cfg.armoury.enabled {
-            if let Some(w) = self.armoury.as_ref() {
-                w.set_active(false);
-            }
-            return;
-        }
-        if self.armoury.is_none() {
-            let w = crate::armoury::ArmouryWorker::start(self.cfg.armoury.clone());
-            w.set_active(self.tab.is_hardware());
-            w.request_refresh();
-            self.armoury = Some(w);
-            if self.tab.is_hardware() {
+    /// 硬件后台采样：只有硬件页可见且功能开启时才创建线程；离开硬件页立即
+    /// 释放线程，避免在后台持续唤醒、读取注册表并跨进程调用 Aura COM。
+    fn tick_hardware(&mut self, ctx: &egui::Context) {
+        // 托盘隐藏或最小化时硬件页不可见，同样不启动采样线程。
+        let minimized = self.window_minimized(ctx);
+        let want = self.cfg.armoury.enabled
+            && self.tab.is_hardware()
+            && !self.window_hidden
+            && !minimized;
+        if want {
+            if self.armoury.is_none() {
+                let w = crate::armoury::ArmouryWorker::start(self.cfg.armoury.clone());
+                w.set_active(true);
+                w.request_refresh();
+                self.armoury = Some(w);
                 self.armoury_active = true;
             }
-            return;
-        }
-        let want = self.tab.is_hardware();
-        if want != self.armoury_active {
-            self.armoury_active = want;
-            if let Some(w) = self.armoury.as_ref() {
-                w.set_active(want);
-                if want {
-                    w.request_refresh();
-                }
+            if let Some(w) = self.armoury.as_mut() {
+                w.poll();
             }
-        }
-        if let Some(w) = self.armoury.as_mut() {
-            w.poll();
+        } else if self.armoury.take().is_some() {
+            self.armoury_active = false;
         }
         if let Some(rx) = self.aura_apply_rx.as_ref() {
             match rx.try_recv() {
@@ -9702,6 +9875,12 @@ impl App {
                     let mut on = self.cfg.sense.enable;
                     if ui_kit::switch(ui, &mut on).changed() {
                         self.cfg.sense.enable = on;
+                        if on {
+                            self.sense_cam_retry_at = Instant::now();
+                            self.bootstrap_sense_dependencies();
+                        } else {
+                            self.stop_sense_camera();
+                        }
                     }
                 },
             );
@@ -10447,6 +10626,8 @@ impl eframe::App for App {
                 self.status = "已唤回窗口".to_string();
             }
         } // 块结束
+        // 隐藏或最小化时都视为「前台不可见」：不再为页面动效 / 缩略图轮询重绘。
+        let ui_inactive = self.window_hidden || self.window_minimized(ctx);
 
         // Global hotkey: show / hide the window (bonus shortcut, tray optional).
         if self.hotkey.take_toggle() {
@@ -11011,11 +11192,31 @@ impl eframe::App for App {
                 self.advance(ctx); // 语句
             } // 块结束
             let remain = iv.saturating_sub(self.last_switch.elapsed()); // 变量 remain
-            ctx.request_repaint_after(remain.min(Duration::from_millis(400))); // 语句
-        } else if !self.images.is_empty() {
+            // 隐藏时只按轮播到点时间唤醒；可见时保留 400ms 以刷新倒计时。
+            let cap = if ui_inactive {
+                iv
+            } else {
+                Duration::from_millis(400)
+            };
+            ctx.request_repaint_after(remain.min(cap)); // 语句
+        } else if !ui_inactive
+            && matches!(self.tab, Tab::Library | Tab::Slideshow)
+            && !self.images.is_empty()
+        {
             // 条件分支
             ctx.request_repaint_after(Duration::from_millis(350)); // 语句
+        } else if !ui_inactive && matches!(self.tab, Tab::Web4k | Tab::Online) {
+            // 网上壁纸 / 每日壁纸的缩略图与预览在后台解码，定期刷新让结果及时上屏。
+            ctx.request_repaint_after(Duration::from_millis(350));
         } // 块结束
+
+        if !ui_inactive
+            && self.media_mpv.is_some()
+            && matches!(self.tab, Tab::Music | Tab::Video)
+        {
+            // 播放进度与音量状态需要低频刷新。
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
 
         // Responsive: use the compact, touch-friendly layout on phones/tablets
         // (or a narrow desktop window), and the sidebar layout otherwise.
@@ -11057,7 +11258,7 @@ impl eframe::App for App {
             self.draw_quit_prompt(ctx);
             return;
         }
-        self.tick_hardware();
+        self.tick_hardware(ctx);
         self.tick_media(ctx);
         self.tick_live(ctx);
         self.draw_header(ctx, &mut actions); // 语句
@@ -11093,10 +11294,27 @@ impl eframe::App for App {
         } // 块结束
 
         self.shot_post(ctx); // 语句
-                             // 感知倒计时 / 在场时长需要每秒重绘一次；硬件页在下发中也需要刷新。
-        if self.cfg.sense.enable || self.aura_apply_rx.is_some() || self.tab.is_hardware() {
+        if self.cfg.daily_online {
+            // 每日壁纸只需每 24 小时检查一次；隐藏时每分钟醒一次足够。
+            ctx.request_repaint_after(Duration::from_secs(60));
+        }
+        // 前台页面上的异步任务（扫描 / 下载 / 虚化等）需要低频收结果；感知与
+        // 直播在各自 tick 里已有更精确的调度，不再为它们额外空转。
+        if !ui_inactive
+            && (self.scanning
+                || self.online_rx.is_some()
+                || self.web_list_rx.is_some()
+                || self.web_full_rx.is_some()
+                || !self.web_video_jobs.is_empty()
+                || self.mpv_dl_rx.is_some()
+                || self.sense_blur_rx.is_some()
+                || self.aura_apply_rx.is_some()
+                || (self.tab.is_hardware() && self.cfg.armoury.enabled))
+        {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        // 每次更新都同步隐藏态：托盘线程可能直接改了 OS 窗口状态。
+        self.sync_background_mode(ctx);
     } // 块结束
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

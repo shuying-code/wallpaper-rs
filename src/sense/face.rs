@@ -697,9 +697,19 @@ impl FaceEngine {
         frame: &RgbImage,
         detection: &FaceDetection,
     ) -> Result<(Vec<(FaceModelKind, Vec<f32>)>, RgbImage), String> {
+        self.embed_models(frame, detection, &FaceModelKind::ALL)
+    }
+
+    /// 只提取指定模型的特征。日常巡逻可只跑轻量模型，验证时再传入全部模型。
+    pub fn embed_models(
+        &mut self,
+        frame: &RgbImage,
+        detection: &FaceDetection,
+        models: &[FaceModelKind],
+    ) -> Result<(Vec<(FaceModelKind, Vec<f32>)>, RgbImage), String> {
         let aligned = align(frame, &detection.landmarks);
         let mut embeddings = Vec::new();
-        for kind in FaceModelKind::ALL {
+        for &kind in models {
             if !self.has_recognizer_for(kind) {
                 continue;
             }

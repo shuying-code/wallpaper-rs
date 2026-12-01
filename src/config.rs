@@ -147,7 +147,9 @@ pub struct SenseCfg {
 impl Default for SenseCfg {
     fn default() -> Self {
         Self {
-            enable: true,
+            // 摄像头与人脸推理是持续占用 CPU / GPU 的功能，默认关闭，避免
+            // 只想换壁纸的用户无意中常驻摄像头和几百 MB 的模型推理。
+            enable: false,
             camera_id: "auto".to_string(),
             away_secs: 30,
             grace_secs: 3,
@@ -739,7 +741,7 @@ mod tests {
             "interval_secs":60,"shuffle":false,"fit":"Fill","theme":0,
             "last_path":null,"running":false,"search":""}"#;
         let c: Config = serde_json::from_str(legacy).expect("legacy config should parse");
-        assert!(c.sense.enable);
+        assert!(!c.sense.enable);
         assert_eq!(c.sense.away_secs, 30);
         assert_eq!(c.sense.verify_interval_secs, 180);
         assert_eq!(c.sense.verify_fail_limit, 5);

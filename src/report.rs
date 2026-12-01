@@ -148,6 +148,8 @@ struct Reporter {
     thread_states: Mutex<Vec<String>>,
     /// egui 上下文：监控线程用它主动请求重绘，保证空闲/隐藏时界面仍在打点。
     ui: Mutex<Option<crate::egui::Context>>,
+    /// 窗口完全隐藏且没有后台任务：暂停看门狗重绘与卡死判定（休眠不是卡死）。
+    ui_idle: AtomicBool,
     /// 已上报过的问题签名（去重）。
     seen: Mutex<std::collections::HashSet<String>>,
     /// 已上报条数。
@@ -170,6 +172,7 @@ fn rep() -> &'static Reporter {
         notes: Mutex::new(VecDeque::new()),
         thread_states: Mutex::new(Vec::new()),
         ui: Mutex::new(None),
+        ui_idle: AtomicBool::new(false),
         seen: Mutex::new(std::collections::HashSet::new()),
         count: AtomicU64::new(0),
         last_web: Mutex::new(None),
@@ -215,6 +218,14 @@ pub fn bind_ui(ctx: crate::egui::Context) {
         g.replace(ctx.clone());
     }
     ctx.request_repaint();
+}
+
+/// 标记 UI 是否处于「隐藏且无后台任务」的完全空闲状态。
+///
+/// 此状态下看门狗不再主动请求重绘，也不做卡死判定；窗口重新显示或后台任务
+/// 开始时由 App 恢复为 `false`，下一帧心跳会重新接上。
+pub fn set_ui_idle(idle: bool) {
+    rep().ui_idle.store(idle, Ordering::Relaxed);
 }
 
 /// 追加一条「面包屑」：记录运行期的关键动作，供卡死 / 崩溃上报时还原现场。
@@ -465,12 +476,23 @@ fn watchdog() {
     loop {
         std::thread::sleep(POLL);
         let r = rep();
+        let ui_idle = r.ui_idle.load(Ordering::Relaxed);
         // 主动请求重绘：空闲 / 隐藏到托盘时 egui 默认不再重绘，界面也就不会打点，
         // 会被误判成卡死。这里由监控线程推它一把，让「活着但空闲」的界面持续心跳。
-        if let Ok(g) = r.ui.lock() {
-            if let Some(ctx) = g.as_ref() {
-                ctx.request_repaint();
+        if !ui_idle {
+            if let Ok(g) = r.ui.lock() {
+                if let Some(ctx) = g.as_ref() {
+                    ctx.request_repaint();
+                }
             }
+        }
+        if ui_idle {
+            // 完全隐藏且无任务：界面本来就不该重绘，重置心跳并跳过卡死判定。
+            let now = r.start.elapsed().as_millis() as u64;
+            r.beat_ms.store(now, Ordering::Relaxed);
+            r.beat_wall.store(now_wall(), Ordering::Relaxed);
+            stale_hits = 0;
+            continue;
         }
         if !r.enabled.load(Ordering::Relaxed) || !r.beat_seen.load(Ordering::Relaxed) {
             continue;
