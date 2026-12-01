@@ -348,6 +348,8 @@ mod linux {
             .arg("--no-osc")
             .arg("--no-input-default-bindings")
             .arg("--keep-open=yes")
+            // 动态壁纸不是「正在观看的视频」：不要阻止系统息屏 / 休眠。
+            .arg("--stop-screensaver=no")
             .arg("--really-quiet")
             .arg("--vo=gpu")
             .arg("--hwdec=auto-safe")
@@ -519,6 +521,8 @@ mod macos {
             .arg("--no-osc")
             .arg("--no-input-default-bindings")
             .arg("--keep-open=yes")
+            // 动态壁纸不是「正在观看的视频」：不要阻止系统息屏 / 休眠。
+            .arg("--stop-screensaver=no")
             .arg("--really-quiet")
             .arg("--vo=gpu")
             .arg("--hwdec=auto-safe")
@@ -1433,6 +1437,8 @@ mod imp {
             .arg("--no-input-default-bindings")
             .arg("--no-border")
             .arg("--keep-open=yes")
+            // 动态壁纸不是「正在观看的视频」：不要阻止系统息屏 / 休眠。
+            .arg("--stop-screensaver=no")
             .arg("--really-quiet")
             .arg("--vo=gpu")
             .arg("--hwdec=auto-safe")

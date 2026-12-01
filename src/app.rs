@@ -632,6 +632,8 @@ pub struct App {
     /// 待启动的动态壁纸 `(视频, 海报)`：等底层首帧海报铺好（后台完成回调）再启动
     /// 宿主，避免「先停旧宿主、后铺海报」之间的空档闪出旧壁纸。
     pending_live: Option<(PathBuf, PathBuf)>, // 字段 pending_live
+    /// 当前会话中用户期望运行的动态壁纸（唤醒 / 显示变化后据此恢复）。
+    live_video_active: Option<PathBuf>,
     /// 从动态壁纸切回静态图时：等底层静态壁纸真的设好，再收掉动态壁纸宿主，
     /// 才不会「闪过」上一张固定壁纸。
     stop_live_after_set: Option<PathBuf>, // 字段 stop_live_after_set
@@ -672,6 +674,12 @@ pub struct App {
     window_hwnd: isize, // 字段 window_hwnd
     monitors: usize,      // 字段 monitors
     primary_res: (i32, i32), // 字段 primary_res
+    /// 系统休眠 / 显示变化后的壁纸恢复时刻（延迟执行，等 DWM / Explorer 稳定）。
+    power_recover_at: Option<Instant>,
+    /// 是否收到过「显示器已关闭」：只在重新点亮时恢复，避免普通唤醒也重启动态壁纸。
+    power_display_off: bool,
+    /// 盖板当前是否合上（用于区分真正的「开盖」和偶发的盖板状态通知）。
+    power_lid_closed: bool,
     // Online daily wallpaper (Bing) state.
     online_rx: Option<Receiver<Result<crate::online::OnlineImage, String>>>, // 字段 online_rx
     online_loading: bool,                                                    // 字段 online_loading
@@ -881,6 +889,9 @@ impl App {
                                                                               // 把 egui 上下文交给监控线程：它会在空闲 / 隐藏到托盘时主动请求重绘，
                                                                               // 避免「界面没在重绘」被误判成卡死。
         crate::report::bind_ui(cc.egui_ctx.clone()); // 调用 bind_ui
+        // 监听系统休眠 / 唤醒 / 合盖 / 显示器变化：唤醒后主动恢复壁纸，
+        // 并保证动态壁纸不会阻止系统正常息屏 / 休眠。
+        crate::power::install(cc.egui_ctx.clone());
         // 清理旧版本 Aura 采样留下的临时文件；只是读目录，不启动 PowerShell。
         crate::armoury::aura::cleanup_stale_files();
         crate::report::note("应用启动"); // 语句
@@ -912,6 +923,7 @@ impl App {
             wall_tx, // 字段 wall_tx
             wall_rx, // 字段 wall_rx
             pending_live: None, // 字段 pending_live
+            live_video_active: None,
             stop_live_after_set: None, // 字段 stop_live_after_set
             poster_tx, // 字段 poster_tx
             poster_rx, // 字段 poster_rx
@@ -940,6 +952,9 @@ impl App {
             window_hwnd, // 语句
             monitors: wallpaper::monitor_count(), // 字段 monitors
             primary_res: wallpaper::primary_resolution(), // 字段 primary_res
+            power_recover_at: None,
+            power_display_off: false,
+            power_lid_closed: false,
             online_rx: None, // 字段 online_rx
             online_loading: false, // 字段 online_loading
             online_img: None, // 字段 online_img
@@ -1770,6 +1785,113 @@ impl App {
         }; // 块结束
     } // 块结束
 
+    /// 处理系统电源 / 显示事件。监听线程只负责把事件放进队列并唤醒 UI，
+    /// 这里统一做状态机处理，避免跨线程操作壁纸与 mpv。
+    fn handle_power_events(&mut self, ctx: &egui::Context) {
+        while let Some(event) = crate::power::try_recv() {
+            match event {
+                crate::power::PowerEvent::Suspend => self.on_system_suspend(),
+                crate::power::PowerEvent::Resume => self.on_system_resume(),
+                crate::power::PowerEvent::DisplayChanged => {
+                    self.schedule_power_recovery(Duration::from_millis(900));
+                }
+                crate::power::PowerEvent::DisplayOn(false) => {
+                    self.power_display_off = true;
+                }
+                crate::power::PowerEvent::DisplayOn(true) => {
+                    // 只有「真的关过屏」才恢复：普通窗口重绘 / 屏保退出不重启动态壁纸。
+                    if self.power_display_off {
+                        self.power_display_off = false;
+                        self.schedule_power_recovery(Duration::from_millis(600));
+                    }
+                }
+                crate::power::PowerEvent::LidClosed(true) => {
+                    self.power_lid_closed = true;
+                }
+                crate::power::PowerEvent::LidClosed(false) => {
+                    // 有些机型合盖只发盖板事件、不发显示器电源事件；开盖统一按屏幕恢复处理。
+                    if self.power_lid_closed {
+                        self.power_lid_closed = false;
+                        self.power_display_off = false;
+                        self.schedule_power_recovery(Duration::from_millis(600));
+                    }
+                }
+            }
+        }
+
+        let Some(deadline) = self.power_recover_at else {
+            return;
+        };
+        let now = Instant::now();
+        if now >= deadline {
+            self.power_recover_at = None;
+            self.recover_after_power_event(ctx);
+        } else {
+            ctx.request_repaint_after((deadline - now).min(Duration::from_millis(500)));
+        }
+    }
+
+    fn schedule_power_recovery(&mut self, delay: Duration) {
+        self.power_recover_at = Some(Instant::now() + delay);
+        crate::report::note("电源/显示变化：已安排壁纸恢复");
+    }
+
+    fn on_system_suspend(&mut self) {
+        crate::report::note("系统即将休眠：暂停媒体并结束直播");
+        // 音乐 / 视频暂停而不是继续播放：唤醒后音频设备可能已失效，避免卡顿或突然外放。
+        if let Some(mpv) = self.media_mpv.as_mut() {
+            if mpv.state.active && !mpv.state.paused {
+                let _ = mpv.set_paused(true);
+            }
+        }
+        // 直播依赖持续网络与解码，休眠后流已过期；主动收尾，唤醒后由用户重开。
+        if self.live.snapshot().active() {
+            self.live.stop();
+        }
+    }
+
+    fn on_system_resume(&mut self) {
+        crate::report::note("系统从休眠/挂起恢复：准备恢复壁纸");
+        // 休眠期间轮播计时可能跨过整个睡眠时长；先重置，避免刚唤醒就换图。
+        self.last_switch = Instant::now();
+        self.window_fitted = false;
+        self.power_display_off = false;
+        self.power_lid_closed = false;
+        if self.cfg.sense.enable {
+            // 刚唤醒先做一次身份验证，不必等满一个定时周期。
+            self.sense_next_verify = Instant::now() + Duration::from_secs(2);
+        }
+        // 等 DWM / Explorer / 显卡驱动恢复稳定后再重建宿主，太早容易建到无效窗口。
+        self.schedule_power_recovery(Duration::from_millis(1200));
+    }
+
+    /// 休眠 / 唤醒 / 合盖 / 分辨率变化后的统一恢复：刷新显示器信息并重新应用
+    /// 当前壁纸。动态壁纸会因此重建桌面宿主与 mpv，解决唤醒后黑屏 / 卡帧。
+    fn recover_after_power_event(&mut self, ctx: &egui::Context) {
+        self.monitors = wallpaper::monitor_count();
+        self.primary_res = wallpaper::primary_resolution();
+        crate::report::note("恢复壁纸：重新应用当前壁纸");
+        if let Some(video) = self
+            .live_video_active
+            .clone()
+            .filter(|path| path.is_file())
+        {
+            // 动态壁纸在运行：重建桌面宿主与 mpv（唤醒后旧 GPU 上下文可能已失效）。
+            self.apply_path(ctx, &video);
+        } else if let Some(path) = self.current_path().filter(|path| path.is_file()) {
+            if crate::thumbs::is_video_file(&path) {
+                // 用户已手动停止动态壁纸：只把它的首帧海报重新铺成静态壁纸，
+                // 不要把视频重新拉起来。
+                if let Some(poster) = self.live_poster(&path) {
+                    self.submit_set_static(&poster);
+                }
+            } else {
+                self.apply_path(ctx, &path);
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// 窗口隐藏后，是否还有必须由 UI 线程继续推进的后台任务。
     ///
     /// 固定壁纸、无轮播、无下载、无感知是空闲场景：此时不请求重绘，让整个
@@ -1777,6 +1899,9 @@ impl App {
     /// 壁纸 / 媒体播放的流程。
     fn background_pulse_needed(&self) -> bool {
         if self.cfg.mode == Mode::Slideshow && self.cfg.running && self.slide_count() > 0 {
+            return true;
+        }
+        if self.power_recover_at.is_some() {
             return true;
         }
         if self.scanning
@@ -2720,12 +2845,16 @@ impl App {
             .unwrap_or_default(); // 语句
         crate::report::set_scene("轮播/切换 → 动态壁纸"); // 语句
         self.status = format!("正在切换到动态壁纸：{name}"); // 语句
+        self.live_video_active = Some(path.to_path_buf());
         self.dispatch_live(LiveCmd::Set(path.to_path_buf())); // 调用 dispatch_live
     } // 块结束
 
     /// 把一条动态壁纸命令交给后台宿主线程（非 Windows 平台同步执行）。
     fn dispatch_live(&mut self, cmd: LiveCmd) {
         // 函数 dispatch_live
+        if matches!(&cmd, LiveCmd::Stop) {
+            self.live_video_active = None;
+        }
         if LIVE_ASYNC {
             // 条件分支
             self.live_slot.submit(cmd); // 语句
@@ -2761,6 +2890,11 @@ impl App {
             Err(e) => {
                 // 匹配分支
                 self.status = format!("动态壁纸设置失败：{e}"); // 语句
+                // 异步宿主线程可能已开始处理更新的壁纸；只清掉本次失败的目标，
+                // 不要误伤刚切换的新视频。
+                if what.as_deref() == self.live_video_active.as_deref() {
+                    self.live_video_active = None;
+                }
                 crate::report::note(&format!("动态壁纸失败：{e}")); // 语句
                 crate::report::report_error("动态壁纸", &e); // 调用 report_error
             } // 块结束
@@ -2809,6 +2943,12 @@ impl App {
     /// 需要 mpv 的动态壁纸 / 锁屏动作：mpv 已就绪则直接执行；缺失时（Windows）先在
     /// 后台按需下载 mpv，下载完成后再执行 `after`。mpv 不随安装包分发。
     fn with_mpv_or_download(&mut self, after: AfterMpv) {
+        // 从网上壁纸库直接「设为动态壁纸」时不会经过 `apply_path`，
+        // 这里统一记录目标视频，保证休眠唤醒 / 重启后仍能恢复正确的壁纸。
+        if let AfterMpv::LiveWallpaper(path) = &after {
+            self.cfg.last_path = Some(path.clone());
+            self.current = self.images.iter().position(|item| item == path);
+        }
         #[cfg(target_os = "android")]
         if let AfterMpv::LiveWallpaper(path) = after {
             self.status = format!("正在设置动态壁纸：{}", path.display());
@@ -10532,6 +10672,8 @@ impl eframe::App for App {
         // 函数 update
         // 看门狗心跳：每帧打点，监控线程据此判断 UI 是否卡死。
         crate::report::heartbeat(); // 调用 heartbeat
+        // 先处理电源 / 显示事件：后续轮播计时、壁纸恢复都以唤醒后的时间为准。
+        self.handle_power_events(ctx);
         if crate::instances::take_show_request() {
             self.autostart_launch = false;
             crate::report::note("单实例：唤回主界面");

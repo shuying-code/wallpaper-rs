@@ -25,6 +25,7 @@ pub mod online; // 模块 online
 pub mod pages; // v2 页面层：感知 / 硬件
 pub mod permissions; // 模块 permissions
 pub mod platform; // 模块 platform
+pub mod power; // 模块 power：系统休眠 / 唤醒 / 合盖 / 显示变化监听
 pub mod report; // 模块 report
 pub mod sense; // 人脸感知状态机
 pub mod shot; // 模块 shot
