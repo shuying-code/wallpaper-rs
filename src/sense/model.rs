@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use crate::mirrors::GITHUB_PROXIES;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 可选的本地人脸特征模型。
@@ -256,18 +258,29 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// 后台下载指定模型；UI 通过 channel 读取进度。
-pub fn start_download(kind: FaceModelKind) -> Receiver<DownloadMsg> {
+///
+/// `cancel` 用于总开关关闭时立即终止下载线程，避免关闭智能感知后仍在
+/// 后台占用网络与磁盘。
+pub fn start_download(kind: FaceModelKind, cancel: Arc<AtomicBool>) -> Receiver<DownloadMsg> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name(format!("wallpaper-sense-model-{}", kind.file_name()))
         .spawn(move || {
+            if cancel.load(Ordering::SeqCst) {
+                return;
+            }
             if let Some(existing) = resolve(kind) {
                 let _ = tx.send(DownloadMsg::Done(existing));
                 return;
             }
-            let result = download(kind, |done, total| {
-                let _ = tx.send(DownloadMsg::Progress { done, total });
+            let result = download(kind, &cancel, |done, total| {
+                if !cancel.load(Ordering::SeqCst) {
+                    let _ = tx.send(DownloadMsg::Progress { done, total });
+                }
             });
+            if cancel.load(Ordering::SeqCst) {
+                return;
+            }
             match result {
                 Ok(p) => {
                     let _ = tx.send(DownloadMsg::Done(p));
@@ -435,8 +448,12 @@ fn order_by_speed(kind: FaceModelKind, urls: Vec<String>) -> Vec<String> {
 
 fn download(
     kind: FaceModelKind,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("已取消".to_string());
+    }
     std::fs::create_dir_all(dir()).map_err(|e| format!("创建模型目录失败：{e}"))?;
     let candidates = candidate_urls(kind);
     if candidates.is_empty() {
@@ -445,8 +462,11 @@ fn download(
     let ordered = order_by_speed(kind, candidates);
     let mut errors = Vec::new();
     for (index, url) in ordered.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("已取消".to_string());
+        }
         progress(0, kind.size());
-        match download_one(kind, url, &mut progress) {
+        match download_one(kind, url, cancel, &mut progress) {
             Ok(path) => return Ok(path),
             Err(error) => errors.push(format!("渠道 {}：{error}", index + 1)),
         }
@@ -464,8 +484,12 @@ fn download(
 fn download_one(
     kind: FaceModelKind,
     url: &str,
+    cancel: &AtomicBool,
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("已取消".to_string());
+    }
     // ArcFace 约 249 MB，慢速网络下 3 分钟总超时会反复误杀；给足 30 分钟，
     // 同时保留下面的 80 KB/s 低速度切换，避免真的卡在坏渠道上。
     let total_timeout = match kind {
@@ -502,6 +526,11 @@ fn download_one(
     let mut done = 0u64;
     let started = Instant::now();
     loop {
+        if cancel.load(Ordering::SeqCst) {
+            drop(file);
+            let _ = std::fs::remove_file(&part);
+            return Err("已取消".to_string());
+        }
         let read = reader
             .read(&mut buf)
             .map_err(|e| format!("下载中断：{e}"))?;
@@ -626,7 +655,7 @@ mod tests {
     #[ignore = "downloads ~37 MB from the upstream OpenCV Zoo"]
     fn download_official_model_and_verify_pin() {
         let kind = FaceModelKind::Sface128;
-        let p = download(kind, |_, _| {}).expect("download");
+        let p = download(kind, &AtomicBool::new(false), |_, _| {}).expect("download");
         assert!(valid_size(kind, &p));
         assert_eq!(sha256_file(&p).unwrap(), kind.sha256());
     }

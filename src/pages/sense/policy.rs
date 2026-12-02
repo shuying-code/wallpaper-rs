@@ -25,6 +25,8 @@ pub fn ui(ctx: &mut SenseCtx, ui: &mut egui::Ui) {
                     theme::faint()
                 },
             );
+            ui.add_space(8.0);
+            super::master_switch(ui, ctx);
         });
     });
     ui.add_space(10.0);

@@ -74,6 +74,20 @@ pub fn header(ui: &mut Ui, title: &str, subtitle: &str, pill: &str, pill_color: 
     });
 }
 
+/// 页头总开关：打开 / 关闭整个智能感知。实际的后台启停与清理由 App 统一处理。
+pub fn master_switch(ui: &mut Ui, ctx: &mut SenseCtx) {
+    let mut on = ctx.cfg.enable;
+    if ui_kit::switch(ui, &mut on).changed() {
+        ctx.actions
+            .push(crate::pages::PageAction::SetSenseEnabled(on));
+    }
+    ui.label(
+        RichText::new(if on { "总开关已开" } else { "总开关已关" })
+            .size(9.5)
+            .color(if on { theme::accent() } else { theme::faint() }),
+    );
+}
+
 /// 「左说明 + 右控件」的设置行；控件区宽度随窗口收敛。
 pub fn setting_row(
     ui: &mut Ui,

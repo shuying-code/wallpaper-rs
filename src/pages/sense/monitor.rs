@@ -15,7 +15,9 @@ pub fn ui(ctx: &mut SenseCtx, ui: &mut egui::Ui) {
         ui_kit::page_title(
             ui,
             "智能感知",
-            if ctx.view.camera_live {
+            if !ctx.cfg.enable {
+                "总开关关闭 · 摄像头与后台任务均已停止"
+            } else if ctx.view.camera_live {
                 "实时多脸巡检 · 人走锁屏 · 人回自动解锁"
             } else if cam_failed {
                 "没有摄像头时不进行智能感知"
@@ -24,23 +26,29 @@ pub fn ui(ctx: &mut SenseCtx, ui: &mut egui::Ui) {
             },
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (text, color) = match presence {
-                Presence::Present => ("保护中 · 在场", theme::mint()),
-                Presence::Countdown => ("即将锁定", theme::amber()),
-                Presence::Locked => ("已锁定", theme::subtext()),
-                Presence::Stranger => ("陌生人已锁定", theme::danger()),
-                Presence::Unknown => (
-                    if ctx.view.camera_live {
-                        "等待检测"
-                    } else if cam_failed {
-                        "无摄像头 · 感知暂停"
-                    } else {
-                        "摄像头连接中"
-                    },
-                    theme::faint(),
-                ),
+            let (text, color) = if !ctx.cfg.enable {
+                ("总开关已关闭", theme::faint())
+            } else {
+                match presence {
+                    Presence::Present => ("保护中 · 在场", theme::mint()),
+                    Presence::Countdown => ("即将锁定", theme::amber()),
+                    Presence::Locked => ("已锁定", theme::subtext()),
+                    Presence::Stranger => ("陌生人已锁定", theme::danger()),
+                    Presence::Unknown => (
+                        if ctx.view.camera_live {
+                            "等待检测"
+                        } else if cam_failed {
+                            "无摄像头 · 感知暂停"
+                        } else {
+                            "摄像头连接中"
+                        },
+                        theme::faint(),
+                    ),
+                }
             };
             ui_kit::status_pill(ui, text, color);
+            ui.add_space(8.0);
+            super::master_switch(ui, ctx);
         });
     });
     ui.add_space(10.0);
@@ -517,7 +525,9 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                         }
                     }
                 });
-                let detail = if !ctx.view.camera_live {
+                let detail = if !ctx.cfg.enable {
+                    "智能感知总开关已关闭 · 摄像头与所有后台任务均已停止".to_string()
+                } else if !ctx.view.camera_live {
                     if ctx.view.camera_error.is_some() {
                         "未检测到可用摄像头 · 智能感知暂停（不会改用键鼠空闲锁屏）"
                             .to_string()

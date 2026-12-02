@@ -46,6 +46,8 @@ pub enum PageAction {
     ImportFaceModel(FaceModelKind),
     /// 下载人脸识别所需的全部缺失模型与 GPU 运行库。
     DownloadSenseDependencies,
+    /// 智能感知总开关：打开 / 关闭整个智能感知及其后台任务。
+    SetSenseEnabled(bool),
     /// 选择阈值调节主模型；两套模型始终同时参与识别，无需重新录入。
     SetFaceModel(FaceModelKind),
     /// 通过 UAC 以管理员权限重启应用，用于受限硬件通道。

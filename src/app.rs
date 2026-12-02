@@ -325,6 +325,8 @@ enum Action {
     OpenPermissionPage, // 语句
     RequestCameraPermission,
     DownloadSenseDependencies,
+    /// 智能感知总开关：统一负责启动 / 停止摄像头、下载与后台任务。
+    SetSenseEnabled(bool),
     SetFaceModel(FaceModelKind),
     RestartElevated,
     DismissPermissions, // 语句
@@ -764,8 +766,11 @@ pub struct App {
     /// 本轮解锁期间连续失败的定时身份验证次数。
     sense_verify_failures: u32,
     /// 模型下载线程与进度。
-    sense_model_rx:
-        Option<(FaceModelKind, std::sync::mpsc::Receiver<crate::sense::model::DownloadMsg>)>,
+    sense_model_rx: Option<(
+        FaceModelKind,
+        std::sync::mpsc::Receiver<crate::sense::model::DownloadMsg>,
+        Arc<std::sync::atomic::AtomicBool>,
+    )>,
     sense_model_downloaded: u64,
     sense_model_total: u64,
     sense_model_error: Option<String>,
@@ -773,6 +778,8 @@ pub struct App {
     sense_model_retry_at: HashMap<FaceModelKind, Instant>,
     sense_model_queue: VecDeque<FaceModelKind>,
     sense_runtime_rx: Option<Receiver<Result<String, String>>>,
+    /// 运行库下载线程的取消令牌，关闭总开关时置位。
+    sense_runtime_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     sense_runtime_ready: bool,
     sense_runtime_error: Option<String>,
     sense_runtime_retry_at: Option<Instant>,
@@ -1022,6 +1029,7 @@ impl App {
             sense_model_retry_at: HashMap::new(),
             sense_model_queue: VecDeque::new(),
             sense_runtime_rx: None,
+            sense_runtime_cancel: None,
             sense_runtime_ready: !cfg!(windows),
             sense_runtime_error: None,
             sense_runtime_retry_at: None,
@@ -1734,6 +1742,9 @@ impl App {
                 }
                 Action::DownloadSenseDependencies => {
                     self.request_all_sense_dependencies();
+                }
+                Action::SetSenseEnabled(on) => {
+                    self.set_sense_enabled(ctx, on);
                 }
                 Action::SetFaceModel(kind) => {
                     self.switch_sense_model(kind);
@@ -3213,6 +3224,66 @@ impl App {
         }
     }
 
+    /// 智能感知总开关：打开时恢复摄像头与依赖准备；关闭时停止全部后台任务。
+    fn set_sense_enabled(&mut self, ctx: &egui::Context, enabled: bool) {
+        if self.cfg.sense.enable == enabled {
+            return;
+        }
+        self.cfg.sense.enable = enabled;
+        self.cfg.save();
+        if enabled {
+            self.sense_cam_error = None;
+            self.sense_cam_status = "正在加载人脸模型并打开摄像头…".to_string();
+            self.sense_cam_retry_at = Instant::now();
+            self.sense_next_verify = Instant::now() + self.sense_verify_interval();
+            self.sense_last_verify = None;
+            self.sense_verify_failures = 0;
+            self.push_sense_event("智能感知总开关已开启".to_string());
+            self.status = "智能感知已开启：摄像头与人脸识别开始工作".to_string();
+            self.bootstrap_sense_dependencies();
+            self.ensure_sense_camera();
+        } else {
+            if self.sense_lock_ui {
+                self.leave_sense_lock_ui(ctx);
+            }
+            self.stop_sense_background();
+            self.push_sense_event("智能感知总开关已关闭，后台任务已清理".to_string());
+            self.status =
+                "智能感知已关闭：摄像头、模型下载与壁纸虚化均已停止".to_string();
+        }
+        ctx.request_repaint();
+    }
+
+    /// 停止智能感知相关的全部后台工作：摄像头线程、模型 / 运行库下载、
+    /// 待录入状态、状态机与壁纸虚化任务。
+    fn stop_sense_background(&mut self) {
+        self.stop_sense_camera();
+        self.sense_enroll = None;
+        self.sense_pending_enroll = None;
+        self.sense_model_queue.clear();
+        self.sense_model_retry_at.clear();
+        self.sense_model_downloaded = 0;
+        self.sense_model_total = 0;
+        if let Some((_, _, cancel)) = self.sense_model_rx.take() {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if let Some(cancel) = self.sense_runtime_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.sense_runtime_rx = None;
+        self.sense_runtime_retry_at = None;
+        self.sense_runtime_error = None;
+        self.sense = crate::sense::SenseEngine::default();
+        self.sense_last_verify = None;
+        self.sense_verify_failures = 0;
+        self.sense_next_verify = Instant::now();
+        self.sense_pending_tray_hide = false;
+        self.sense_pending_minimize = false;
+        if self.sense_blur_rx.is_none() && self.sense_blurred {
+            self.set_sense_blur(false);
+        }
+    }
+
     fn stop_sense_camera(&mut self) {
         self.sense_cam = None;
         self.sense_cam_live = false;
@@ -3230,7 +3301,7 @@ impl App {
         self.sense_pending_tray_hide = false;
         self.sense_pending_minimize = false;
         self.sense_lock_ui = false;
-        self.stop_sense_camera();
+        self.stop_sense_background();
         // 先等在途的虚化 / 还原任务落地，再做最终还原，避免后台线程
         // 在退出瞬间又把壁纸改成模糊版。
         if let Some(rx) = self.sense_blur_rx.take() {
@@ -3296,7 +3367,7 @@ impl App {
         if self
             .sense_model_rx
             .as_ref()
-            .map(|(active, _)| *active == kind)
+            .map(|(active, _, _)| *active == kind)
             .unwrap_or(false)
         {
             return;
@@ -3332,7 +3403,12 @@ impl App {
             self.sense_model_error = None;
             self.sense_model_downloaded = 0;
             self.sense_model_total = kind.size();
-            self.sense_model_rx = Some((kind, crate::sense::model::start_download(kind)));
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.sense_model_rx = Some((
+                kind,
+                crate::sense::model::start_download(kind, cancel.clone()),
+                cancel,
+            ));
             self.push_sense_event(
                 format!(
                     "开始下载 {}（约 {:.0} MB）：自动测速并选择最快渠道",
@@ -3390,6 +3466,8 @@ impl App {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.sense_runtime_rx = Some(rx);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.sense_runtime_cancel = Some(cancel.clone());
         self.sense_runtime_error = None;
         self.push_sense_event(
             "正在后台准备人脸推理运行库（Windows 优先 DirectML GPU，缺失时自动回退 CPU）"
@@ -3397,9 +3475,9 @@ impl App {
         );
         std::thread::spawn(move || {
             let _ = tx.send(if manual {
-                crate::sense::prefetch_runtime_manual()
+                crate::sense::prefetch_runtime_manual(cancel)
             } else {
-                crate::sense::prefetch_runtime()
+                crate::sense::prefetch_runtime(cancel)
             });
         });
     }
@@ -3416,6 +3494,7 @@ impl App {
             return;
         };
         self.sense_runtime_rx = None;
+        self.sense_runtime_cancel = None;
         match result {
             Ok(path) => {
                 self.sense_runtime_ready = true;
@@ -3453,8 +3532,8 @@ impl App {
 
     fn poll_sense_model(&mut self, now: Instant) {
         let mut msgs = Vec::new();
-        let active = self.sense_model_rx.as_ref().map(|(kind, _)| *kind);
-        if let Some((_, rx)) = self.sense_model_rx.as_ref() {
+        let active = self.sense_model_rx.as_ref().map(|(kind, _, _)| *kind);
+        if let Some((_, rx, _)) = self.sense_model_rx.as_ref() {
             loop {
                 match rx.try_recv() {
                     Ok(msg) => msgs.push(msg),
@@ -3765,7 +3844,7 @@ impl App {
                 }
             });
         let has_current_faces = faces.iter().any(|f| f.current);
-        let active_model = self.sense_model_rx.as_ref().map(|(kind, _)| *kind);
+        let active_model = self.sense_model_rx.as_ref().map(|(kind, _, _)| *kind);
         let model_statuses = FaceModelKind::ALL
             .into_iter()
             .map(|kind| crate::pages::FaceModelStatusView {
@@ -4493,6 +4572,9 @@ impl App {
                 PageAction::DownloadSenseDependencies => {
                     self.request_all_sense_dependencies();
                 }
+                PageAction::SetSenseEnabled(on) => {
+                    actions.push(Action::SetSenseEnabled(on));
+                }
                 PageAction::SetFaceModel(kind) => {
                     self.switch_sense_model(kind);
                 }
@@ -4718,6 +4800,12 @@ impl App {
         match rx.try_recv() {
             Ok(Ok(_)) => {
                 self.sense_blur_rx = None;
+                if !self.cfg.sense.enable && self.sense_blurred {
+                    // 总开关在虚化任务执行期间被关闭：任务完成后立即还原，
+                    // 不能让壁纸停在模糊状态。
+                    self.set_sense_blur(false);
+                    return;
+                }
                 self.push_sense_event(if self.sense_blurred {
                     "壁纸已虚化".to_string()
                 } else {
@@ -5072,6 +5160,9 @@ impl App {
     fn tick_sense(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.poll_sense_blur();
+        if !self.cfg.sense.enable && self.sense_blur_rx.is_none() && self.sense_blurred {
+            self.set_sense_blur(false);
+        }
         self.poll_sense_model(now);
         self.poll_sense_runtime(now);
         self.retry_sense_dependencies(now);
@@ -10014,13 +10105,7 @@ impl App {
                 |ui| {
                     let mut on = self.cfg.sense.enable;
                     if ui_kit::switch(ui, &mut on).changed() {
-                        self.cfg.sense.enable = on;
-                        if on {
-                            self.sense_cam_retry_at = Instant::now();
-                            self.bootstrap_sense_dependencies();
-                        } else {
-                            self.stop_sense_camera();
-                        }
+                        actions.push(Action::SetSenseEnabled(on));
                     }
                 },
             );
@@ -10068,7 +10153,7 @@ impl App {
             let sface_ready = crate::sense::model::ready(FaceModelKind::Sface128);
             let arcface_ready = crate::sense::model::ready(FaceModelKind::ArcFace512);
             let model_ready = sface_ready && arcface_ready;
-            let downloading = self.sense_model_rx.as_ref().map(|(kind, _)| *kind);
+            let downloading = self.sense_model_rx.as_ref().map(|(kind, _, _)| *kind);
             let desc = if model_ready {
                 "SFace 128 维 + ArcFace 512 维均已就绪，两套模型同时参与识别".to_string()
             } else {

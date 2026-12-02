@@ -8,6 +8,7 @@
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tract_onnx::prelude::*;
 
@@ -270,11 +271,14 @@ fn load_directml(bytes: &[u8]) -> Result<ort::session::Session, String> {
 
 #[cfg(windows)]
 fn ensure_ort_gpu_runtime() -> Result<PathBuf, String> {
-    ensure_ort_gpu_runtime_impl(false)
+    ensure_ort_gpu_runtime_impl(false, None)
 }
 
 #[cfg(windows)]
-fn ensure_ort_gpu_runtime_impl(force: bool) -> Result<PathBuf, String> {
+fn ensure_ort_gpu_runtime_impl(
+    force: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<PathBuf, String> {
     use std::sync::{Mutex, OnceLock};
 
     struct RuntimeCache {
@@ -285,6 +289,9 @@ fn ensure_ort_gpu_runtime_impl(force: bool) -> Result<PathBuf, String> {
 
     const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
     static RUNTIME: OnceLock<Mutex<RuntimeCache>> = OnceLock::new();
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err("已取消".to_string());
+    }
     let mut cache = RUNTIME
         .get_or_init(|| {
             Mutex::new(RuntimeCache {
@@ -308,7 +315,7 @@ fn ensure_ort_gpu_runtime_impl(force: bool) -> Result<PathBuf, String> {
     {
         return Err(cache.error.clone());
     }
-    match load_or_install_ort_gpu() {
+    match load_or_install_ort_gpu(cancel) {
         Ok(path) => {
             cache.ready = Some(path.clone());
             cache.failed_at = None;
@@ -316,6 +323,9 @@ fn ensure_ort_gpu_runtime_impl(force: bool) -> Result<PathBuf, String> {
             Ok(path)
         }
         Err(error) => {
+            if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                return Err("已取消".to_string());
+            }
             cache.failed_at = Some(Instant::now());
             cache.error = error.clone();
             Err(error)
@@ -325,24 +335,25 @@ fn ensure_ort_gpu_runtime_impl(force: bool) -> Result<PathBuf, String> {
 
 /// 启动时在后台准备 GPU 运行库。未安装时自动下载；失败后
 /// [`ensure_ort_gpu_runtime`] 会间隔 10 分钟再试。
-pub fn prefetch_runtime() -> Result<String, String> {
-    prefetch_runtime_impl(false)
+pub fn prefetch_runtime(cancel: Arc<AtomicBool>) -> Result<String, String> {
+    prefetch_runtime_impl(false, &cancel)
 }
 
 /// 用户手动点击下载时立即重试，不等待后台 10 分钟冷却。
-pub fn prefetch_runtime_manual() -> Result<String, String> {
-    prefetch_runtime_impl(true)
+pub fn prefetch_runtime_manual(cancel: Arc<AtomicBool>) -> Result<String, String> {
+    prefetch_runtime_impl(true, &cancel)
 }
 
-fn prefetch_runtime_impl(force: bool) -> Result<String, String> {
+fn prefetch_runtime_impl(force: bool, cancel: &AtomicBool) -> Result<String, String> {
     #[cfg(windows)]
     {
-        let path = ensure_ort_gpu_runtime_impl(force)?;
+        let path = ensure_ort_gpu_runtime_impl(force, Some(cancel))?;
         Ok(path.display().to_string())
     }
     #[cfg(not(windows))]
     {
         let _ = force;
+        let _ = cancel;
         Ok("CPU（无需额外运行库）".to_string())
     }
 }
@@ -369,7 +380,10 @@ pub fn runtime_present() -> bool {
 }
 
 #[cfg(windows)]
-fn load_or_install_ort_gpu() -> Result<PathBuf, String> {
+fn load_or_install_ort_gpu(cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err("已取消".to_string());
+    }
     if let Some(ort) = std::env::var_os("ORT_DYLIB_PATH")
         .map(PathBuf::from)
         .and_then(|path| load_runtime_candidate(&path))
@@ -387,7 +401,10 @@ fn load_or_install_ort_gpu() -> Result<PathBuf, String> {
     if let Some(ort) = load_runtime_candidate(&cache.join("onnxruntime.dll")) {
         return Ok(ort);
     }
-    download_ort_gpu_pack(&cache)?;
+    download_ort_gpu_pack(&cache, cancel)?;
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err("已取消".to_string());
+    }
     cleanup_old_ort_runtimes(&cache);
     load_runtime_candidate(&cache.join("onnxruntime.dll")).ok_or_else(|| {
         format!(
@@ -552,7 +569,10 @@ fn cleanup_old_ort_runtimes(current: &Path) {
 /// ONNX Runtime + DirectML 是可选 GPU 加速组件：主安装包不再内置。缺失时从应用
 /// Release 资产的多个 GitHub 加速渠道按需下载并覆盖旧缓存，全部失败只回退 CPU。
 #[cfg(windows)]
-fn download_ort_gpu_pack(dir: &Path) -> Result<(), String> {
+fn download_ort_gpu_pack(dir: &Path, cancel: Option<&AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err("已取消".to_string());
+    }
     const ASSET: &str = "https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-directml-runtime.zip";
     std::fs::create_dir_all(dir).map_err(|e| format!("创建 DirectML 缓存目录失败：{e}"))?;
     let archive = dir.join("directml-runtime.zip");
@@ -578,7 +598,11 @@ fn download_ort_gpu_pack(dir: &Path) -> Result<(), String> {
 
     let mut last = String::new();
     for url in urls {
-        match download_file(&url, &archive) {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            let _ = std::fs::remove_file(&archive);
+            return Err("已取消".to_string());
+        }
+        match download_file(&url, &archive, cancel) {
             Ok(()) if is_zip(&archive) => {
                 let stage = dir.join("stage");
                 let _ = std::fs::remove_dir_all(&stage);
@@ -696,9 +720,12 @@ fn order_zip_urls(urls: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+fn download_file(url: &str, dest: &Path, cancel: Option<&AtomicBool>) -> Result<(), String> {
     use std::io::{Read, Write};
 
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err("已取消".to_string());
+    }
     let agent = ureq::AgentBuilder::new()
         .user_agent(concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Duration::from_secs(20))
@@ -715,6 +742,11 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     let mut reader = resp.into_reader();
     let mut buf = [0u8; 64 * 1024];
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err("已取消".to_string());
+        }
         let n = reader
             .read(&mut buf)
             .map_err(|e| format!("下载 DirectML 运行库中断：{e}"))?;

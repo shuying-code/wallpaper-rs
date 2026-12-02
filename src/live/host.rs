@@ -516,12 +516,14 @@ mod windows_impl {
             .with_ipc_handler(ipc)
             .build(&window)
             .map_err(|error| format!("创建 WebView2 失败：{error}"))?;
-        let overlay_webview = WebViewBuilder::new()
+        // 悬浮控制面板与切台过渡页共用主 WebContext：不会在 exe 旁生成
+        // `<exe>.WebView2`，也避免为两个本地页面再建一套浏览器进程与 profile。
+        let overlay_webview = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_html(overlay_html)
             .with_ipc_handler(overlay_ipc)
             .build(&overlay_window)
             .map_err(|error| format!("创建直播控制面板 WebView2 失败：{error}"))?;
-        let transition_webview = WebViewBuilder::new()
+        let transition_webview = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_html(transition::build_html())
             .with_ipc_handler(transition_ipc)
             .build(&transition_window)
@@ -1032,6 +1034,11 @@ mod windows_impl {
     }
 
     fn webview_data_dir() -> Result<PathBuf, String> {
+        if let Some(dir) = std::env::var_os("WALLPAPER_WEBVIEW_DATA_DIR") {
+            if !dir.is_empty() {
+                return Ok(PathBuf::from(dir));
+            }
+        }
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
