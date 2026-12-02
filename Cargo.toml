@@ -48,6 +48,9 @@ tray-icon = "0.26"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
+# 后台线程降权（缩略图/预览解码、截帧、虚化等）：把 CPU 避让给 UI 线程，
+# 让老机器在滚动图库、切换壁纸时也不容易被后台解码抢满核心。
+windows-sys = { version = "0.61", default-features = false, features = ["Win32_System_Threading"] }
 # 人脸检测 / 特征提取优先走 ONNX Runtime DirectML：同一 EP 覆盖 NVIDIA、
 # AMD、Intel 的 DirectX 12 显卡，无需分别接入 CUDA / ROCm / OpenVINO。
 # `load-dynamic` 不把 ONNX Runtime 链接进 exe，也不需要构建机下载 DLL；GPU
@@ -130,18 +133,19 @@ name = "android.permission.RECEIVE_BOOT_COMPLETED"
 name = "android.permission.POST_NOTIFICATIONS"
 
 [profile.release]
-# 发行性能优先（对所有平台生效）：opt-level=3 开启完整优化与向量化；
-# fat LTO + codegen-units=1 跨 crate 内联；panic=abort 去掉 unwind 表；
-# strip 去掉符号表，减小体积且不影响运行性能。
-opt-level = 3
+# 老机器优先：全局用 opt-level=2（体积更小、编译/分页友好），仅对纯 CPU
+# 热点依赖固定 3，兼顾「流畅度」与「包体积」。fat LTO + codegen-units=1
+# 跨 crate 内联；panic=abort 去掉 unwind 表；strip 去掉符号表。
+opt-level = 2
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
 incremental = false
 
-# 图像解码 + 压缩/色彩转换是纯 CPU 热点（缩略图、预览、gzip 解压、ICC 色彩管理）。
-# 全局已是 opt-level=3；这里显式固定热点依赖的优化级别，防止后续调整全局配置时回退。
+# 图像解码 + 压缩/色彩转换 + ONNX CPU 推理是纯 CPU 热点（缩略图、预览、人脸、
+# gzip 解压、ICC 色彩管理）。全局已降为 opt-level=2；这里显式固定热点依赖到 3，
+# 让这些关键路径在老机器上仍保持完整优化。
 [profile.release.package.image]
 opt-level = 3
 [profile.release.package.zune-jpeg]
@@ -159,4 +163,14 @@ opt-level = 3
 [profile.release.package.moxcms]
 opt-level = 3
 [profile.release.package.flate2]
+opt-level = 3
+[profile.release.package.tract-onnx]
+opt-level = 3
+[profile.release.package.tract-core]
+opt-level = 3
+[profile.release.package.tract-hir]
+opt-level = 3
+[profile.release.package.tract-linalg]
+opt-level = 3
+[profile.release.package.tract-nnef]
 opt-level = 3

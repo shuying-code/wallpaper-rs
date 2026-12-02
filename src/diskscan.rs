@@ -36,6 +36,7 @@ pub fn start(wallpaper_only: bool) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = channel(); // 调用 let
     std::thread::spawn(move || {
         // 调用 spawn
+        crate::platform::enter_background_thread();
         let mut found: Vec<PathBuf> = Vec::new(); // 变量 found
         let mut visited: u64 = 0; // 变量 visited
         for root in roots() {

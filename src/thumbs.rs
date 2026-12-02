@@ -113,6 +113,7 @@ impl Thumbnailer {
         let (tx_res, rx) = channel::<(PathBuf, u64, Option<Thumb>)>(); // 调用 let
         thread::spawn(move || {
             // 调用 spawn
+            crate::platform::enter_background_thread();
             while let Ok((p, gen)) = rx_req.recv() {
                 // 循环
                 let t = load_image(&p, THUMB_MAX); // 变量 t
@@ -193,6 +194,7 @@ impl Previewer {
         let (tx_res, rx) = channel::<(PathBuf, u32, Option<Thumb>)>(); // 调用 let
         thread::spawn(move || {
             // 调用 spawn
+            crate::platform::enter_background_thread();
             while let Ok((p, max)) = rx_req.recv() {
                 // 循环
                 let t = load_image(&p, max); // 变量 t

@@ -203,6 +203,7 @@ impl CameraWorker {
         let join = std::thread::Builder::new()
             .name("wallpaper-sense-camera".to_string())
             .spawn(move || {
+                crate::platform::enter_background_thread();
                 worker_loop(
                     run,
                     threshold_sface,

@@ -36,6 +36,7 @@ pub fn make_blurred(src: &Path, out: &Path, factor: u32) -> Result<(), String> {
 pub fn apply_async(src: PathBuf) -> std::sync::mpsc::Receiver<Result<PathBuf, String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        crate::platform::enter_background_thread();
         let out = blurred_path();
         let res = make_blurred(&src, &out, 14).and_then(|()| {
             crate::wallpaper::set_wallpaper(&out, Fit::Fill)?;
@@ -50,6 +51,7 @@ pub fn apply_async(src: PathBuf) -> std::sync::mpsc::Receiver<Result<PathBuf, St
 pub fn restore_async(src: PathBuf) -> std::sync::mpsc::Receiver<Result<(), String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        crate::platform::enter_background_thread();
         let res = if src.is_file() {
             crate::wallpaper::set_wallpaper(&src, Fit::Fill)
         } else {

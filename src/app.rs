@@ -415,6 +415,7 @@ fn spawn_wall_worker() -> (std::sync::mpsc::Sender<WallJob>, Receiver<WallDone>)
     let (dtx, drx) = std::sync::mpsc::channel::<WallDone>(); // 调用 let
     std::thread::spawn(move || {
         // 调用 spawn
+        crate::platform::enter_background_thread();
         while let Ok(job) = rx.recv() {
             // 循环
             crate::report::thread_state("wallpaper", "设置静态壁纸 / 截帧", true);
@@ -477,6 +478,7 @@ fn spawn_poster_worker() -> (
     let (dtx, drx) = std::sync::mpsc::channel::<(PathBuf, bool)>(); // 调用 let
     std::thread::spawn(move || {
         // 调用 spawn
+        crate::platform::enter_background_thread();
         while let Ok((video, out)) = rx.recv() {
             // 循环
             crate::report::thread_state("poster", "生成动态壁纸首帧海报", true);

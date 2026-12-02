@@ -137,6 +137,28 @@ pub fn wallpaper_support() -> WallpaperSupport {
     } // 块结束
 } // 块结束
 
+/// Best-effort scheduling hint: mark the current thread as low-priority
+/// background work.
+///
+/// CPU-heavy jobs (thumbnail/preview decoding, poster frame generation,
+/// wallpaper blurring, full-disk scanning, camera inference) call this as their
+/// first statement. On Windows this lowers the thread to
+/// `THREAD_PRIORITY_BELOW_NORMAL` so the UI/event loop keeps the remaining
+/// time slice on low-end machines; on non-Windows platforms it is a no-op.
+pub fn enter_background_thread() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ();
+    }
+}
+
 #[cfg(test)] // 语句
 mod tests {
     // 模块 tests
