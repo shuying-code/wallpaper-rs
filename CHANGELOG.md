@@ -21,6 +21,18 @@
 - **降低纹理内存**：本地缩略图纹理上限 300 → 180，在线缩略图 160 → 100。
 
 ### 修复
+- **界面「未响应」误报**：看门狗不再把窗口最小化、托盘隐藏、系统休眠 / 唤醒、
+  锁屏等正常空闲状态当成卡死；Windows 下改用系统 `IsHungAppWindow` 判定窗口
+  是否真的无响应，并在休眠 / 唤醒与窗口不可见时重置心跳。
+- **切换动态壁纸时界面卡顿约 16~18 秒**：动态壁纸宿主线程在等待命令期间持续
+  泵 Win32 消息，避免 Explorer / DWM / mpv 发来的同步消息被无人处理的宿主窗口
+  拖住；停止动态壁纸时先销毁宿主窗口，再有界等待 mpv 退出。
+- **设置静态壁纸可能被无响应程序拖住**：不再使用 `SystemParametersInfoW` 的
+  `SPIF_SENDCHANGE` 同步广播，改为仅写入用户配置后用
+  `PostMessageW(HWND_BROADCAST, WM_SETTINGCHANGE)` 异步通知，设置壁纸立即返回。
+- **启动后 ONNX Runtime 版本不兼容导致 panic**：不再从当前工作目录（开机启动
+  时常为 `C:\Windows\System32`）搜索 `onnxruntime.dll`；加载前校验 DLL 的
+  `GetVersionString`，跳过 1.10 / 1.17 等系统旧版并回退 CPU，而不是直接崩溃。
 - **笔记本合盖 / 系统休眠唤醒后动态壁纸黑屏或卡住**：动态壁纸的 mpv 不再阻止
   系统息屏 / 休眠（`--stop-screensaver=no`）；新增电源与显示事件监听（Windows
   的 `WM_POWERBROADCAST`、盖板 / 显示器电源设置与 `WM_DISPLAYCHANGE`，其他桌面

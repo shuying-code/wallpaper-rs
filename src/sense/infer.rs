@@ -426,18 +426,103 @@ fn load_runtime_candidate(ort: &Path) -> Option<PathBuf> {
     preload_ort_vc_runtime(dir);
     let local_directml = dir.join("DirectML.dll");
     if local_directml.is_file() {
-        if load_library(local_directml.as_os_str()) {
+        if load_library(local_directml.as_os_str()) && ort_dll_compatible(ort) {
             return Some(ort.to_path_buf());
         }
         return None;
     }
     for directml in system_directml_paths() {
-        if directml.is_file() && load_library(directml.as_os_str()) {
+        if directml.is_file() && load_library(directml.as_os_str()) && ort_dll_compatible(ort) {
             return Some(ort.to_path_buf());
         }
     }
     // 最后允许系统按普通 DLL 搜索规则找到 DirectML（例如显卡驱动附带的版本）。
-    load_library(std::ffi::OsStr::new("DirectML.dll")).then(|| ort.to_path_buf())
+    (load_library(std::ffi::OsStr::new("DirectML.dll")) && ort_dll_compatible(ort))
+        .then(|| ort.to_path_buf())
+}
+
+/// 校验候选 `onnxruntime.dll` 是否与当前 `ort` 绑定的 C API 版本兼容。
+///
+/// `ort 2.0.0-rc.10` 只接受 ONNX Runtime 1.22.x；加载到 1.10 / 1.17 等系统
+/// 自带版本时 `ort::api()` 会直接 panic（release 下 panic=abort，整个程序退出）。
+/// 这里在交给 `ort` 之前主动读取 DLL 的 `OrtGetApiBase().GetVersionString`，
+/// 不兼容就跳过该候选，让后续逻辑继续找应用缓存 / 下载运行库，或回退 CPU。
+#[cfg(windows)]
+fn ort_dll_compatible(ort: &Path) -> bool {
+    use std::ffi::{c_char, c_void, CStr};
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct OrtApiBase {
+        get_api: Option<unsafe extern "system" fn(u32) -> *const c_void>,
+        get_version_string: Option<unsafe extern "system" fn() -> *const c_char>,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+        fn FreeLibrary(module: *mut c_void) -> i32;
+    }
+
+    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS：
+    // 让 onnxruntime.dll 的依赖（DirectML / providers_shared / VC 运行库）
+    // 优先从它自己所在目录解析，而不是 System32。
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+
+    let wide: Vec<u16> = ort
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        )
+    };
+    if handle.is_null() {
+        return false;
+    }
+    let proc = unsafe { GetProcAddress(handle, c"OrtGetApiBase".as_ptr() as *const u8) };
+    let compatible = if proc.is_null() {
+        false
+    } else {
+        let get_base: unsafe extern "system" fn() -> *const OrtApiBase =
+            unsafe { std::mem::transmute(proc) };
+        let base = unsafe { get_base() };
+        if base.is_null() {
+            false
+        } else {
+            match unsafe { (*base).get_version_string } {
+                Some(get_version) => {
+                    let ptr = unsafe { get_version() };
+                    if ptr.is_null() {
+                        false
+                    } else {
+                        let version = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
+                        ort_minor_version(&version) == Some(22)
+                    }
+                }
+                None => false,
+            }
+        }
+    };
+    if compatible {
+        // 故意保留已加载的模块：`ort` 随后用完整路径再次 LoadLibrary 时会
+        // 直接复用这个实例，依赖目录也就固定为 DLL 自身目录。
+    } else {
+        unsafe { FreeLibrary(handle) };
+    }
+    compatible
+}
+
+/// 取 ONNX Runtime 版本字符串的次版本号，例如 `1.22.0` → `Some(22)`。
+#[cfg(windows)]
+fn ort_minor_version(version: &str) -> Option<u32> {
+    version.trim().split('.').nth(1)?.parse().ok()
 }
 
 /// ONNX Runtime 的 Windows 构建依赖 MSVC 运行库。运行库包会把它们放在同一
@@ -477,11 +562,10 @@ fn ort_runtime_dirs() -> Vec<PathBuf> {
             }
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        push_unique_path(&mut dirs, cwd.clone());
-        push_unique_path(&mut dirs, cwd.join("target").join("release"));
-        push_unique_path(&mut dirs, cwd.join("target").join("debug"));
-    }
+    // 注意：绝不能搜索「当前工作目录」。通过任务计划 / 开机启动拉起时，
+    // 工作目录常常是 C:\Windows\System32，那里正好有系统自带的旧版
+    // onnxruntime.dll（Windows ML，1.10 / 1.17 等）。把它当成本应用的
+    // GPU 运行库会让 ort 因版本不匹配直接 panic，而不是回退 CPU。
     #[cfg(test)]
     {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -847,6 +931,15 @@ mod tests {
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0].len(), 128);
         assert!(outputs[0].iter().all(|v| v.is_finite()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ort_version_parser_matches_runtime_contract() {
+        assert_eq!(ort_minor_version("1.22.0"), Some(22));
+        assert_eq!(ort_minor_version("1.10.0"), Some(10));
+        assert_eq!(ort_minor_version("1.17.2504.1701"), Some(17));
+        assert_eq!(ort_minor_version("not-a-version"), None);
     }
 
     #[cfg(windows)]

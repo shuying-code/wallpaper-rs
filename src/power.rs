@@ -76,6 +76,15 @@ pub fn try_recv() -> Option<PowerEvent> {
     state().lock().ok()?.queue.pop_front()
 }
 
+/// 处理当前线程窗口队列里的全部待处理消息（Windows）。
+///
+/// 任何创建了窗口的线程都必须持续泵消息。动态壁纸宿主线程会在等待命令的
+/// 间隙调用这里，避免 Explorer / DWM / mpv 发来的同步消息把对方卡住。
+#[cfg(windows)]
+pub fn pump_thread_messages() {
+    unsafe { windows::pump_messages() };
+}
+
 /// 记录事件并请求一次重绘。`Resume` / `DisplayChanged` 会做短时间去重：
 /// Windows 唤醒时通常会连续发多条消息，显示模式切换也可能连续触发多次。
 fn push(event: PowerEvent) {
@@ -238,6 +247,15 @@ mod windows {
         std::thread::spawn(|| unsafe {
             run();
         });
+    }
+
+    /// 抽出当前线程消息队列里的全部消息并分发。
+    pub(super) unsafe fn pump_messages() {
+        let mut msg: Msg = std::mem::zeroed();
+        while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
 
     unsafe fn run() {

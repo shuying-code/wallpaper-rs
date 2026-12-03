@@ -29,7 +29,7 @@
 
 use crate::wallpaper::system_snapshot;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -150,6 +150,14 @@ struct Reporter {
     ui: Mutex<Option<crate::egui::Context>>,
     /// 窗口完全隐藏且没有后台任务：暂停看门狗重绘与卡死判定（休眠不是卡死）。
     ui_idle: AtomicBool,
+    /// 主窗口当前是否对用户可见（未隐藏、未最小化）。
+    ///
+    /// 最小化 / 托盘隐藏时 winit 只会在定时器到点时更新，心跳间隔本来就可能
+    /// 超过 [`HANG_AFTER`]；此时不能把「没在重绘」当成卡死。
+    ui_visible: AtomicBool,
+    /// 主窗口句柄（Windows）：用系统 `IsHungAppWindow` 判断真实无响应，
+    /// 比单纯依赖 egui 心跳更准确，也不会把最小化窗口误报成卡死。
+    main_hwnd: AtomicIsize,
     /// 已上报过的问题签名（去重）。
     seen: Mutex<std::collections::HashSet<String>>,
     /// 已上报条数。
@@ -173,6 +181,8 @@ fn rep() -> &'static Reporter {
         thread_states: Mutex::new(Vec::new()),
         ui: Mutex::new(None),
         ui_idle: AtomicBool::new(false),
+        ui_visible: AtomicBool::new(true),
+        main_hwnd: AtomicIsize::new(0),
         seen: Mutex::new(std::collections::HashSet::new()),
         count: AtomicU64::new(0),
         last_web: Mutex::new(None),
@@ -226,6 +236,20 @@ pub fn bind_ui(ctx: crate::egui::Context) {
 /// 开始时由 App 恢复为 `false`，下一帧心跳会重新接上。
 pub fn set_ui_idle(idle: bool) {
     rep().ui_idle.store(idle, Ordering::Relaxed);
+}
+
+/// 标记主窗口是否对用户可见（未隐藏、未最小化）。
+///
+/// 窗口不可见时 egui 可能只在轮播定时点更新，心跳间隔天然大于卡死阈值；
+/// 看门狗必须跳过这段时间的判定。
+pub fn set_ui_visible(visible: bool) {
+    rep().ui_visible.store(visible, Ordering::Relaxed);
+}
+
+/// 登记主窗口句柄（Windows）。看门狗用它调用系统 `IsHungAppWindow`，
+/// 区分「窗口真的没响应」和「窗口只是没在重绘」。
+pub fn set_main_window(hwnd: isize) {
+    rep().main_hwnd.store(hwnd, Ordering::Relaxed);
 }
 
 /// 追加一条「面包屑」：记录运行期的关键动作，供卡死 / 崩溃上报时还原现场。
@@ -409,6 +433,17 @@ pub fn heartbeat() {
     r.beat_seen.store(true, Ordering::Relaxed);
 }
 
+/// 重置心跳基线（系统休眠 / 唤醒、显示重新点亮时调用）。
+///
+/// 这些场景下 UI 线程本来就可能长时间没有机会重绘；重置后看门狗从当前时刻
+/// 重新计时，避免把睡眠时长误判成卡死。
+pub fn reset_heartbeat() {
+    let r = rep();
+    r.beat_ms
+        .store(r.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+    r.beat_wall.store(now_wall(), Ordering::Relaxed);
+}
+
 /// 上报一个「非网络」的功能性错误（供各模块调用）。网络类错误会被忽略。
 #[track_caller]
 pub fn report_error(source: &str, msg: &str) {
@@ -494,6 +529,27 @@ fn watchdog() {
             stale_hits = 0;
             continue;
         }
+        if !r.ui_visible.load(Ordering::Relaxed) {
+            // 最小化 / 托盘隐藏：egui 只在轮播到点等定时事件更新，长时间没有
+            // 心跳是正常现象；重置心跳，不做卡死判定。
+            let now = r.start.elapsed().as_millis() as u64;
+            r.beat_ms.store(now, Ordering::Relaxed);
+            r.beat_wall.store(now_wall(), Ordering::Relaxed);
+            stale_hits = 0;
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            // Windows 上用系统级的「窗口无响应」判定作为闸门：窗口消息队列仍在
+            // 正常处理时，即使没有每帧重绘也不能算卡死（最小化 / 被遮挡 / 锁屏
+            // 都属于这种情况）。只有系统确认窗口真的无响应时才继续走下面的
+            // 心跳超时判定，避免把空闲误报成 hang。
+            let hwnd = r.main_hwnd.load(Ordering::Relaxed);
+            if hwnd != 0 && !window_is_hung(hwnd) {
+                stale_hits = 0;
+                continue;
+            }
+        }
         if !r.enabled.load(Ordering::Relaxed) || !r.beat_seen.load(Ordering::Relaxed) {
             continue;
         }
@@ -544,6 +600,20 @@ fn scene_or_unknown() -> String {
     } else {
         scene
     }
+}
+
+/// 系统是否认为该窗口已无响应（Windows）。
+///
+/// `IsHungAppWindow` 由 USER32 维护：窗口线程超过约 5 秒不处理消息才会返回
+/// `true`。与 egui 心跳相比，它不会因为窗口最小化、被遮挡、锁屏或单纯空闲
+/// 而误报。
+#[cfg(windows)]
+fn window_is_hung(hwnd: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsHungAppWindow(hwnd: *mut std::ffi::c_void) -> i32;
+    }
+    unsafe { IsHungAppWindow(hwnd as *mut std::ffi::c_void) != 0 }
 }
 
 /// 记录事件：先写本地日志，再（在启用时、去重后）上报。

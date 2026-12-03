@@ -344,10 +344,18 @@ fn windows_impl(path: &Path, fit: Fit) -> Result<(), String> {
             SPI_SETDESKWALLPAPER,                   // 语句
             0,                                      // 语句
             wide.as_ptr() as *mut std::ffi::c_void, // 语句
-            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,   // 语句
+            // 只用 SPIF_UPDATEINIFILE 落盘，不要 SPIF_SENDCHANGE：后者会同步
+            // 广播 WM_SETTINGCHANGE 并等待所有顶层窗口响应，桌面里只要有一个
+            // 程序卡住，设置壁纸就会阻塞数秒甚至更久。
+            SPIF_UPDATEINIFILE, // 语句
         ) // 块结束
     }; // 块结束
     let mut ok = call(); // 变量 ok
+    if ok != 0 {
+        // 用 PostMessage 异步通知「桌面设置已变化」：立即返回，不等待其它
+        // 窗口处理，因此不会被无响应的第三方程序拖住。
+        post_setting_change();
+    }
                          // If the readback doesn't match yet, nudge once more (some configurations
                          // need a second call before the desktop repaints immediately).
     if ok != 0 && !same_path(current_wallpaper().as_deref(), path) {
@@ -490,8 +498,6 @@ const SPI_GETDESKWALLPAPER: u32 = 0x0073; // 常量 SPI_GETDESKWALLPAPER
 #[cfg(windows)] // 语句
 const SPIF_UPDATEINIFILE: u32 = 0x0001; // 常量 SPIF_UPDATEINIFILE
 #[cfg(windows)] // 语句
-const SPIF_SENDCHANGE: u32 = 0x0002; // 常量 SPIF_SENDCHANGE
-#[cfg(windows)] // 语句
 const HKEY_CURRENT_USER: isize = 0x80000001u32 as i32 as isize; // 常量 HKEY_CURRENT_USER
 #[cfg(windows)] // 语句
 const HKEY_LOCAL_MACHINE: isize = 0x80000002u32 as i32 as isize; // 常量 HKEY_LOCAL_MACHINE
@@ -522,6 +528,31 @@ extern "system" {
         pv_param: *mut std::ffi::c_void, // 字段 pv_param
         f_win_ini: u32,                  // 字段 f_win_ini
     ) -> i32; // 语句
+    fn PostMessageW(
+        hwnd: isize,
+        msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> i32; // 函数 PostMessageW
+} // 块结束
+
+/// 异步广播「桌面设置已变化」，不等待任何窗口响应。
+#[cfg(windows)] // 语句
+fn post_setting_change() {
+    // 函数 post_setting_change
+    const HWND_BROADCAST: usize = 0xFFFF; // 常量 HWND_BROADCAST
+    const WM_SETTINGCHANGE: u32 = 0x001A; // 常量 WM_SETTINGCHANGE
+    // WM_SETTINGCHANGE 的 lParam 必须指向以 NUL 结尾的 "Wallpaper" 字符串，
+    // 且消息处理前要保持有效；静态数组满足这个生命周期要求。
+    const WALLPAPER: [u16; 10] = [87, 97, 108, 108, 112, 97, 112, 101, 114, 0];
+    unsafe {
+        PostMessageW(
+            HWND_BROADCAST as isize,
+            WM_SETTINGCHANGE,
+            SPI_SETDESKWALLPAPER as usize,
+            WALLPAPER.as_ptr() as isize,
+        ); // 调用 PostMessageW
+    } // 块结束
 } // 块结束
 
 #[cfg(windows)] // 语句

@@ -693,7 +693,12 @@ mod imp {
     /// 停止动态壁纸：结束 mpv 并销毁桌面层窗口。
     pub fn stop() -> Result<(), String> {
         let mut guard = HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
-        if let Some(mut h) = guard.take() {
+        let host = guard.take();
+        drop(guard);
+        if let Some(mut h) = host {
+            // 先销毁宿主窗口再等 mpv：wait 最多 3 秒，期间不能让一个「无人泵
+            // 消息」的窗口继续存在，否则 Explorer / DWM 的同步消息会一起卡住。
+            unsafe { destroy_window(h.window) };
             let _ = h.child.kill();
             // 有界等待：kill 已发 TerminateProcess，正常瞬时退出；万一 mpv 挂死，
             // 也不能无限 `wait()` 把调用线程（可能是 UI 线程）拖住。
@@ -704,7 +709,6 @@ mod imp {
                     Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
                 }
             }
-            unsafe { destroy_window(h.window) };
         }
         Ok(())
     }

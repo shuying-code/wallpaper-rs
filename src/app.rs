@@ -520,6 +520,13 @@ impl LiveSlot {
             c.notify_one();
         }
     }
+
+    /// 取走待处理命令（Windows 宿主线程用轮询 + 消息泵，不阻塞在条件变量）。
+    #[cfg(windows)]
+    fn take(&self) -> Option<LiveCmd> {
+        let (m, _) = &*self.inner;
+        m.lock().ok().and_then(|mut g| g.take())
+    }
 }
 
 /// Windows 上把动态壁纸宿主操作放到后台线程执行：`create_host_window` 会与
@@ -536,6 +543,17 @@ fn spawn_live_worker() -> (LiveSlot, Receiver<(Option<PathBuf>, Result<(), Strin
     let (dtx, drx) = std::sync::mpsc::channel::<(Option<PathBuf>, Result<(), String>)>();
     let s = slot.clone();
     std::thread::spawn(move || loop {
+        #[cfg(windows)]
+        let cmd = loop {
+            // 宿主窗口属于本线程：必须持续泵消息，否则 Explorer / DWM / mpv
+            // 发来的同步消息会把对方一起阻塞（表现为整个桌面卡住）。
+            crate::power::pump_thread_messages();
+            if let Some(cmd) = s.take() {
+                break Some(cmd);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        #[cfg(not(windows))]
         let cmd = {
             let (m, c) = &*s.inner;
             let mut g = match m.lock() {
@@ -548,8 +566,9 @@ fn spawn_live_worker() -> (LiveSlot, Receiver<(Option<PathBuf>, Result<(), Strin
                     Err(_) => return,
                 };
             }
-            g.take().unwrap()
+            g.take()
         };
+        let Some(cmd) = cmd else { return };
         crate::report::thread_state("live", "动态壁纸宿主", true);
         let (what, res) = match cmd {
             LiveCmd::Set(p) => {
@@ -917,6 +936,8 @@ impl App {
                 }) // 语句
                 .unwrap_or(0) // 语句
         }; // 块结束
+        #[cfg(windows)] // 语句
+        crate::report::set_main_window(window_hwnd); // 让看门狗用系统「无响应」判定
         let initial_face_model = cfg.sense.face_model;
         let mut app = Self { // 变量 app
             applied_theme: cfg.theme, // 字段 applied_theme
@@ -1850,6 +1871,8 @@ impl App {
     }
 
     fn on_system_suspend(&mut self) {
+        // 休眠期间 UI 线程不会打心跳，别把睡眠时长算成「未响应」。
+        crate::report::reset_heartbeat();
         crate::report::note("系统即将休眠：暂停媒体并结束直播");
         // 音乐 / 视频暂停而不是继续播放：唤醒后音频设备可能已失效，避免卡顿或突然外放。
         if let Some(mpv) = self.media_mpv.as_mut() {
@@ -1864,6 +1887,8 @@ impl App {
     }
 
     fn on_system_resume(&mut self) {
+        // 唤醒后从当前时刻重新计算心跳，避免睡眠 / 挂起被误报为卡死。
+        crate::report::reset_heartbeat();
         crate::report::note("系统从休眠/挂起恢复：准备恢复壁纸");
         // 休眠期间轮播计时可能跨过整个睡眠时长；先重置，避免刚唤醒就换图。
         self.last_switch = Instant::now();
@@ -1967,6 +1992,7 @@ impl App {
     /// 不再打心跳，避免把正常的休眠误报成卡死。
     fn sync_background_mode(&mut self, ctx: &egui::Context) {
         let minimized = self.window_minimized(ctx);
+        crate::report::set_ui_visible(!self.window_hidden && !minimized);
         if !self.window_hidden && !minimized {
             self.background_pulse.set(false);
             crate::report::set_ui_idle(false);
