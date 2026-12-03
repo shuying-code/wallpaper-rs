@@ -50,6 +50,9 @@ const HANG_AFTER: Duration = Duration::from_secs(12);
 const POLL: Duration = Duration::from_secs(2);
 /// 判定卡死需要连续命中的轮数：单次抖动不算，避免误报。
 const HANG_CONFIRM: u32 = 3;
+/// 单次心跳间隔超过该值，视为看门狗线程本身被挂起（系统休眠 / 进程冻结），
+/// 而不是 UI 卡死：真实卡死会在 12 秒 + 确认轮次内先上报。
+const SUSPEND_GAP: Duration = Duration::from_secs(300);
 /// 单次运行最多上报的条数（防止刷屏）。
 const MAX_REPORTS: u64 = 12;
 /// 无 token 时「打开网页」的最小间隔（同一条问题去重已挡掉大部分）。
@@ -551,6 +554,12 @@ fn watchdog() {
             }
         }
         if !r.enabled.load(Ordering::Relaxed) || !r.beat_seen.load(Ordering::Relaxed) {
+            // 上报关闭或尚未收到首个心跳：不累计时间，避免重新启用后把空档
+            // 误当成一次超长卡死。
+            let now = r.start.elapsed().as_millis() as u64;
+            r.beat_ms.store(now, Ordering::Relaxed);
+            r.beat_wall.store(now_wall(), Ordering::Relaxed);
+            stale_hits = 0;
             continue;
         }
         // 移动端（Android）在切到后台时系统会暂停事件循环，界面不打点属于正常现象，
@@ -566,6 +575,14 @@ fn watchdog() {
         let wall_gap = now_wall().saturating_sub(r.beat_wall.load(Ordering::Relaxed));
         let mono_gap_s = gaps / 1000;
         if wall_gap > mono_gap_s + 30 {
+            r.beat_ms.store(now, Ordering::Relaxed);
+            r.beat_wall.store(now_wall(), Ordering::Relaxed);
+            stale_hits = 0;
+            continue;
+        }
+        if gaps >= SUSPEND_GAP.as_millis() as u64 {
+            // 看门狗线程和 UI 线程一起被系统挂起（休眠 / 休眠恢复、进程被冻结）：
+            // 单个间隔可达几十分钟甚至数小时，绝不是 UI 单方面卡死。
             r.beat_ms.store(now, Ordering::Relaxed);
             r.beat_wall.store(now_wall(), Ordering::Relaxed);
             stale_hits = 0;
