@@ -5,7 +5,7 @@
 //! 则通过 mpv 的 JSON IPC 通道发送命令、读取进度，避免卡住 egui 的事件循环。
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -275,6 +275,10 @@ pub struct State {
     pub paused: bool,
     pub path: Option<PathBuf>,
     pub title: String,
+    /// 当前媒体的来源（本地音乐 / 本地视频 / 咪咕音乐库）。
+    pub source: String,
+    /// 当前是否是网络音频（音乐库歌曲），此时 `path` 为空。
+    pub online: bool,
     pub time: f64,
     pub duration: f64,
     pub volume: f64,
@@ -283,6 +287,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn has_media(&self) -> bool {
+        self.path.is_some() || self.online
+    }
+
     pub fn progress(&self) -> f32 {
         if self.duration > 0.0 {
             (self.time / self.duration).clamp(0.0, 1.0) as f32
@@ -384,6 +392,9 @@ impl Mpv {
             .stderr(Stdio::null());
         if initial_muted {
             cmd.arg("--mute=yes");
+        }
+        if let Some(log) = std::env::var_os("WP_MPV_LOG") {
+            cmd.arg(format!("--log-file={}", std::path::PathBuf::from(log).display()));
         }
         if let Some((_, title)) = live {
             cmd.arg("--idle=no")
@@ -506,6 +517,9 @@ impl Mpv {
         }
         self.command(&["loadfile", &path.to_string_lossy(), "replace"])?;
         self.state.path = Some(path.to_path_buf());
+        self.state.online = false;
+        self.state.source.clear();
+        self.state.active = true;
         self.state.title = path
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -516,6 +530,30 @@ impl Mpv {
         self.state.ended = false;
         self.state.error = None;
         Ok(())
+    }
+
+    /// 播放网络音频（音乐库歌曲）。播放地址由调用方在播放前即时解析。
+    pub fn play_url(&mut self, url: &str, title: &str, source: &str) -> Result<(), String> {
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err("播放地址不是有效的网络音频".to_string());
+        }
+        self.command(&["loadfile", url, "replace"])?;
+        self.state.path = None;
+        self.state.online = true;
+        self.state.source = source.to_string();
+        self.state.title = title.to_string();
+        self.state.active = true;
+        self.state.time = 0.0;
+        self.state.duration = 0.0;
+        self.state.paused = false;
+        self.state.ended = false;
+        self.state.error = None;
+        Ok(())
+    }
+
+    /// 设置当前媒体来源（本地音乐 / 本地视频）。
+    pub fn set_source(&mut self, source: &str) {
+        self.state.source = source.to_string();
     }
 
     pub fn toggle_pause(&mut self) -> Result<(), String> {
@@ -795,13 +833,23 @@ fn apply_property(state: &mut State, key: &str, val: &serde_json::Value) {
         }
         "media-title" => {
             if let Some(t) = val.as_str() {
-                state.title = t.to_string();
+                // 网络音频的 media-title 是签名 URL 的文件名片段，不能当歌名；
+                // 标题始终保留音乐库传入的「歌曲名 · 歌手」。
+                if !state.online {
+                    state.title = t.to_string();
+                }
             }
         }
         "path" => {
             if let Some(p) = val.as_str() {
                 if !p.is_empty() {
-                    state.path = Some(PathBuf::from(p));
+                    if p.starts_with("http://") || p.starts_with("https://") {
+                        // 网络流不写入本地路径，避免播放器页把它当成文件显示。
+                        state.online = true;
+                    } else {
+                        state.path = Some(PathBuf::from(p));
+                        state.online = false;
+                    }
                     state.active = true;
                 }
             }
@@ -847,6 +895,45 @@ fn parse_answer(line: &str) -> Option<Answer> {
 type IpcWriter = Box<dyn Write + Send>;
 type IpcReader = Box<dyn BufRead + Send>;
 type IpcPair = (IpcWriter, IpcReader);
+
+/// Windows 命名管道的同步读写会按「文件对象」串行化：读线程一旦阻塞在
+/// `ReadFile`，同一连接上的 `WriteFile` 也会被卡住。读取前先用
+/// `PeekNamedPipe` 确认有数据，保证任何时候都不会留下挂起的同步读。
+#[cfg(windows)]
+struct PipeReader {
+    file: std::fs::File,
+}
+
+#[cfg(windows)]
+impl Read for PipeReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match peek_available(&self.file) {
+                Some(0) => std::thread::sleep(Duration::from_millis(2)),
+                Some(_) => return self.file.read(buf),
+                None => return Ok(0),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn peek_available(file: &std::fs::File) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let mut available = 0u32;
+    let ok = unsafe {
+        PeekNamedPipe(
+            file.as_raw_handle() as _,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut available,
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
 
 /// 写端包装：实际写入放到独立线程，调用方最多等一小段时间。
 /// Windows 命名管道在不可写时会阻塞 `write_all`，这里保证播放器 API 不会挂住 UI。
@@ -932,7 +1019,7 @@ fn connect(name: &str) -> Option<IpcPair> {
     let reader = file.try_clone().ok()?;
     Some((
         Box::new(file),
-        Box::new(BufReader::new(reader)) as IpcReader,
+        Box::new(BufReader::new(PipeReader { file: reader })) as IpcReader,
     ))
 }
 

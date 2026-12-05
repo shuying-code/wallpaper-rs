@@ -189,6 +189,9 @@ fn parse_items(html: &str) -> Vec<Item> {
                     } else {
                         None
                     };
+                    let lower = title.to_lowercase();
+                    let is_video =
+                        lower.contains("live wallpaper") || lower.contains("animated wallpaper");
                     out.push(Item {
                         id: if id == 0 {
                             crate::websrc::fnv(&href)
@@ -201,6 +204,7 @@ fn parse_items(html: &str) -> Vec<Item> {
                         src: SRC_MOTIONBGS,
                         full_url,
                         video_url: Some(format!("{BASE}/dl/hd/{id}/")),
+                        is_video,
                     });
                 }
             }
@@ -242,6 +246,7 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
     }
     Ok(Full {
         id: item.id,
+        src: item.src,
         title: item.title.clone(),
         url,
         path: dest,
@@ -275,6 +280,15 @@ mod tests {
             Some("https://motionbgs.com/dl/hd/10270/")
         );
         assert_eq!(it.src, SRC_MOTIONBGS);
+        assert!(it.is_video);
+    }
+
+    #[test]
+    fn treats_animated_wallpaper_as_video() {
+        let html = r#"<section class=tmb><a title="Itachi Uchiha in Front of the Red Moon animated wallpaper" href=/itachi-uchiha-red-moon> <figure><picture><source srcset=/i/c/364x205/media/10582/itachi-uchiha-red-moon.3840x2160.jpg><img alt="" height=205 src=/i/c/364x205/media/10582/itachi-uchiha-red-moon.3840x2160.jpg width=364></picture></figure> </a></section>"#;
+        let items = parse_items(html);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].is_video);
     }
 
     #[test]

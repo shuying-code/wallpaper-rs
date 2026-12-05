@@ -4,6 +4,7 @@
 //! `App` 里，这样切换一级菜单不会打断正在播放的媒体。
 
 pub mod music;
+pub mod library;
 pub mod video;
 
 use crate::config::MediaCfg;
@@ -47,6 +48,8 @@ pub struct MediaCtx<'a> {
     pub scanning: bool,
     pub mpv_ready: bool,
     pub error: Option<String>,
+    /// 当前音乐来源（显示在当前歌曲下方；视频页不使用）。
+    pub source: &'a str,
 }
 
 /// 顶部标题 + 目录工具条。
@@ -171,7 +174,7 @@ fn dirs_for<'a>(ctx: &'a MediaCtx) -> &'a [std::path::PathBuf] {
 /// 播放控制条。返回时页面继续画列表。
 pub fn player(ctx: &mut MediaCtx, ui: &mut egui::Ui) {
     let st = ctx.state;
-    let has = st.path.is_some();
+    let has = st.has_media();
     ui_kit::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -184,16 +187,28 @@ pub fn player(ctx: &mut MediaCtx, ui: &mut egui::Ui) {
             };
             ui_kit::badge(ui, badge, fill, color);
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(if has {
-                    media::short_name(st.path.as_deref().unwrap_or(std::path::Path::new("")))
+            ui.vertical(|ui| {
+                let display_title = if st.online {
+                    st.title.clone()
+                } else if let Some(path) = st.path.as_deref() {
+                    media::short_name(path)
                 } else {
                     "选择列表中的文件开始播放".to_string()
-                })
-                .size(13.0)
-                .strong()
-                .color(theme::text()),
-            );
+                };
+                ui.label(
+                    RichText::new(display_title)
+                    .size(13.0)
+                    .strong()
+                    .color(theme::text()),
+                );
+                if ctx.kind == Kind::Audio {
+                    ui.label(
+                        RichText::new(format!("音乐来源：{}", ctx.source))
+                            .size(9.5)
+                            .color(theme::faint()),
+                    );
+                }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui_kit::small_button(ui, "停止").clicked() {
                     ctx.actions.push(MediaAction::Stop);
@@ -293,7 +308,7 @@ pub fn player(ctx: &mut MediaCtx, ui: &mut egui::Ui) {
             });
         }
         ui.add_space(6.0);
-        let play_label = if st.paused {
+        let play_label = if !has || st.paused {
             "▶ 播放"
         } else {
             "⏸ 暂停"

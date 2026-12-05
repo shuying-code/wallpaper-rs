@@ -89,9 +89,14 @@ fn main() -> eframe::Result<()> {
         wallpaper_rs::elevate::wait_for_relaunch_handoff(pid);
     }
 
-    let show_existing = !wallpaper_rs::autostart::started_from_autostart();
-    if !wallpaper_rs::instances::claim_single_instance(env!("CARGO_PKG_VERSION"), show_existing) {
-        return Ok(());
+    // 截图 / 自动化渲染模式允许与正在运行的桌面实例并存，否则单实例锁会让
+    // `--shots` 在用户已打开应用时静默退出。
+    if std::env::var_os("WP_SHOT_DIR").is_none() {
+        let show_existing = !wallpaper_rs::autostart::started_from_autostart();
+        if !wallpaper_rs::instances::claim_single_instance(env!("CARGO_PKG_VERSION"), show_existing)
+        {
+            return Ok(());
+        }
     }
 
     let native = wallpaper_rs::native_options(); // 变量 native

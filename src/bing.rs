@@ -175,6 +175,7 @@ fn parse_page(body: &str, page: u32) -> Result<Page, String> {
                 src: SRC_BING,
                 full_url: image_url(urlbase, true),
                 video_url: None,
+                is_video: false,
             }
         })
         .collect();
@@ -216,6 +217,7 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
     }
     Ok(Full {
         id: item.id,
+        src: SRC_BING,
         title: item.title.clone(),
         url,
         path: dest,

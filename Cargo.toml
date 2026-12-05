@@ -50,7 +50,17 @@ tray-icon = "0.26"
 winreg = "0.52"
 # 后台线程降权（缩略图/预览解码、截帧、虚化等）：把 CPU 避让给 UI 线程，
 # 让老机器在滚动图库、切换壁纸时也不容易被后台解码抢满核心。
-windows-sys = { version = "0.61", default-features = false, features = ["Win32_System_Threading"] }
+windows-sys = { version = "0.61", default-features = false, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 # 人脸检测 / 特征提取优先走 ONNX Runtime DirectML：同一 EP 覆盖 NVIDIA、
 # AMD、Intel 的 DirectX 12 显卡，无需分别接入 CUDA / ROCm / OpenVINO。
 # `load-dynamic` 不把 ONNX Runtime 链接进 exe，也不需要构建机下载 DLL；GPU

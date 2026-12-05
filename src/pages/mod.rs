@@ -8,7 +8,10 @@ pub mod live;
 pub mod media;
 pub mod sense;
 
+use crate::armoury::keyboard::KeyboardSnapshot;
+use crate::armoury::mouse::MouseSnapshot;
 use crate::armoury::{AuraDevice, AuraHealth, AuraSnapshot, FanSnapshot, LightMode};
+use crate::config::KeyBindingCfg;
 use crate::sense::model::FaceModelKind;
 use crate::sense::SenseStatus;
 
@@ -23,6 +26,32 @@ pub enum PageAction {
     ApplyAura,
     /// 后台重新采样硬件。
     RefreshHardware,
+    /// 下发键盘灯效（后台线程，约 1 秒）。
+    ApplyKeyboardLighting,
+    /// 下发键盘性能 / 按键功能字段。
+    ApplyKeyboardPerformance,
+    /// 下发 YOGO75 PRO 点阵屏灯效。
+    ApplyKeyboardDotLight,
+    /// 下发本地宏列表到键盘固件。
+    ApplyKeyboardMacros,
+    /// 写入一个键位（基础层 / Fn 层）。
+    ApplyKeyboardKeymap {
+        layer: u8,
+        index: u16,
+        binding: KeyBindingCfg,
+    },
+    /// 下发鼠标 DPI 档位与档位颜色。
+    ApplyMouseDpi,
+    /// 下发鼠标灯效。
+    ApplyMouseLighting,
+    /// 下发鼠标回报率与 X/Y 灵敏度。
+    ApplyMousePerformance,
+    /// 下发鼠标按键矩阵（前 7 项可编辑，后 9 项原样保留）。
+    ApplyMouseMatrix,
+    /// 切换鼠标设备配置（1..6）。
+    ApplyMouseProfile(u8),
+    /// 下发 Windows 指针速度 / 双击速度 / 滚轮行数。
+    ApplyMouseOs,
     /// 立即锁屏。
     LockNow,
     /// 「我还在」：重置离开计时。
@@ -155,6 +184,8 @@ pub struct EnrollView {
 pub struct HardwareView {
     pub aura: AuraSnapshot,
     pub fans: FanSnapshot,
+    pub keyboard: KeyboardSnapshot,
+    pub mouse: MouseSnapshot,
     pub system: crate::armoury::SystemSnapshot,
     /// 当前进程是否已获得管理员权限（非 Windows 恒为 true）。
     pub elevated: bool,
@@ -176,6 +207,18 @@ impl HardwareView {
     }
     pub fn modes(&self) -> &[LightMode] {
         &self.aura.modes
+    }
+    pub fn keyboard_ready(&self) -> bool {
+        self.keyboard.health_ok()
+    }
+    pub fn keyboard_note(&self) -> Option<String> {
+        self.keyboard.health.as_ref().map(|h| h.summary())
+    }
+    pub fn mouse_ready(&self) -> bool {
+        self.mouse.health_ok()
+    }
+    pub fn mouse_note(&self) -> Option<String> {
+        self.mouse.health.as_ref().map(|h| h.summary())
     }
 }
 

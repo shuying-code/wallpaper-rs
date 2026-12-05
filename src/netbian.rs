@@ -159,6 +159,7 @@ fn parse_items(html: &str) -> Vec<Item> {
             src: SRC_NETBIAN,
             full_url: None,
             video_url: None,
+            is_video: false,
         });
     }
     out
@@ -358,6 +359,7 @@ pub fn full(item: &Item, cache_dir: &Path) -> Result<Full, String> {
     };
     Ok(Full {
         id: item.id,
+        src: item.src,
         title,
         url,
         path: dest,

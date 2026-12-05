@@ -27,6 +27,9 @@ pub struct FavItem {
     /// 已知动态壁纸（mp4）直链。
     #[serde(default)] // 语句
     pub video_url: Option<String>, // 字段 video_url
+    /// 是否为动态壁纸（旧收藏没有该字段时按来源推断）。
+    #[serde(default)] // 语句
+    pub is_video: bool, // 字段 is_video
 } // 块结束
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)] // 语句
@@ -317,6 +320,469 @@ impl Default for FansCfg {
     }
 }
 
+/// 键盘改键的目标定义（Evision V2 三元组 + 展示名）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct KeyBindingCfg {
+    /// 键值类别：0x10 键盘 HID、0x30 多媒体、0x50 特殊键。
+    pub class: u8,
+    /// 修饰键位或子类型。
+    #[serde(default)]
+    pub code: u8,
+    /// HID Usage / 多媒体 Usage 低字节。
+    #[serde(default)]
+    pub code1: u8,
+    /// 界面展示名（只用于显示，不影响写入）。
+    #[serde(default)]
+    pub label: String,
+}
+
+impl KeyBindingCfg {
+    pub fn new(class: u8, code: u8, code1: u8, label: impl Into<String>) -> Self {
+        Self {
+            class,
+            code,
+            code1,
+            label: label.into(),
+        }
+    }
+
+    pub fn none() -> Self {
+        Self {
+            class: 0,
+            code: 0,
+            code1: 0,
+            label: "恢复默认".to_string(),
+        }
+    }
+}
+
+/// 高级键配置：连发（Fire）或组合键（Combination）。
+///
+/// Evision V2 固件用三元组表达这两类高级键：
+/// - 连发：`[0x70, interval_ms, count]`，`count = 255` 表示持续触发；
+/// - 组合键：`[0x10, modifiers, key]`，`modifiers` 为 Ctrl/Shift/Alt/Win 位掩码。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct AdvancedKeyCfg {
+    /// `fire` 或 `combo`。
+    pub kind: String,
+    /// 连发间隔（毫秒，1..=254）。
+    #[serde(default = "default_fire_interval")]
+    pub interval_ms: u8,
+    /// 连发次数（1..=254），255 表示持续触发。
+    #[serde(default = "default_fire_count")]
+    pub count: u8,
+    /// 组合键修饰位：1 Ctrl、2 Shift、4 Alt、8 Win。
+    #[serde(default)]
+    pub modifiers: u8,
+    /// 连发目标键 / 组合键基础键。
+    #[serde(default)]
+    pub target: KeyBindingCfg,
+}
+
+/// 本地宏编辑；点击「下发宏到键盘」后按 0x2D 数据包写入固件。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct KeyboardMacroStepCfg {
+    pub key: String,
+    #[serde(default = "default_macro_delay")]
+    pub delay_ms: u16,
+    /// 按住时长（毫秒），固件写入时生成按下 / 抬起两条动作。
+    #[serde(default = "default_macro_hold")]
+    pub hold_ms: u16,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct KeyboardMacroCfg {
+    pub name: String,
+    #[serde(default)]
+    pub steps: Vec<KeyboardMacroStepCfg>,
+}
+
+/// 本机键盘配置文件（灯效 + 按键功能 + 改键 + 高级键 + 点阵屏 + 宏）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct KeyboardProfileCfg {
+    pub name: String,
+    #[serde(default = "default_keyboard_mode")]
+    pub lighting_mode: u8,
+    #[serde(default = "default_keyboard_brightness")]
+    pub brightness: u8,
+    #[serde(default = "default_keyboard_speed")]
+    pub speed: u8,
+    #[serde(default = "default_keyboard_color")]
+    pub color: String,
+    #[serde(default)]
+    pub colorful: bool,
+    #[serde(default)]
+    pub win_lock: bool,
+    #[serde(default)]
+    pub wasd_exchange: bool,
+    #[serde(default)]
+    pub mac_mode: bool,
+    #[serde(default)]
+    pub six_key: bool,
+    #[serde(default)]
+    pub low_latency: bool,
+    #[serde(default = "default_keyboard_sleep")]
+    pub sleep_time: u32,
+    #[serde(default)]
+    pub remaps: BTreeMap<String, KeyBindingCfg>,
+    #[serde(default)]
+    pub advanced: BTreeMap<String, AdvancedKeyCfg>,
+    #[serde(default)]
+    pub macros: Vec<KeyboardMacroCfg>,
+    #[serde(default = "default_dot_mode")]
+    pub dot_mode: u8,
+    #[serde(default = "default_dot_brightness")]
+    pub dot_brightness: u8,
+    #[serde(default = "default_dot_speed")]
+    pub dot_speed: u8,
+    #[serde(default)]
+    pub dot_color_index: u8,
+    #[serde(default = "default_dot_color")]
+    pub dot_color: String,
+}
+
+/// ATK 键盘配置。所有字段都带 `#[serde(default)]`，旧配置可直接加载。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct KeyboardCfg {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 上次停留的内部页签（lighting / remap / advanced / dot / performance / macro / profile / test）。
+    #[serde(default = "default_keyboard_page")]
+    pub page: String,
+    #[serde(default = "default_keyboard_mode")]
+    pub lighting_mode: u8,
+    #[serde(default = "default_keyboard_brightness")]
+    pub brightness: u8,
+    #[serde(default = "default_keyboard_speed")]
+    pub speed: u8,
+    #[serde(default = "default_keyboard_color")]
+    pub color: String,
+    #[serde(default)]
+    pub colorful: bool,
+    #[serde(default)]
+    pub win_lock: bool,
+    #[serde(default)]
+    pub wasd_exchange: bool,
+    #[serde(default)]
+    pub mac_mode: bool,
+    #[serde(default)]
+    pub six_key: bool,
+    #[serde(default)]
+    pub low_latency: bool,
+    /// 睡眠时间（秒，写入固件的 24 位字段）。
+    #[serde(default = "default_keyboard_sleep")]
+    pub sleep_time: u32,
+    /// 改键：key 为 `base:<index>` / `fn:<index>`。
+    #[serde(default)]
+    pub remaps: BTreeMap<String, KeyBindingCfg>,
+    /// 高级键：key 为 `base:<index>`。
+    #[serde(default)]
+    pub advanced: BTreeMap<String, AdvancedKeyCfg>,
+    #[serde(default)]
+    pub macros: Vec<KeyboardMacroCfg>,
+    /// YOGO75 PRO 点阵屏模式。
+    #[serde(default = "default_dot_mode")]
+    pub dot_mode: u8,
+    #[serde(default = "default_dot_brightness")]
+    pub dot_brightness: u8,
+    #[serde(default = "default_dot_speed")]
+    pub dot_speed: u8,
+    #[serde(default)]
+    pub dot_color_index: u8,
+    #[serde(default = "default_dot_color")]
+    pub dot_color: String,
+    #[serde(default)]
+    pub profiles: Vec<KeyboardProfileCfg>,
+    #[serde(default)]
+    pub active_profile: String,
+}
+
+impl Default for KeyboardCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            page: "lighting".to_string(),
+            lighting_mode: 4,
+            brightness: 90,
+            speed: 3,
+            color: "#C8645A".to_string(),
+            colorful: false,
+            win_lock: false,
+            wasd_exchange: false,
+            mac_mode: false,
+            six_key: false,
+            low_latency: false,
+            sleep_time: 180,
+            remaps: BTreeMap::new(),
+            advanced: BTreeMap::new(),
+            macros: Vec::new(),
+            dot_mode: 0,
+            dot_brightness: 75,
+            dot_speed: 3,
+            dot_color_index: 0,
+            dot_color: "#FFFFFF".to_string(),
+            profiles: Vec::new(),
+            active_profile: String::new(),
+        }
+    }
+}
+
+impl KeyboardCfg {
+    pub fn remap_key(layer: u8, index: usize) -> String {
+        if layer == 0 {
+            format!("base:{index}")
+        } else {
+            format!("fn:{index}")
+        }
+    }
+
+    pub fn advanced_key(layer: u8, index: usize) -> String {
+        if layer == 0 {
+            format!("base:{index}")
+        } else {
+            format!("fn:{index}")
+        }
+    }
+
+    /// 用当前设置覆盖一份配置文件。
+    pub fn save_profile(&mut self, name: &str) {
+        let profile = KeyboardProfileCfg {
+            name: name.trim().to_string(),
+            lighting_mode: self.lighting_mode,
+            brightness: self.brightness,
+            speed: self.speed,
+            color: self.color.clone(),
+            colorful: self.colorful,
+            win_lock: self.win_lock,
+            wasd_exchange: self.wasd_exchange,
+            mac_mode: self.mac_mode,
+            six_key: self.six_key,
+            low_latency: self.low_latency,
+            sleep_time: self.sleep_time,
+            remaps: self.remaps.clone(),
+            advanced: self.advanced.clone(),
+            macros: self.macros.clone(),
+            dot_mode: self.dot_mode,
+            dot_brightness: self.dot_brightness,
+            dot_speed: self.dot_speed,
+            dot_color_index: self.dot_color_index,
+            dot_color: self.dot_color.clone(),
+        };
+        if let Some(existing) = self.profiles.iter_mut().find(|p| p.name == profile.name) {
+            *existing = profile;
+        } else {
+            self.profiles.push(profile);
+        }
+        self.active_profile = name.trim().to_string();
+    }
+
+    /// 读取一份配置文件到当前设置。
+    pub fn load_profile(&mut self, name: &str) -> bool {
+        let Some(p) = self.profiles.iter().find(|p| p.name == name).cloned() else {
+            return false;
+        };
+        self.lighting_mode = p.lighting_mode;
+        self.brightness = p.brightness;
+        self.speed = p.speed;
+        self.color = p.color;
+        self.colorful = p.colorful;
+        self.win_lock = p.win_lock;
+        self.wasd_exchange = p.wasd_exchange;
+        self.mac_mode = p.mac_mode;
+        self.six_key = p.six_key;
+        self.low_latency = p.low_latency;
+        self.sleep_time = p.sleep_time;
+        self.remaps = p.remaps;
+        self.advanced = p.advanced;
+        self.macros = p.macros;
+        self.dot_mode = p.dot_mode;
+        self.dot_brightness = p.dot_brightness;
+        self.dot_speed = p.dot_speed;
+        self.dot_color_index = p.dot_color_index;
+        self.dot_color = p.dot_color;
+        self.active_profile = p.name;
+        true
+    }
+}
+
+/// 本机鼠标配置快照（官方「配置」菜单的本地副本）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct MouseProfileCfg {
+    pub name: String,
+    #[serde(default = "default_mouse_dpi")]
+    pub dpi: Vec<u16>,
+    #[serde(default = "default_mouse_dpi_enabled")]
+    pub dpi_enabled: Vec<bool>,
+    #[serde(default = "default_mouse_colors")]
+    pub colors: Vec<String>,
+    #[serde(default = "default_mouse_lighting_mode")]
+    pub lighting_mode: u8,
+    #[serde(default = "default_mouse_lighting_slider")]
+    pub lighting_slider: u8,
+    #[serde(default = "default_mouse_report_rate")]
+    pub report_rate: u8,
+    #[serde(default = "default_mouse_xy")]
+    pub xy: [u8; 2],
+    #[serde(default = "default_mouse_matrix")]
+    pub matrix: Vec<[u8; 4]>,
+    #[serde(default = "default_mouse_cursor_speed")]
+    pub cursor_speed: u8,
+    #[serde(default = "default_mouse_double_click")]
+    pub double_click_ms: u16,
+    #[serde(default = "default_mouse_scroll_lines")]
+    pub scroll_lines: u16,
+}
+
+/// 达尔优 EM915 鼠标配置。所有字段都带 `#[serde(default)]`，旧配置可直接加载。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MouseCfg {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 上次停留的内部页签（dpi / lighting / performance / keys / profile）。
+    #[serde(default = "default_mouse_page")]
+    pub page: String,
+    /// 8 个 DPI 档位；官方 UI 展示前 6 个，后 2 个保留为 250 / 关闭。
+    #[serde(default = "default_mouse_dpi")]
+    pub dpi: Vec<u16>,
+    #[serde(default = "default_mouse_dpi_enabled")]
+    pub dpi_enabled: Vec<bool>,
+    /// 6 个档位颜色（`#RRGGBB`）。
+    #[serde(default = "default_mouse_colors")]
+    pub colors: Vec<String>,
+    /// 1 常亮 / 2 呼吸 / 3 霓虹 / 4 指动。
+    #[serde(default = "default_mouse_lighting_mode")]
+    pub lighting_mode: u8,
+    /// 五档滑杆下标 0..4。
+    #[serde(default = "default_mouse_lighting_slider")]
+    pub lighting_slider: u8,
+    /// 回报率代码：1=1000Hz、2=500Hz、4=250Hz、8=125Hz。
+    #[serde(default = "default_mouse_report_rate")]
+    pub report_rate: u8,
+    /// X/Y 原始灵敏度（20..200）。
+    #[serde(default = "default_mouse_xy")]
+    pub xy: [u8; 2],
+    /// 16 项按键矩阵；前 7 项对应官方「按键 1..7」。
+    #[serde(default = "default_mouse_matrix")]
+    pub matrix: Vec<[u8; 4]>,
+    /// Windows 指针速度（1..20）。
+    #[serde(default = "default_mouse_cursor_speed")]
+    pub cursor_speed: u8,
+    /// Windows 双击速度（毫秒）。
+    #[serde(default = "default_mouse_double_click")]
+    pub double_click_ms: u16,
+    /// Windows 滚轮行数；0 表示「一次滚动一屏」。
+    #[serde(default = "default_mouse_scroll_lines")]
+    pub scroll_lines: u16,
+    #[serde(default)]
+    pub profiles: Vec<MouseProfileCfg>,
+    #[serde(default)]
+    pub active_profile: String,
+}
+
+impl Default for MouseCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            page: default_mouse_page(),
+            dpi: default_mouse_dpi(),
+            dpi_enabled: default_mouse_dpi_enabled(),
+            colors: default_mouse_colors(),
+            lighting_mode: default_mouse_lighting_mode(),
+            lighting_slider: default_mouse_lighting_slider(),
+            report_rate: default_mouse_report_rate(),
+            xy: default_mouse_xy(),
+            matrix: default_mouse_matrix(),
+            cursor_speed: default_mouse_cursor_speed(),
+            double_click_ms: default_mouse_double_click(),
+            scroll_lines: default_mouse_scroll_lines(),
+            profiles: Vec::new(),
+            active_profile: String::new(),
+        }
+    }
+}
+
+impl MouseCfg {
+    /// 补齐到 8 个 DPI 值（旧配置或手改 JSON 缺项时使用）。
+    pub fn dpi8(&self) -> [u16; 8] {
+        let defaults = default_mouse_dpi();
+        let mut out = [250u16; 8];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = self.dpi.get(i).copied().unwrap_or(defaults[i]);
+        }
+        out
+    }
+
+    pub fn dpi_enabled8(&self) -> [bool; 8] {
+        let defaults = default_mouse_dpi_enabled();
+        let mut out = [false; 8];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = self.dpi_enabled.get(i).copied().unwrap_or(defaults[i]);
+        }
+        out
+    }
+
+    pub fn color_rgb(&self, index: usize) -> [u8; 3] {
+        let hex = self
+            .colors
+            .get(index)
+            .map(String::as_str)
+            .unwrap_or("#000000");
+        let c = crate::ui_kit::parse_hex(hex);
+        [c.r(), c.g(), c.b()]
+    }
+
+    pub fn matrix16(&self) -> Vec<[u8; 4]> {
+        let defaults = default_mouse_matrix();
+        (0..16)
+            .map(|i| self.matrix.get(i).copied().unwrap_or(defaults[i]))
+            .collect()
+    }
+
+    /// 用当前设置覆盖一份本地配置。
+    pub fn save_profile(&mut self, name: &str) {
+        let profile = MouseProfileCfg {
+            name: name.trim().to_string(),
+            dpi: self.dpi.clone(),
+            dpi_enabled: self.dpi_enabled.clone(),
+            colors: self.colors.clone(),
+            lighting_mode: self.lighting_mode,
+            lighting_slider: self.lighting_slider,
+            report_rate: self.report_rate,
+            xy: self.xy,
+            matrix: self.matrix.clone(),
+            cursor_speed: self.cursor_speed,
+            double_click_ms: self.double_click_ms,
+            scroll_lines: self.scroll_lines,
+        };
+        if let Some(existing) = self.profiles.iter_mut().find(|p| p.name == profile.name) {
+            *existing = profile;
+        } else {
+            self.profiles.push(profile);
+        }
+        self.active_profile = name.trim().to_string();
+    }
+
+    /// 读取一份本地配置到当前设置。
+    pub fn load_profile(&mut self, name: &str) -> bool {
+        let Some(p) = self.profiles.iter().find(|p| p.name == name).cloned() else {
+            return false;
+        };
+        self.dpi = p.dpi;
+        self.dpi_enabled = p.dpi_enabled;
+        self.colors = p.colors;
+        self.lighting_mode = p.lighting_mode;
+        self.lighting_slider = p.lighting_slider;
+        self.report_rate = p.report_rate;
+        self.xy = p.xy;
+        self.matrix = p.matrix;
+        self.cursor_speed = p.cursor_speed;
+        self.double_click_ms = p.double_click_ms;
+        self.scroll_lines = p.scroll_lines;
+        self.active_profile = p.name;
+        true
+    }
+}
+
 /// 华硕硬件域配置。
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ArmouryCfg {
@@ -326,6 +792,10 @@ pub struct ArmouryCfg {
     pub poll_ms: u64,
     pub lighting: LightingCfg,
     pub fans: FansCfg,
+    #[serde(default)]
+    pub keyboard: KeyboardCfg,
+    #[serde(default)]
+    pub mouse: MouseCfg,
 }
 
 impl Default for ArmouryCfg {
@@ -335,6 +805,8 @@ impl Default for ArmouryCfg {
             poll_ms: 1000,
             lighting: LightingCfg::default(),
             fans: FansCfg::default(),
+            keyboard: KeyboardCfg::default(),
+            mouse: MouseCfg::default(),
         }
     }
 }
@@ -360,12 +832,18 @@ pub struct MediaCfg {
     /// 视频播放器音量 0–130，默认 80。
     #[serde(default = "default_volume")]
     pub video_volume: f64,
+    /// 音乐库（在线音乐）播放器音量 0–130，默认 80；与本地音乐播放器分开。
+    #[serde(default = "default_volume")]
+    pub library_volume: f64,
     /// 音乐列表循环：播完最后一首回到第一首。
     #[serde(default = "default_true")]
     pub music_repeat: bool,
     /// 视频列表循环：播完最后一段回到第一段。
     #[serde(default = "default_true")]
     pub video_repeat: bool,
+    /// 音乐库列表循环：播完最后一首回到第一首。
+    #[serde(default = "default_true")]
+    pub library_repeat: bool,
 }
 
 impl Default for MediaCfg {
@@ -377,8 +855,10 @@ impl Default for MediaCfg {
             repeat: None,
             music_volume: 80.0,
             video_volume: 80.0,
+            library_volume: 80.0,
             music_repeat: true,
             video_repeat: true,
+            library_repeat: true,
         }
     }
 }
@@ -392,6 +872,7 @@ impl MediaCfg {
                 let v = v.clamp(0.0, 130.0);
                 self.music_volume = v;
                 self.video_volume = v;
+                self.library_volume = v;
             }
         }
         if let Some(r) = self.repeat.take() {
@@ -427,6 +908,18 @@ impl MediaCfg {
             crate::media::Kind::Audio => self.music_repeat = repeat,
             crate::media::Kind::Video => self.video_repeat = repeat,
         }
+    }
+
+    pub fn library_volume(&self) -> f64 {
+        self.library_volume
+    }
+
+    pub fn set_library_volume(&mut self, volume: f64) {
+        self.library_volume = volume.clamp(0.0, 130.0);
+    }
+
+    pub fn library_repeat(&self) -> bool {
+        self.library_repeat
     }
 }
 
@@ -481,9 +974,12 @@ pub struct Config {
     /// online daily wallpaper). Empty means "cycle through the whole library".
     #[serde(default)] // 语句
     pub slideshow: Vec<PathBuf>, // 字段 slideshow
-    /// 网上壁纸库：上次使用的站点 key（见 `crate::websrc::SOURCES`）。
+    /// 网上壁纸库：旧版「上次使用的站点 key」；汇总查询后不再使用，仅保留兼容。
     #[serde(default)] // 语句
     pub web_source_key: String, // 字段 web_source_key
+    /// 网上壁纸库：浏览大类（false = 静态壁纸，true = 动态壁纸）。
+    #[serde(default)] // 语句
+    pub web_dynamic: bool, // 字段 web_dynamic
     /// 网上壁纸库：上次使用的分类下标。
     #[serde(default)] // 语句
     pub web_category: usize, // 字段 web_category
@@ -521,6 +1017,134 @@ fn default_true() -> bool {
     true // 语句
 } // 块结束
 
+fn default_keyboard_page() -> String {
+    "lighting".to_string()
+}
+
+fn default_keyboard_mode() -> u8 {
+    4
+}
+
+fn default_keyboard_brightness() -> u8 {
+    90
+}
+
+fn default_keyboard_speed() -> u8 {
+    3
+}
+
+fn default_keyboard_color() -> String {
+    "#C8645A".to_string()
+}
+
+fn default_dot_color() -> String {
+    "#FFFFFF".to_string()
+}
+
+fn default_keyboard_sleep() -> u32 {
+    180
+}
+
+fn default_mouse_page() -> String {
+    "dpi".to_string()
+}
+
+fn default_mouse_dpi() -> Vec<u16> {
+    vec![500, 1000, 2000, 3000, 4000, 6000, 250, 250]
+}
+
+fn default_mouse_dpi_enabled() -> Vec<bool> {
+    vec![true, true, true, true, true, true, false, false]
+}
+
+fn default_mouse_colors() -> Vec<String> {
+    vec![
+        "#FF0000".to_string(),
+        "#0000FF".to_string(),
+        "#00FF00".to_string(),
+        "#FFFF00".to_string(),
+        "#00FFFF".to_string(),
+        "#FF00FF".to_string(),
+    ]
+}
+
+fn default_mouse_lighting_mode() -> u8 {
+    2
+}
+
+fn default_mouse_lighting_slider() -> u8 {
+    4
+}
+
+fn default_mouse_report_rate() -> u8 {
+    2
+}
+
+fn default_mouse_xy() -> [u8; 2] {
+    [100, 100]
+}
+
+fn default_mouse_matrix() -> Vec<[u8; 4]> {
+    vec![
+        [0x01, 0x00, 0xF0, 0x00],
+        [0x01, 0x00, 0xF1, 0x00],
+        [0x01, 0x00, 0xF2, 0x00],
+        [0x01, 0x00, 0xF4, 0x00],
+        [0x01, 0x00, 0xF3, 0x00],
+        [0x07, 0x00, 0x01, 0x00],
+        [0x07, 0x00, 0x02, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x00, 0x00, 0x00, 0x00],
+        [0x04, 0x00, 0x01, 0x00],
+        [0x04, 0x00, 0x02, 0x00],
+    ]
+}
+
+fn default_mouse_cursor_speed() -> u8 {
+    10
+}
+
+fn default_mouse_double_click() -> u16 {
+    500
+}
+
+fn default_mouse_scroll_lines() -> u16 {
+    3
+}
+
+fn default_macro_delay() -> u16 {
+    30
+}
+
+fn default_macro_hold() -> u16 {
+    30
+}
+
+fn default_fire_interval() -> u8 {
+    50
+}
+
+fn default_fire_count() -> u8 {
+    10
+}
+
+fn default_dot_mode() -> u8 {
+    0
+}
+
+fn default_dot_brightness() -> u8 {
+    75
+}
+
+fn default_dot_speed() -> u8 {
+    3
+}
+
 impl Default for Config {
     // 实现
     fn default() -> Self {
@@ -549,6 +1173,7 @@ impl Default for Config {
             wallpaper_only: true,               // 字段 wallpaper_only
             slideshow: Vec::new(),              // 字段 slideshow
             web_source_key: String::new(),      // 字段 web_source_key
+            web_dynamic: false,                 // 字段 web_dynamic
             web_category: 0,                    // 字段 web_category
             web_query: String::new(),           // 字段 web_query
             web_search_active: false,           // 字段 web_search_active
@@ -785,6 +1410,283 @@ mod tests {
         assert_eq!(back.armoury.fans.preset, "turbo");
         assert!(!back.armoury.lighting.device_enabled("AddressableStrip#1"));
         assert!(back.armoury.lighting.device_enabled("Mainboard_Master#0"));
+    }
+
+    /// 旧配置没有 `keyboard` 节：ArmouryCfg 必须补默认值而不是拒绝加载。
+    #[test]
+    fn legacy_config_without_keyboard_gets_keyboard_defaults() {
+        let legacy = r##"{"folder":null,"recursive":true,"mode":"Fixed",
+            "interval_secs":60,"shuffle":false,"fit":"Fill","theme":0,
+            "last_path":null,"running":false,"search":"",
+            "armoury":{"enabled":true,"poll_ms":1000,
+                "lighting":{"mode":1,"color":"#2F4BFF","brightness":82,"speed":46,
+                    "exclusive_on_write":true,"sync_with_wallpaper":false},
+                "fans":{"preset":"standard","hysteresis_c":3,"takeover":false,"curve":[]}}}"##;
+        let c: Config = serde_json::from_str(legacy).expect("legacy config should parse");
+        let kb = &c.armoury.keyboard;
+        assert!(kb.enabled);
+        assert_eq!(kb.page, "lighting");
+        assert_eq!(kb.lighting_mode, 4);
+        assert_eq!(kb.brightness, 90);
+        assert_eq!(kb.speed, 3);
+        assert_eq!(kb.color, "#C8645A");
+        assert_eq!(kb.sleep_time, 180);
+        assert_eq!(kb.dot_mode, 0);
+        assert_eq!(kb.dot_brightness, 75);
+        assert_eq!(kb.dot_speed, 3);
+        assert_eq!(kb.dot_color, "#FFFFFF");
+        assert!(kb.remaps.is_empty());
+        assert!(kb.advanced.is_empty());
+        assert!(kb.profiles.is_empty());
+    }
+
+    /// 键盘灯效 / 性能 / 改键 / 高级键 / 点阵屏 / 宏 / 本机配置必须完整往返。
+    #[test]
+    fn keyboard_settings_roundtrip() {
+        let mut c = Config::default();
+        c.armoury.keyboard.lighting_mode = 9;
+        c.armoury.keyboard.brightness = 60;
+        c.armoury.keyboard.speed = 2;
+        c.armoury.keyboard.color = "#112233".to_string();
+        c.armoury.keyboard.colorful = true;
+        c.armoury.keyboard.win_lock = true;
+        c.armoury.keyboard.wasd_exchange = true;
+        c.armoury.keyboard.mac_mode = true;
+        c.armoury.keyboard.six_key = true;
+        c.armoury.keyboard.low_latency = true;
+        c.armoury.keyboard.sleep_time = 300;
+        c.armoury.keyboard.remaps.insert(
+            KeyboardCfg::remap_key(0, 10),
+            KeyBindingCfg::new(0x10, 0, 0x1E, "A"),
+        );
+        c.armoury.keyboard.remaps.insert(
+            KeyboardCfg::remap_key(1, 12),
+            KeyBindingCfg::new(0x30, 0xE2, 0x00, "静音"),
+        );
+        c.armoury.keyboard.advanced.insert(
+            KeyboardCfg::advanced_key(0, 10),
+            AdvancedKeyCfg {
+                kind: "fire".to_string(),
+                interval_ms: 40,
+                count: 255,
+                modifiers: 0,
+                target: KeyBindingCfg::none(),
+            },
+        );
+        c.armoury.keyboard.macros.push(KeyboardMacroCfg {
+            name: "连招".to_string(),
+            steps: vec![
+                KeyboardMacroStepCfg {
+                    key: "A".to_string(),
+                    delay_ms: 30,
+                    hold_ms: 30,
+                },
+                KeyboardMacroStepCfg {
+                    key: "Enter".to_string(),
+                    delay_ms: 120,
+                    hold_ms: 40,
+                },
+            ],
+        });
+        c.armoury.keyboard.dot_mode = 12;
+        c.armoury.keyboard.dot_brightness = 120;
+        c.armoury.keyboard.dot_speed = 5;
+        c.armoury.keyboard.dot_color_index = 3;
+        c.armoury.keyboard.dot_color = "#33CCFF".to_string();
+        c.armoury.keyboard.save_profile("夜战");
+
+        let s = serde_json::to_string(&c).expect("serialize");
+        let back: Config = serde_json::from_str(&s).expect("deserialize");
+        let kb = &back.armoury.keyboard;
+        assert_eq!(kb.lighting_mode, 9);
+        assert_eq!(kb.brightness, 60);
+        assert_eq!(kb.speed, 2);
+        assert_eq!(kb.color, "#112233");
+        assert!(kb.colorful && kb.win_lock && kb.wasd_exchange && kb.mac_mode);
+        assert!(kb.six_key && kb.low_latency);
+        assert_eq!(kb.sleep_time, 300);
+        let base = kb.remaps.get("base:10").expect("base remap");
+        assert_eq!((base.class, base.code, base.code1), (0x10, 0, 0x1E));
+        assert_eq!(base.label, "A");
+        let fn_key = kb.remaps.get("fn:12").expect("fn remap");
+        assert_eq!((fn_key.class, fn_key.code, fn_key.code1), (0x30, 0xE2, 0x00));
+        let fire = kb.advanced.get("base:10").expect("advanced fire");
+        assert_eq!(fire.kind, "fire");
+        assert_eq!((fire.interval_ms, fire.count), (40, 255));
+        assert_eq!(kb.macros.len(), 1);
+        assert_eq!(kb.macros[0].steps.len(), 2);
+        assert_eq!(kb.macros[0].steps[1].hold_ms, 40);
+        assert_eq!(kb.dot_mode, 12);
+        assert_eq!(kb.dot_brightness, 120);
+        assert_eq!(kb.dot_speed, 5);
+        assert_eq!(kb.dot_color_index, 3);
+        assert_eq!(kb.dot_color, "#33CCFF");
+        assert_eq!(kb.profiles.len(), 1);
+        assert_eq!(kb.profiles[0].name, "夜战");
+        assert_eq!(kb.profiles[0].sleep_time, 300);
+        assert_eq!(kb.active_profile, "夜战");
+    }
+
+    /// 本机配置的保存 / 读取必须覆盖灯效、性能、改键与宏。
+    #[test]
+    fn keyboard_profile_save_and_load() {
+        let mut kb = KeyboardCfg::default();
+        kb.lighting_mode = 12;
+        kb.brightness = 45;
+        kb.speed = 1;
+        kb.color = "#AABBCC".to_string();
+        kb.sleep_time = 600;
+        kb.win_lock = true;
+        kb.remaps.insert(
+            KeyboardCfg::remap_key(0, 20),
+            KeyBindingCfg::new(0x10, 0, 0x04, "A"),
+        );
+        kb.advanced.insert(
+            KeyboardCfg::advanced_key(0, 20),
+            AdvancedKeyCfg {
+                kind: "combo".to_string(),
+                interval_ms: 50,
+                count: 10,
+                modifiers: 0x03,
+                target: KeyBindingCfg::new(0x10, 0, 0x04, "A"),
+            },
+        );
+        kb.macros.push(KeyboardMacroCfg {
+            name: "宏 A".to_string(),
+            steps: vec![KeyboardMacroStepCfg {
+                key: "B".to_string(),
+                delay_ms: 10,
+                hold_ms: 30,
+            }],
+        });
+        kb.dot_mode = 8;
+        kb.dot_brightness = 200;
+        kb.dot_speed = 2;
+        kb.dot_color = "#FF8800".to_string();
+        kb.save_profile("办公");
+        assert_eq!(kb.profiles.len(), 1);
+
+        kb.lighting_mode = 0;
+        kb.brightness = 10;
+        kb.color = "#000000".to_string();
+        kb.sleep_time = 60;
+        kb.win_lock = false;
+        kb.remaps.clear();
+        kb.advanced.clear();
+        kb.macros.clear();
+        kb.dot_mode = 0;
+        kb.dot_brightness = 0;
+        kb.dot_speed = 0;
+        kb.dot_color = "#000000".to_string();
+        assert!(kb.load_profile("办公"));
+        assert_eq!(kb.lighting_mode, 12);
+        assert_eq!(kb.brightness, 45);
+        assert_eq!(kb.speed, 1);
+        assert_eq!(kb.color, "#AABBCC");
+        assert_eq!(kb.sleep_time, 600);
+        assert!(kb.win_lock);
+        assert_eq!(kb.remaps.len(), 1);
+        assert_eq!(kb.advanced.len(), 1);
+        assert_eq!(kb.advanced.get("base:20").unwrap().modifiers, 0x03);
+        assert_eq!(kb.macros.len(), 1);
+        assert_eq!(kb.dot_mode, 8);
+        assert_eq!(kb.dot_brightness, 200);
+        assert_eq!(kb.dot_speed, 2);
+        assert_eq!(kb.dot_color, "#FF8800");
+        assert_eq!(kb.active_profile, "办公");
+        assert!(!kb.load_profile("不存在"));
+    }
+
+    /// 旧配置没有 `mouse` 节：ArmouryCfg 必须补默认值而不是拒绝加载。
+    #[test]
+    fn legacy_config_without_mouse_gets_mouse_defaults() {
+        let legacy = r##"{"folder":null,"recursive":true,"mode":"Fixed",
+            "interval_secs":60,"shuffle":false,"fit":"Fill","theme":0,
+            "last_path":null,"running":false,"search":"",
+            "armoury":{"enabled":true,"poll_ms":1000,
+                "lighting":{"mode":1,"color":"#2F4BFF","brightness":82,"speed":46,
+                    "exclusive_on_write":true,"sync_with_wallpaper":false},
+                "fans":{"preset":"standard","hysteresis_c":3,"takeover":false,"curve":[]}}}"##;
+        let c: Config = serde_json::from_str(legacy).expect("legacy config should parse");
+        let mouse = &c.armoury.mouse;
+        assert!(mouse.enabled);
+        assert_eq!(mouse.page, "dpi");
+        assert_eq!(mouse.dpi8(), [500, 1000, 2000, 3000, 4000, 6000, 250, 250]);
+        assert_eq!(
+            mouse.dpi_enabled8(),
+            [true, true, true, true, true, true, false, false]
+        );
+        assert_eq!(mouse.colors[0], "#FF0000");
+        assert_eq!(mouse.lighting_mode, 2);
+        assert_eq!(mouse.lighting_slider, 4);
+        assert_eq!(mouse.report_rate, 2);
+        assert_eq!(mouse.xy, [100, 100]);
+        assert_eq!(mouse.matrix.len(), 16);
+        assert!(mouse.profiles.is_empty());
+    }
+
+    /// 鼠标设置必须完整往返。
+    #[test]
+    fn mouse_settings_roundtrip() {
+        let mut c = Config::default();
+        c.armoury.mouse.dpi = vec![400, 800, 1600, 3200, 6400, 9600, 250, 250];
+        c.armoury.mouse.dpi_enabled = vec![true, true, true, true, true, false, false, false];
+        c.armoury.mouse.colors[0] = "#112233".to_string();
+        c.armoury.mouse.lighting_mode = 3;
+        c.armoury.mouse.lighting_slider = 2;
+        c.armoury.mouse.report_rate = 1;
+        c.armoury.mouse.xy = [140, 160];
+        c.armoury.mouse.matrix[6] = [0x00, 0x00, 0x04, 0x00];
+        c.armoury.mouse.cursor_speed = 12;
+        c.armoury.mouse.double_click_ms = 350;
+        c.armoury.mouse.scroll_lines = 0;
+        c.armoury.mouse.save_profile("射击");
+
+        let s = serde_json::to_string(&c).expect("serialize");
+        let back: Config = serde_json::from_str(&s).expect("deserialize");
+        let m = &back.armoury.mouse;
+        assert_eq!(m.dpi, vec![400, 800, 1600, 3200, 6400, 9600, 250, 250]);
+        assert_eq!(m.dpi_enabled[5], false);
+        assert_eq!(m.colors[0], "#112233");
+        assert_eq!(m.lighting_mode, 3);
+        assert_eq!(m.lighting_slider, 2);
+        assert_eq!(m.report_rate, 1);
+        assert_eq!(m.xy, [140, 160]);
+        assert_eq!(m.matrix[6], [0x00, 0x00, 0x04, 0x00]);
+        assert_eq!(m.cursor_speed, 12);
+        assert_eq!(m.double_click_ms, 350);
+        assert_eq!(m.scroll_lines, 0);
+        assert_eq!(m.profiles.len(), 1);
+        assert_eq!(m.profiles[0].name, "射击");
+        assert_eq!(m.active_profile, "射击");
+    }
+
+    #[test]
+    fn mouse_profile_save_and_load() {
+        let mut m = MouseCfg::default();
+        m.dpi[0] = 800;
+        m.lighting_mode = 1;
+        m.report_rate = 4;
+        m.xy = [80, 120];
+        m.matrix[0] = [0x00, 0x00, 0x05, 0x00];
+        m.cursor_speed = 6;
+        m.save_profile("办公");
+        assert_eq!(m.profiles.len(), 1);
+
+        m.dpi[0] = 500;
+        m.lighting_mode = 4;
+        m.report_rate = 8;
+        m.xy = [100, 100];
+        m.matrix[0] = [0x01, 0x00, 0xF0, 0x00];
+        assert!(m.load_profile("办公"));
+        assert_eq!(m.dpi[0], 800);
+        assert_eq!(m.lighting_mode, 1);
+        assert_eq!(m.report_rate, 4);
+        assert_eq!(m.xy, [80, 120]);
+        assert_eq!(m.matrix[0], [0x00, 0x00, 0x05, 0x00]);
+        assert_eq!(m.cursor_speed, 6);
+        assert_eq!(m.active_profile, "办公");
+        assert!(!m.load_profile("不存在"));
     }
 
     #[test]

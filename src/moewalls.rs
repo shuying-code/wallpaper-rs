@@ -133,6 +133,7 @@ fn parse_items(html: &str) -> Vec<Item> {
         } else {
             None
         };
+        let is_video = title.to_lowercase().contains("live wallpaper");
         out.push(Item {
             id,
             title,
@@ -141,6 +142,7 @@ fn parse_items(html: &str) -> Vec<Item> {
             src: SRC_MOEWALLS,
             full_url,
             video_url: None,
+            is_video,
         });
     }
     out
@@ -210,6 +212,7 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
     }
     Ok(Full {
         id: item.id,
+        src: item.src,
         title: item.title.clone(),
         url: poster,
         path: dest,
@@ -245,6 +248,7 @@ mod tests {
             Some("https://moewalls.com/wp-content/uploads/2026/11/elaina-blade-wandering-witch-thumb.jpg")
         );
         assert_eq!(items[0].src, SRC_MOEWALLS);
+        assert!(items[0].is_video);
     }
 
     #[test]

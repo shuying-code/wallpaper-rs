@@ -14,6 +14,15 @@ use std::sync::Arc; // 引入依赖
 /// before requesting the screenshot.
 pub const SETTLE_FRAMES: u32 = 14; // 常量 SETTLE_FRAMES
 
+/// 截图等待帧数：默认 14 帧，可用 `WP_SHOT_SETTLE_FRAMES` 调大以等待网络数据。
+pub fn settle_frames() -> u32 {
+    std::env::var("WP_SHOT_SETTLE_FRAMES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(SETTLE_FRAMES)
+}
+
 pub struct ShotItem {
     // 结构体 ShotItem
     pub label: String, // 字段 label
@@ -51,8 +60,8 @@ impl Shooter {
         ];
         // 顺序与 `app::tab_from_index` 一致：0 感知 1 策略 2 面板 3 设备 4 灯效
         // 5 散热 6 本地库 7 轮播 13 在线壁纸 14 Web4K 11 音乐 12 视频
-        // 20 电视直播，默认（超出范围）为网上壁纸库。
-        let tabs: [(&str, usize); 20] = [
+        // 20 电视直播 22 键盘 23 鼠标，默认（超出范围）为网上壁纸库。
+        let tabs: [(&str, usize); 23] = [
             ("sense", 0),
             ("policy", 1),
             ("dashboard", 2),
@@ -64,6 +73,7 @@ impl Shooter {
             ("online", 13),
             ("web4k", 14),
             ("music", 11),
+            ("music-library", 21),
             ("video", 12),
             ("settings", 9),
             ("settings-wallpaper", 15),
@@ -73,11 +83,15 @@ impl Shooter {
             ("settings-sense", 19),
             ("about", 10),
             ("live", 20),
+            ("keyboard", 22),
+            ("mouse", 23),
         ];
         let mut items = Vec::new();
         // 可选过滤：`WP_SHOT_SIZES=desktop,laptop` 只截这些尺寸，便于单独核对
         // 某页而不必跑完整组合（默认全跑）。
         let only = std::env::var("WP_SHOT_SIZES").ok();
+        // 可选过滤：`WP_SHOT_TABS=music-library,music` 只截这些页面。
+        let only_tabs = std::env::var("WP_SHOT_TABS").ok();
         for (sname, w, h) in sizes {
             // 循环
             if let Some(f) = only.as_deref() {
@@ -86,6 +100,11 @@ impl Shooter {
                 }
             }
             for (tname, tab) in tabs.iter().copied() {
+                if let Some(f) = only_tabs.as_deref() {
+                    if !f.split(',').any(|s| s.trim() == tname) {
+                        continue;
+                    }
+                }
                 // 循环
                 items.push(ShotItem {
                     // 语句

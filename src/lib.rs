@@ -20,6 +20,7 @@ pub mod media; // 音乐 / 视频媒体库与 mpv 播放控制
 pub mod mirrors; // 运行时依赖的公共 GitHub 加速渠道
 pub mod moewalls; // 模块 moewalls
 pub mod motionbgs; // 模块 motionbgs
+pub mod musiclib; // 音乐分区：咪咕音乐分类歌曲（仅免费曲目，mpv 播放）
 pub mod netbian; // 模块 netbian
 pub mod online; // 模块 online
 pub mod pages; // v2 页面层：感知 / 硬件

@@ -1,9 +1,11 @@
-//! 硬件域四页：控制面板 / 设备 / 灯效 & Aura Sync / Fan Xpert。
+//! 硬件域：控制面板 / 设备 / 灯效 & Aura Sync / Fan Xpert / 键盘 / 鼠标。
 
 pub mod dashboard;
 pub mod devices;
 pub mod fan;
+pub mod keyboard;
 pub mod lighting;
+pub mod mouse;
 
 use crate::config::ArmouryCfg;
 use crate::pages::{HardwareView, PageAction};
@@ -20,6 +22,14 @@ pub struct HwCtx<'a> {
     pub applying: bool,
     /// 最近一次下发结果。
     pub apply_msg: Option<(bool, String)>,
+    /// 键盘下发中。
+    pub keyboard_applying: bool,
+    /// 最近一次键盘下发结果。
+    pub keyboard_apply_msg: Option<(bool, String)>,
+    /// 鼠标下发中。
+    pub mouse_applying: bool,
+    /// 最近一次鼠标下发结果。
+    pub mouse_apply_msg: Option<(bool, String)>,
 }
 
 /// 移动端 / 窄窗的硬件页说明卡。
@@ -37,6 +47,14 @@ pub fn mobile_notice(ui: &mut egui::Ui, tab: crate::app::Tab) {
             "Fan Xpert 仅在桌面端提供",
             "风扇通道是 \\\\.\\Asusgio3 内核设备，SDDL 只允许 SYSTEM / Administrators；\
              手机端既无驱动也无提权入口。",
+        ),
+        crate::app::Tab::Keyboard => (
+            "键盘控制仅在桌面端提供",
+            "ATK 键盘走 USB HID 私有协议（Evision V2），手机端没有可访问的 HID 控制接口。",
+        ),
+        crate::app::Tab::Mouse => (
+            "鼠标控制仅在桌面端提供",
+            "EM915 鼠标走 USB HID 厂商协议（UsagePage FF00），手机端没有可访问的 HID 控制接口。",
         ),
         crate::app::Tab::Dashboard => (
             "控制面板仅在桌面端提供",

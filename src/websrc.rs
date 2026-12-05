@@ -9,7 +9,7 @@
 //! 站点顺序即 `Item::src`（见 `SRC_*` 常量），UI 依赖该顺序。
 
 use crate::thumbs::{self, Thumb};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -102,6 +102,18 @@ pub struct Item {
     pub full_url: Option<String>,
     /// 已知的动态壁纸直链（mp4）。
     pub video_url: Option<String>,
+    /// 该条目是否为动态壁纸（列表阶段即可判定）。
+    pub is_video: bool,
+}
+
+impl Item {
+    /// 跨站点稳定的唯一键：高 32 位是站点下标，低 32 位是站点内 id。
+    ///
+    /// 汇总查询会把多个站点的条目混在同一个网格里，而不同站点的数字 id
+    /// 可能重复；预览 / 原图缓存等按条目索引的状态必须用这个键。
+    pub fn uid(&self) -> u64 {
+        ((self.src as u64) << 32) | self.id as u64
+    }
 }
 
 /// 一页列表结果。
@@ -118,10 +130,25 @@ pub struct Page {
     pub search_id: Option<u32>,
 }
 
+/// 汇总查询的一页结果：所有可访问站点的条目按站点轮询交错合并。
+#[derive(Clone, Debug)]
+pub struct MergedPage {
+    pub items: Vec<Item>,
+    pub page: u32,
+    pub total_pages: u32,
+    pub has_more: bool,
+    /// 各站点的搜索 id（仅供彼岸图网这类需要结果 id 才能翻页的站点使用）。
+    pub search_ids: Vec<Option<u32>>,
+    /// 本次请求失败的站点下标。
+    pub failed: Vec<usize>,
+}
+
 /// 一张已下载到本地的原图（+ 可选的动态壁纸直链）。
 #[derive(Clone, Debug)]
 pub struct Full {
     pub id: u32,
+    /// 所属站点下标。
+    pub src: usize,
     pub title: String,
     /// 原图（封面）直链。
     pub url: String,
@@ -317,6 +344,152 @@ pub fn fetch(
     }
 }
 
+/// 某一类（静态 / 动态）站点分类的并集（保持首次出现的顺序，「全部」固定在最前）。
+///
+/// 汇总查询不再让用户选站点，分类切换对应「各站点同名分类」的并集：
+/// 例如选「动漫」时，只向提供该分类的站点请求；选「全部」时每个站点
+/// 都取自己的默认（最新）列表。
+pub fn merged_categories(dynamic: bool) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for s in SOURCES {
+        if s.video != dynamic {
+            continue;
+        }
+        for c in s.cats {
+            if !out.iter().any(|n| *n == c.name) {
+                out.push(c.name);
+            }
+        }
+    }
+    if let Some(pos) = out.iter().position(|n| *n == "全部") {
+        let all = out.remove(pos);
+        out.insert(0, all);
+    }
+    out
+}
+
+/// 汇总查询：并行请求所有站点同一页，按站点轮询交错合并。
+///
+/// - `category` 为 [`merged_categories`] 中的分类名；「全部」表示每站默认列表。
+/// - `keyword` 非空时忽略分类，向所有站点搜索同一个关键词。
+/// - `dynamic` 为 `true` 时只查动态壁纸站点，`false` 时只查静态壁纸站点。
+/// - 单个站点失败不会影响其它站点；只有全部失败才返回 `Err`。
+pub fn fetch_all(
+    page: u32,
+    keyword: &str,
+    category: &str,
+    search_ids: &[Option<u32>],
+    dynamic: bool,
+) -> Result<MergedPage, String> {
+    let page = page.max(1);
+    let kw = keyword.trim().to_string();
+    let mut jobs: Vec<(usize, usize, Option<u32>)> = Vec::new();
+    for (i, s) in SOURCES.iter().enumerate() {
+        if s.video != dynamic {
+            continue;
+        }
+        let cat = if !kw.is_empty() {
+            // 搜索与站点分类无关，统一用每站的第一个分类。
+            0
+        } else if category == "全部" {
+            // 「全部」：每个站点都取自己的默认列表（必应只有「每日更新」）。
+            s.cats.iter().position(|c| c.name == "全部").unwrap_or(0)
+        } else {
+            match s.cats.iter().position(|c| c.name == category) {
+                Some(idx) => idx,
+                None => continue,
+            }
+        };
+        jobs.push((i, cat, search_ids.get(i).copied().flatten()));
+    }
+    if jobs.is_empty() {
+        return Err("没有站点提供该分类".to_string());
+    }
+
+    let total_jobs = jobs.len();
+    let (tx, rx) = channel();
+    for (i, cat, sid) in jobs {
+        let tx = tx.clone();
+        let kw = kw.clone();
+        thread::spawn(move || {
+            let r = fetch(i, cat, page, &kw, sid);
+            let _ = tx.send((i, r));
+        });
+    }
+    drop(tx);
+
+    // 汇总请求最多等待 50 秒：某个站点卡住时仍能显示其它站点的结果。
+    let deadline = std::time::Instant::now() + Duration::from_secs(50);
+    let mut results: Vec<(usize, Result<Page, String>)> = Vec::new();
+    while results.len() < total_jobs {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(left) {
+            Ok(v) => results.push(v),
+            Err(_) => break,
+        }
+    }
+    results.sort_by_key(|(i, _)| *i);
+
+    let mut search_ids_out = vec![None; SOURCES.len()];
+    let mut queues: Vec<VecDeque<Item>> = (0..SOURCES.len()).map(|_| VecDeque::new()).collect();
+    let mut failed = Vec::new();
+    let mut errors = Vec::new();
+    let mut success = 0usize;
+    let mut total_pages = 1u32;
+    let mut has_more = false;
+    for (i, r) in results {
+        match r {
+            Ok(p) => {
+                success += 1;
+                search_ids_out[i] = p.search_id;
+                queues[i] = p.items.into();
+                total_pages = total_pages.max(p.total_pages.max(1));
+                has_more |= p.has_more;
+            }
+            Err(e) => {
+                failed.push(i);
+                errors.push(e);
+            }
+        }
+    }
+    if success == 0 {
+        return Err(if errors.is_empty() {
+            "汇总查询超时".to_string()
+        } else {
+            errors.join("；")
+        });
+    }
+
+    let mut items = Vec::new();
+    loop {
+        let mut pushed = false;
+        for q in queues.iter_mut() {
+            if let Some(it) = q.pop_front() {
+                items.push(it);
+                pushed = true;
+            }
+        }
+        if !pushed {
+            break;
+        }
+    }
+    if dynamic {
+        items.retain(|it| it.is_video);
+    }
+
+    Ok(MergedPage {
+        items,
+        page,
+        total_pages,
+        has_more,
+        search_ids: search_ids_out,
+        failed,
+    })
+}
+
 /// 由站点 key 反查下标；未知 key 回落为 0（必应）。
 pub fn source_index_by_key(key: &str) -> usize {
     SOURCES.iter().position(|s| s.key == key).unwrap_or(0)
@@ -451,6 +624,58 @@ mod tests {
         assert_eq!(SOURCES[SRC_NETBIAN].key, "netbian");
         assert_eq!(SOURCES[SRC_MOEWALLS].key, "moewalls");
         assert_eq!(SOURCES[SRC_MOTIONBGS].key, "motionbgs");
+    }
+
+    #[test]
+    fn merged_categories_starts_with_all_and_has_no_duplicates() {
+        for dynamic in [false, true] {
+            let cats = merged_categories(dynamic);
+            assert_eq!(cats.first().copied(), Some("全部"));
+            let mut seen = HashSet::new();
+            for c in &cats {
+                assert!(seen.insert(*c), "分类重复：{c}");
+            }
+            if dynamic {
+                assert!(cats.contains(&"动漫"));
+            } else {
+                assert!(cats.contains(&"4K动漫"));
+            }
+        }
+    }
+
+    #[test]
+    fn item_uid_keeps_sources_apart() {
+        let item = |src, id| Item {
+            id,
+            title: String::new(),
+            thumb: String::new(),
+            page: String::new(),
+            src,
+            full_url: None,
+            video_url: None,
+            is_video: false,
+        };
+        assert_ne!(item(SRC_BING, 42).uid(), item(SRC_NETBIAN, 42).uid());
+        assert_eq!(item(SRC_BING, 42).uid(), item(SRC_BING, 42).uid());
+    }
+
+    /// 真实联网冒烟测试（默认忽略）。运行：
+    /// `cargo test fetch_all_live_smoke -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn fetch_all_live_smoke() {
+        let ids = vec![None; SOURCES.len()];
+        let search = fetch_all(1, "风景", "全部", &ids, false).expect("静态汇总搜索");
+        assert!(!search.items.is_empty());
+        println!("汇总搜索：本页 {} 张，失败站点 {:?}", search.items.len(), search.failed);
+        let cats = merged_categories(true);
+        let anime = cats.iter().position(|c| *c == "动漫").expect("动漫分类");
+        let p = fetch_all(1, "", cats[anime], &ids, true).expect("动态分类汇总");
+        assert!(!p.items.is_empty());
+        println!("动漫分类：本页 {} 张，失败站点 {:?}", p.items.len(), p.failed);
+        let all = fetch_all(1, "", "全部", &ids, true).expect("动态全部汇总");
+        assert!(all.items.iter().all(|it| it.is_video), "动态分类混入静态条目");
+        println!("动态全部：本页 {} 张，失败站点 {:?}", all.items.len(), all.failed);
     }
 
     #[test]

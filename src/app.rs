@@ -78,11 +78,13 @@ impl Section {
                 Tab::Online,
                 Tab::WallpaperSettings,
             ],
-            Section::Music => &[Tab::Music, Tab::MusicSettings],
+            Section::Music => &[Tab::Music, Tab::MusicLibrary, Tab::MusicSettings],
             Section::Video => &[Tab::Video, Tab::Live, Tab::VideoSettings],
             Section::Hardware => &[
                 Tab::Dashboard,
                 Tab::Devices,
+                Tab::Keyboard,
+                Tab::Mouse,
                 Tab::Lighting,
                 Tab::Fan,
                 Tab::HardwareSettings,
@@ -113,6 +115,8 @@ pub enum Tab {
     Policy,    // 锁屏策略
     Dashboard, // 控制面板
     Devices,   // 设备
+    Keyboard,  // ATK 键盘
+    Mouse,     // 达尔优鼠标
     Lighting,  // 灯效 & Aura Sync
     Fan,       // 散热 Fan Xpert
     Web4k,     // 语句
@@ -120,6 +124,7 @@ pub enum Tab {
     Slideshow, // 语句
     Online,    // 语句
     Music,     // 本地音乐播放器
+    MusicLibrary, // 咪咕音乐在线乐库
     Video,     // 本地视频播放器
     Live,      // 央视 / 卫视直播
     WallpaperSettings,
@@ -138,9 +143,15 @@ impl Tab {
             Tab::Web4k | Tab::Library | Tab::Slideshow | Tab::Online | Tab::WallpaperSettings => {
                 Section::Wallpaper
             }
-            Tab::Music | Tab::MusicSettings => Section::Music,
+            Tab::Music | Tab::MusicLibrary | Tab::MusicSettings => Section::Music,
             Tab::Video | Tab::Live | Tab::VideoSettings => Section::Video,
-            Tab::Dashboard | Tab::Devices | Tab::Lighting | Tab::Fan | Tab::HardwareSettings => {
+            Tab::Dashboard
+            | Tab::Devices
+            | Tab::Keyboard
+            | Tab::Mouse
+            | Tab::Lighting
+            | Tab::Fan
+            | Tab::HardwareSettings => {
                 Section::Hardware
             }
             Tab::Sense | Tab::Policy | Tab::SenseSettings => Section::Sense,
@@ -174,6 +185,8 @@ impl Tab {
             Tab::Policy => "锁屏策略",
             Tab::Dashboard => "控制面板",
             Tab::Devices => "设备",
+            Tab::Keyboard => "键盘",
+            Tab::Mouse => "鼠标",
             Tab::Lighting => "灯效 & Aura Sync",
             Tab::Fan => "散热 Fan Xpert",
             Tab::Web4k => "网上壁纸库",
@@ -181,6 +194,7 @@ impl Tab {
             Tab::Slideshow => "轮播",
             Tab::Online => "每日壁纸",
             Tab::Music => "音乐播放器",
+            Tab::MusicLibrary => "音乐库",
             Tab::Video => "视频播放器",
             Tab::Live => "电视直播",
             Tab::WallpaperSettings => "壁纸设置",
@@ -197,7 +211,13 @@ impl Tab {
     fn is_hardware(self) -> bool {
         matches!(
             self,
-            Tab::Dashboard | Tab::Devices | Tab::Lighting | Tab::Fan | Tab::HardwareSettings
+            Tab::Dashboard
+                | Tab::Devices
+                | Tab::Keyboard
+                | Tab::Mouse
+                | Tab::Lighting
+                | Tab::Fan
+                | Tab::HardwareSettings
         )
     }
 
@@ -208,6 +228,8 @@ impl Tab {
             Tab::Policy => "锁屏策略",
             Tab::Dashboard => "控制面板",
             Tab::Devices => "设备清单",
+            Tab::Keyboard => "键盘",
+            Tab::Mouse => "鼠标",
             Tab::Lighting => "灯效 & Aura",
             Tab::Fan => "散热 Fan Xpert",
             Tab::Web4k => "在线壁纸库",
@@ -215,6 +237,7 @@ impl Tab {
             Tab::Slideshow => "轮播播放",
             Tab::Online => "每日壁纸",
             Tab::Music => "音乐播放器",
+            Tab::MusicLibrary => "音乐库",
             Tab::Video => "视频播放器",
             Tab::Live => "电视直播",
             Tab::WallpaperSettings => "壁纸设置",
@@ -711,33 +734,33 @@ pub struct App {
     online_idx: u32,                                                         // 字段 online_idx
     online_boot_checked: bool, // 字段 online_boot_checked
     last_online_auto: Instant, // 字段 last_online_auto
-    // 网上壁纸库（多站点：必应 / 彼岸图网 / MoeWalls / MotionBGs）状态。
-    web_source: usize,                                   // 当前站点下标（0 = 必应）
+    // 网上壁纸库（多站点汇总：必应 / 彼岸图网 / MoeWalls / MotionBGs）状态。
+    /// 浏览大类：`false` = 静态壁纸，`true` = 动态壁纸。
+    web_dynamic: bool,                                   // 字段 web_dynamic
     web_items: Vec<crate::websrc::Item>,                 // 字段 web_items
     web_page: u32,                                       // 字段 web_page
-    web_total_pages: u32,                                // 字段 web_total_pages
     web_has_more: bool,                                  // 字段 web_has_more
     web_only_fav: bool,                                  // 只看收藏
     web_error: Option<String>,                           // 上次列表加载错误
-    web_source_failed: std::collections::HashSet<usize>, // 上次加载失败的非必应站点
     web_category: usize,                                 // 字段 web_category
     web_query: String,                                   // 字段 web_query
     web_search_active: bool,                             // 字段 web_search_active
-    web_search_id: Option<u32>,                          // 字段 web_search_id
+    /// 各站点的搜索结果 id（彼岸图网翻页需要）。
+    web_search_ids: Vec<Option<u32>>,                    // 字段 web_search_ids
     web_loading: bool,                                   // 字段 web_loading
     web_loaded_once: bool,                               // 字段 web_loaded_once
-    web_list_rx: Option<Receiver<Result<crate::websrc::Page, String>>>, // 字段 web_list_rx
+    web_list_rx: Option<Receiver<Result<crate::websrc::MergedPage, String>>>, // 字段 web_list_rx
     web_thumb: crate::websrc::ThumbWorker,               // 字段 web_thumb
     web_thumbs: HashMap<String, Option<TextureHandle>>,  // 字段 web_thumbs
     web_thumb_order: Vec<String>,                        // 字段 web_thumb_order
-    web_full: HashMap<u32, Option<crate::websrc::Full>>, // 字段 web_full
+    web_full: HashMap<u64, Option<crate::websrc::Full>>, // 字段 web_full
     web_pending_item: Option<crate::websrc::Item>,       // 字段 web_pending_item
-    web_full_rx: Option<Receiver<(u32, Result<crate::websrc::Full, String>)>>, // 字段 web_full_rx
-    web_preview_id: Option<u32>,                         // 字段 web_preview_id
+    web_full_rx: Option<Receiver<(u64, Result<crate::websrc::Full, String>)>>, // 字段 web_full_rx
+    web_preview_id: Option<u64>,                         // 字段 web_preview_id
     web_preview_tex: Option<TextureHandle>,              // 字段 web_preview_tex
     /// 网上壁纸库详情预览要解码的本地原图路径（后台解码完成后上传纹理）。
     web_preview_want: Option<PathBuf>, // 字段 web_preview_want
-    web_pending: Option<(u32, WebApply)>,                // 字段 web_pending
+    web_pending: Option<(u64, WebApply)>,                // 字段 web_pending
     web_busy: bool,                                      // 字段 web_busy
     /// 进行中的动态壁纸（mp4）下载：可并发多个，每个各自带「下载完成后动作」。
     web_video_jobs: Vec<(Receiver<Result<PathBuf, String>>, WebVideoAfter)>, // 字段 web_video_jobs
@@ -844,6 +867,14 @@ pub struct App {
     aura_apply_pending: bool,
     /// 最近一次下发结果。
     aura_apply_msg: Option<(bool, String)>,
+    /// 键盘下发中的接收端。
+    keyboard_apply_rx: Option<Receiver<Result<String, String>>>,
+    /// 最近一次键盘下发结果。
+    keyboard_apply_msg: Option<(bool, String)>,
+    /// 鼠标下发中的接收端。
+    mouse_apply_rx: Option<Receiver<Result<String, String>>>,
+    /// 最近一次鼠标下发结果。
+    mouse_apply_msg: Option<(bool, String)>,
     /// 硬件页是否已激活过后台采样。
     armoury_active: bool,
     // ---- 媒体：音乐 / 视频 ----
@@ -873,6 +904,17 @@ pub struct App {
     live: crate::live::LiveController,
     /// 直播页的筛选、搜索与选中频道（不持久化）。
     live_ui: crate::pages::live::LiveUiState,
+    /// 音乐库：咪咕音乐分类歌曲（只保留免费完整曲目，由本程序 mpv 播放）。
+    music_library: crate::musiclib::MusicLibrary,
+    /// 音乐库专用播放器：与本地音乐播放器完全隔离。
+    library_mpv: Option<crate::media::Mpv>,
+    library_state: crate::media::State,
+    library_start_rx: Option<Receiver<Result<crate::media::Mpv, String>>>,
+    library_pending: Option<(crate::musiclib::Song, String)>,
+    /// 音乐库封面图：后台下载 + 解码，UI 线程只消费纹理。
+    music_cover_worker: crate::websrc::ThumbWorker,
+    music_covers: HashMap<String, Option<TextureHandle>>,
+    music_cover_order: Vec<String>,
 } // 块结束
 
 impl App {
@@ -902,8 +944,8 @@ impl App {
             // 调用 style_mut
             s.spacing.scroll = egui::style::ScrollStyle::solid(); // 语句
         }); // 语句
-            // 恢复上次「网上壁纸库」的来源 / 分类 / 关键词 / 收藏筛选。
-        let web_src = crate::websrc::source_index_by_key(&cfg.web_source_key); // 变量 web_src
+        // 恢复上次「网上壁纸库」的分类 / 关键词 / 收藏筛选。
+        let web_dynamic = cfg.web_dynamic; // 变量 web_dynamic
         let web_cat = cfg.web_category; // 变量 web_cat
         let web_query = cfg.web_query.clone(); // 变量 web_query
         let web_search_active = cfg.web_search_active; // 变量 web_search_active
@@ -992,18 +1034,17 @@ impl App {
             online_idx: 0, // 字段 online_idx
             online_boot_checked: false, // 字段 online_boot_checked
             last_online_auto: Instant::now(), // 字段 last_online_auto
-            web_source: web_src, // 默认必应（排第一）
+            web_dynamic, // 字段 web_dynamic
             web_items: Vec::new(), // 字段 web_items
             web_page: 1, // 字段 web_page
-            web_total_pages: 1, // 字段 web_total_pages
             web_has_more: false, // 字段 web_has_more
             web_only_fav, // 只看收藏
             web_error: None, // 上次列表加载错误
-            web_source_failed: std::collections::HashSet::new(), // 字段 web_source_failed
-            web_category: web_cat, // 字段 web_category
+            web_category: web_cat
+                .min(crate::websrc::merged_categories(web_dynamic).len().saturating_sub(1)),
             web_query, // 字段 web_query
             web_search_active, // 字段 web_search_active
-            web_search_id: None, // 字段 web_search_id
+            web_search_ids: vec![None; crate::websrc::SOURCES.len()], // 字段 web_search_ids
             web_loading: false, // 字段 web_loading
             web_loaded_once: false, // 字段 web_loaded_once
             web_list_rx: None, // 字段 web_list_rx
@@ -1079,6 +1120,10 @@ impl App {
             aura_apply_rx: None,
             aura_apply_pending: false,
             aura_apply_msg: None,
+            keyboard_apply_rx: None,
+            keyboard_apply_msg: None,
+            mouse_apply_rx: None,
+            mouse_apply_msg: None,
             armoury_active: false,
             media_lib: None,
             media_scan_rx: None,
@@ -1094,6 +1139,16 @@ impl App {
             media_state: crate::media::State::default(),
             live: crate::live::LiveController::new(),
             live_ui: crate::pages::live::LiveUiState::default(),
+            music_library: crate::musiclib::MusicLibrary::new(),
+            library_mpv: None,
+            library_state: crate::media::State::default(),
+            library_start_rx: None,
+            library_pending: None,
+            music_cover_worker: crate::websrc::ThumbWorker::new(
+                config_dir().join("musiclib"),
+            ),
+            music_covers: HashMap::new(),
+            music_cover_order: Vec::new(),
         }; // 块结束
            // Optional deep-link to a tab, e.g. `wallpaper-rs --tab settings`.
         if let Some(pos) = std::env::args().position(|a| a == "--tab") {
@@ -1106,12 +1161,15 @@ impl App {
                     "policy" => Tab::Policy,                   // 锁屏策略
                     "dashboard" => Tab::Dashboard,             // 控制面板
                     "devices" => Tab::Devices,                 // 设备
+                    "keyboard" | "atk" => Tab::Keyboard,       // ATK 键盘
+                    "mouse" | "em915" => Tab::Mouse,           // 达尔优 EM915 鼠标
                     "lighting" | "aura" => Tab::Lighting,      // 灯效
                     "fan" | "fanxpert" => Tab::Fan,            // 风扇
                     "web" | "netbian" | "web4k" => Tab::Web4k, // 匹配分支
                     "slideshow" => Tab::Slideshow,             // 匹配分支
                     "online" => Tab::Online,                   // 匹配分支
                     "music" | "audio" => Tab::Music,           // 音乐
+                    "music-library" | "musiclibrary" | "migu" => Tab::MusicLibrary, // 咪咕音乐库
                     "video" | "videos" => Tab::Video,          // 视频
                     "live" | "tv" | "television" => Tab::Live, // 电视直播
                     "settings" => Tab::Settings,               // 匹配分支
@@ -1124,15 +1182,7 @@ impl App {
             // 条件分支
             crate::shot::ensure_dir(&sh.dir); // 调用 ensure_dir
         } // 块结束
-          // Optional: preselect the online source, e.g. `WP_WEB_SOURCE=2` (MoeWalls).
-        if let Some(v) = std::env::var("WP_WEB_SOURCE")
-            .ok()
-            .and_then(|s| s.trim().parse::<usize>().ok())
-        {
-            // 条件分支
-            app.web_source = v.min(crate::websrc::SOURCES.len() - 1); // 语句
-        } // 块结束
-          // Install the system-tray icon (needed to restore the window after the
+        // Install the system-tray icon (needed to restore the window after the
           // user hides it by clicking "X"). `None` means the platform has no tray;
           // in that case we fall back to the global-hotkey restore path.
         #[cfg(windows)] // 语句
@@ -1880,6 +1930,11 @@ impl App {
                 let _ = mpv.set_paused(true);
             }
         }
+        if let Some(mpv) = self.library_mpv.as_mut() {
+            if mpv.state.active && !mpv.state.paused {
+                let _ = mpv.set_paused(true);
+            }
+        }
         // 直播依赖持续网络与解码，休眠后流已过期；主动收尾，唤醒后由用户重开。
         if self.live.snapshot().active() {
             self.live.stop();
@@ -1962,8 +2017,14 @@ impl App {
             || !self.posters_pending.is_empty()
             || self.media_start_rx.is_some()
             || self.media_mpv.is_some()
+            || self.library_start_rx.is_some()
+            || self.library_mpv.is_some()
+            || self.music_library.loading_categories
+            || self.music_library.loading_songs
             || self.live.snapshot().active()
             || self.aura_apply_rx.is_some()
+            || self.keyboard_apply_rx.is_some()
+            || self.mouse_apply_rx.is_some()
         {
             return true;
         }
@@ -2143,6 +2204,7 @@ impl App {
                          // 停掉动态壁纸宿主：结束 mpv 子进程并销毁桌面层窗口，避免残留。
         let _ = crate::livewall::stop(); // 变量 _
         self.media_mpv = None;
+        self.library_mpv = None;
         // Dropping the tray icon sends Shell_NotifyIcon(NIM_DELETE).
         self.tray = None; // 语句
                           // "退出" means the whole app: take down every other wallpaper-rs copy
@@ -2162,6 +2224,7 @@ impl App {
         let _ = crate::livewall::stop();
         self.live.stop();
         self.media_mpv = None;
+        self.library_mpv = None;
         self.tray = None;
         std::process::exit(0)
     }
@@ -2229,7 +2292,7 @@ impl App {
               // frame shows the "preview + list together" layout we are verifying.
             if self.tab == Tab::Web4k && self.web_preview_id.is_none() {
                 // 条件分支
-                if let Some(first) = self.web_items.first().map(|i| i.id) {
+                if let Some(first) = self.web_items.first().map(|i| i.uid()) {
                     // 条件分支
                     self.web_open_preview(ctx, first); // 语句
                 } // 块结束
@@ -2251,7 +2314,8 @@ impl App {
             return; // 返回
         } // 块结束
         sh.settle += 1; // 语句
-        if sh.settle >= crate::shot::SETTLE_FRAMES {
+        ctx.request_repaint(); // 截图模式不等事件，持续推进 settle 计数
+        if sh.settle >= crate::shot::settle_frames() {
             // 条件分支
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot); // 语句
             sh.pending = true; // 语句
@@ -2774,7 +2838,7 @@ impl App {
 
     // ---- UI sections ------------------------------------------------------
     // ---- 网上壁纸库（多站点） --------------------------------------------
-    /// 载入当前站点分类 / 搜索结果的第 `page` 页（1 基）。后台线程取数据，
+    /// 汇总载入所有站点分类 / 搜索结果的第 `page` 页（1 基）。后台线程取数据，
     /// 结果在 `update()` 里轮询。
     fn web_load(&mut self, page: u32) {
         // 允许新请求顶替进行中的请求：新接收端会替换旧的，旧结果自动作废。
@@ -2786,32 +2850,39 @@ impl App {
             return;
         }
         let page = page.max(1);
-        let src = self.web_source.min(crate::websrc::SOURCES.len() - 1);
-        let cat = self.web_category;
         let keyword = if self.web_search_active {
             self.web_query.trim().to_string()
         } else {
             String::new()
         };
-        let sid = self.web_search_id;
-        let name = crate::websrc::SOURCES[src].name;
-        self.status = format!("正在加载{name}（第 {page} 页）…");
+        let cats = crate::websrc::merged_categories(self.web_dynamic);
+        let category = cats
+            .get(self.web_category.min(cats.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or("全部")
+            .to_string();
+        let sids = self.web_search_ids.clone();
+        let dynamic = self.web_dynamic;
+        let kind = if dynamic { "动态壁纸" } else { "静态壁纸" };
+        self.status = format!("正在汇总查询{kind}（第 {page} 页）…");
         let (tx, rx) = std::sync::mpsc::channel();
         self.web_list_rx = Some(rx);
         std::thread::spawn(move || {
-            let r = crate::websrc::fetch(src, cat, page, &keyword, sid);
+            let r = crate::websrc::fetch_all(page, &keyword, &category, &sids, dynamic);
             let _ = tx.send(r);
         });
         self.web_persist();
     }
 
-    /// 切换站点：重置分类 / 关键词并载入第一页。
-    fn web_switch(&mut self, src: usize) {
-        self.web_source = src.min(crate::websrc::SOURCES.len() - 1);
+    /// 切换「静态壁纸 / 动态壁纸」大类：重置分类并重新汇总第一页。
+    fn web_switch_kind(&mut self, dynamic: bool) {
+        if self.web_dynamic == dynamic {
+            return;
+        }
+        self.web_dynamic = dynamic;
         self.web_category = 0;
-        self.web_search_active = false;
-        self.web_query.clear();
-        self.web_search_id = None;
+        self.web_search_ids = vec![None; crate::websrc::SOURCES.len()];
+        self.web_error = None;
         self.web_preview_id = None;
         self.web_preview_tex = None;
         self.web_preview_want = None;
@@ -2820,23 +2891,23 @@ impl App {
     }
 
     /// 后台取某张壁纸的原图（详情页 → 原图直链 → 下载到缓存）。
-    fn web_prepare(&mut self, id: u32) {
-        if self.web_busy || matches!(self.web_full.get(&id), Some(Some(_))) {
+    fn web_prepare(&mut self, uid: u64) {
+        if self.web_busy || matches!(self.web_full.get(&uid), Some(Some(_))) {
             return;
         }
-        let Some(item) = self.web_view_items().into_iter().find(|i| i.id == id) else {
+        let Some(item) = self.web_view_items().into_iter().find(|i| i.uid() == uid) else {
             return;
         };
         self.web_busy = true;
         self.web_pending_item = Some(item.clone());
-        self.status = format!("正在解析原图（#{id}）…");
+        self.status = format!("正在解析原图（#{}）…", item.id);
         let cache = self.web_thumb.cache_dir().to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         self.web_full_rx = Some(rx);
         std::thread::spawn(move || {
             crate::report::thread_state("web-full", "解析 / 下载原图", true);
             let r = crate::websrc::full(&item, &cache);
-            let _ = tx.send((id, r));
+            let _ = tx.send((uid, r));
             crate::report::thread_state("web-full", "解析 / 下载原图", false);
         });
     }
@@ -3025,14 +3096,9 @@ impl App {
         }
     }
 
-    /// 当前站点的保存目录：`图片/网上壁纸库/<站点>`。
-    fn web_save_dir(&self) -> PathBuf {
-        let src = self
-            .web_pending_item
-            .as_ref()
-            .map(|it| it.src)
-            .unwrap_or(self.web_source)
-            .min(crate::websrc::SOURCES.len() - 1);
+    /// 某个站点的保存目录：`图片/网上壁纸库/<站点>`。
+    fn web_save_dir_for(&self, src: usize) -> PathBuf {
+        let src = src.min(crate::websrc::SOURCES.len() - 1);
         crate::config::home()
             .join("Pictures")
             .join("网上壁纸库")
@@ -3041,7 +3107,7 @@ impl App {
 
     /// 把原图另存到「图片/网上壁纸库/<站点>」目录。
     fn web_save(&mut self, full: &crate::websrc::Full) {
-        let dir = self.web_save_dir();
+        let dir = self.web_save_dir_for(full.src);
         let _ = std::fs::create_dir_all(&dir);
         let name = full
             .path
@@ -3057,15 +3123,21 @@ impl App {
 
     /// 下载动态壁纸（mp4）到「图片/网上壁纸库/<站点>」目录。
     /// `after` 决定下载完成后执行的动作：保存 / 设为动态壁纸 / 加入轮播。
-    fn web_video_download(&mut self, url: String, name: String, after: WebVideoAfter) {
+    fn web_video_download(
+        &mut self,
+        src: usize,
+        url: String,
+        name: String,
+        after: WebVideoAfter,
+    ) {
         // 允许多个下载并发进行（不同条目 / 保存 + 设为壁纸），各自完成后执行动作。
         if self.web_video_jobs.len() >= 4 {
             self.status = "动态壁纸下载队列已满，请稍候…".to_string();
             return;
         }
-        let src = self.web_source.min(crate::websrc::SOURCES.len() - 1);
+        let src = src.min(crate::websrc::SOURCES.len() - 1);
         let referer = crate::websrc::SOURCES[src].referer;
-        let dir = self.web_save_dir();
+        let dir = self.web_save_dir_for(src);
         let _ = std::fs::create_dir_all(&dir);
         let dest = dir.join(name);
         self.status = format!("正在下载动态壁纸…（{}）", dest.display());
@@ -3092,19 +3164,29 @@ impl App {
             } else {
                 String::new()
             };
+            let dynamic = self.web_dynamic;
             self.cfg
                 .web_favorites
                 .iter()
                 .filter(|f| kw.is_empty() || f.title.to_lowercase().contains(&kw))
-                .map(|f| crate::websrc::Item {
-                    id: f.id,
-                    title: f.title.clone(),
-                    thumb: f.thumb.clone(),
-                    page: f.page.clone(),
-                    src: crate::websrc::source_index_by_key(&f.key),
-                    full_url: f.full_url.clone(),
-                    video_url: f.video_url.clone(),
+                .map(|f| {
+                    let src = crate::websrc::source_index_by_key(&f.key);
+                    let is_video = f.is_video
+                        || crate::websrc::SOURCES
+                            [src.min(crate::websrc::SOURCES.len() - 1)]
+                        .video;
+                    crate::websrc::Item {
+                        id: f.id,
+                        title: f.title.clone(),
+                        thumb: f.thumb.clone(),
+                        page: f.page.clone(),
+                        src,
+                        full_url: f.full_url.clone(),
+                        video_url: f.video_url.clone(),
+                        is_video,
+                    }
                 })
+                .filter(|it| it.is_video == dynamic)
                 .collect()
         } else {
             self.web_items.clone()
@@ -3140,6 +3222,7 @@ impl App {
                 page: it.page.clone(),
                 full_url: it.full_url.clone(),
                 video_url: it.video_url.clone(),
+                is_video: it.is_video,
             });
             self.status = format!(
                 "已收藏（共 {} 条）：{}",
@@ -3151,34 +3234,34 @@ impl App {
     }
 
     /// 打开预览：优先用已下载原图的纹理，否则请求原图。
-    fn web_open_preview(&mut self, _ctx: &egui::Context, id: u32) {
-        self.web_preview_id = Some(id);
+    fn web_open_preview(&mut self, _ctx: &egui::Context, uid: u64) {
+        self.web_preview_id = Some(uid);
         self.web_preview_tex = None;
         self.web_preview_want = None;
-        if let Some(Some(f)) = self.web_full.get(&id).cloned() {
+        if let Some(Some(f)) = self.web_full.get(&uid).cloned() {
             // 大图解码放后台，UI 只负责在结果就绪后上传纹理。
             self.web_preview_want = Some(f.path.clone());
             self.previewer.request(&f.path, 1600);
         } else {
-            self.web_prepare(id);
+            self.web_prepare(uid);
         }
     }
 
     /// 在当前列表 / 收藏内切换上一张 / 下一张预览。
     fn web_step(&mut self, ctx: &egui::Context, delta: i32) {
         let items = self.web_view_items();
-        let Some(id) = self.web_preview_id else {
+        let Some(uid) = self.web_preview_id else {
             return;
         };
-        let Some(pos) = items.iter().position(|i| i.id == id) else {
+        let Some(pos) = items.iter().position(|i| i.uid() == uid) else {
             return;
         };
         let np = pos as i32 + delta;
         if np < 0 || np >= items.len() as i32 {
             return;
         }
-        let nid = items[np as usize].id;
-        self.web_open_preview(ctx, nid);
+        let next = items[np as usize].uid();
+        self.web_open_preview(ctx, next);
     }
 
     /// 清空缩略图磁盘缓存。
@@ -3200,8 +3283,7 @@ impl App {
 
     /// 持久化网上壁纸库的浏览状态。
     fn web_persist(&mut self) {
-        let key = crate::websrc::SOURCES[self.web_source.min(crate::websrc::SOURCES.len() - 1)].key;
-        self.cfg.web_source_key = key.to_string();
+        self.cfg.web_dynamic = self.web_dynamic;
         self.cfg.web_category = self.web_category;
         self.cfg.web_query = self.web_query.clone();
         self.cfg.web_search_active = self.web_search_active;
@@ -3957,6 +4039,8 @@ impl App {
             Some(w) => HardwareView {
                 aura: w.snap_aura.clone(),
                 fans: w.snap_fans.clone(),
+                keyboard: w.snap_keyboard.clone(),
+                mouse: w.snap_mouse.clone(),
                 system: w.snap_system.clone(),
                 elevated: crate::elevate::is_elevated(),
             },
@@ -3989,6 +4073,8 @@ impl App {
         let view = self.hardware_view();
         let mut page_actions = Vec::new();
         let applying = self.aura_apply_rx.is_some();
+        let keyboard_applying = self.keyboard_apply_rx.is_some();
+        let mouse_applying = self.mouse_apply_rx.is_some();
         {
             let mut ctx = crate::pages::hardware::HwCtx {
                 view: &view,
@@ -3997,10 +4083,16 @@ impl App {
                 compact: self.compact,
                 applying,
                 apply_msg: self.aura_apply_msg.clone(),
+                keyboard_applying,
+                keyboard_apply_msg: self.keyboard_apply_msg.clone(),
+                mouse_applying,
+                mouse_apply_msg: self.mouse_apply_msg.clone(),
             };
             match self.tab {
                 Tab::Dashboard => crate::pages::hardware::dashboard::ui(&mut ctx, ui),
                 Tab::Devices => crate::pages::hardware::devices::ui(&mut ctx, ui),
+                Tab::Keyboard => crate::pages::hardware::keyboard::ui(&mut ctx, ui),
+                Tab::Mouse => crate::pages::hardware::mouse::ui(&mut ctx, ui),
                 Tab::Lighting => crate::pages::hardware::lighting::ui(&mut ctx, ui),
                 Tab::Fan => crate::pages::hardware::fan::ui(&mut ctx, ui),
                 _ => {}
@@ -4029,6 +4121,16 @@ impl App {
                 scanning: self.media_scan_rx.is_some(),
                 mpv_ready: crate::media::available(),
                 error: self.media_error.clone(),
+                source: match kind {
+                    crate::media::Kind::Audio => {
+                        if self.media_state.source.is_empty() {
+                            "本地音乐"
+                        } else {
+                            self.media_state.source.as_str()
+                        }
+                    }
+                    crate::media::Kind::Video => "本地视频",
+                },
             };
             match kind {
                 crate::media::Kind::Audio => crate::pages::media::music::ui(&mut ctx, ui),
@@ -4038,6 +4140,387 @@ impl App {
         for a in page_actions {
             actions.push(Action::Media(a));
         }
+    }
+
+    fn ui_music_library(&mut self, ui: &mut egui::Ui) {
+        use crate::pages::media::library::LibraryCtx;
+        self.music_library.ensure_loaded();
+        let mut page_actions = Vec::new();
+        let mut cover_requests = Vec::new();
+        {
+            let mut ctx = LibraryCtx {
+                lib: &self.music_library,
+                state: &self.library_state,
+                covers: &self.music_covers,
+                compact: self.compact,
+                mpv_ready: crate::media::available(),
+                actions: &mut page_actions,
+                cover_requests: &mut cover_requests,
+            };
+            crate::pages::media::library::ui(&mut ctx, ui);
+        }
+        for (url, referer) in cover_requests {
+            if !self.music_covers.contains_key(&url)
+                && !self.music_cover_worker.is_requested(&url)
+            {
+                self.music_cover_worker.request(&url, &referer);
+            }
+        }
+        for action in page_actions {
+            self.run_music_library_action(ui.ctx(), action);
+        }
+    }
+
+    fn run_music_library_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: crate::pages::media::library::MusicLibraryAction,
+    ) {
+        use crate::pages::media::library::MusicLibraryAction;
+        match action {
+            MusicLibraryAction::SelectGroup(index) => {
+                self.music_library.select_group(index);
+                self.status = "正在加载分类歌曲…".to_string();
+                ctx.request_repaint();
+            }
+            MusicLibraryAction::SelectTag(tag) => {
+                self.music_library.select_tag(&tag);
+                self.status = "正在加载分类歌曲…".to_string();
+                ctx.request_repaint();
+            }
+            MusicLibraryAction::SetView(view) => {
+                self.music_library.view = view;
+                ctx.request_repaint();
+            }
+            MusicLibraryAction::Refresh => {
+                self.music_library.refresh();
+                self.status = "正在刷新音乐库…".to_string();
+                ctx.request_repaint();
+            }
+            MusicLibraryAction::SearchInput(text) => {
+                self.music_library.search.keyword = text;
+            }
+            MusicLibraryAction::SubmitSearch => {
+                let keyword = self.music_library.search.keyword.clone();
+                if keyword.trim().is_empty() {
+                    self.status = "请输入歌名或歌手再搜歌".to_string();
+                } else {
+                    self.music_library.search_keyword(&keyword);
+                    self.status = "正在全渠道搜歌…".to_string();
+                    ctx.request_repaint();
+                }
+            }
+            MusicLibraryAction::Play(index) => {
+                if let Some(song) = self.music_library.song_at(index) {
+                    self.music_library.start_play(song);
+                    self.status = "正在获取免费播放地址…".to_string();
+                    ctx.request_repaint();
+                }
+            }
+            MusicLibraryAction::SearchSong(index) => {
+                if let Some(song) = self.music_library.song_at(index) {
+                    self.music_library.search_song(&song);
+                    self.status = format!("正在全渠道搜歌：{}", song.title);
+                    ctx.request_repaint();
+                }
+            }
+            MusicLibraryAction::PlaySearch(index) => {
+                if self.music_library.start_search_play(index).is_some() {
+                    self.status = "正在获取免费播放地址…".to_string();
+                    ctx.request_repaint();
+                }
+            }
+            MusicLibraryAction::CloseSearch => {
+                self.music_library.close_search();
+            }
+            MusicLibraryAction::Toggle => {
+                self.stop_live_for_local_media();
+                if let Some(m) = self.library_mpv.as_mut() {
+                    if let Err(error) = m.toggle_pause() {
+                        self.music_library.play_error = Some(error);
+                    }
+                } else if let Some(song) = self.music_library.current.clone() {
+                    self.music_library.start_play(song);
+                    ctx.request_repaint();
+                }
+                self.sync_library_state();
+            }
+            MusicLibraryAction::Prev => self.musiclib_step(ctx, -1),
+            MusicLibraryAction::Next => self.musiclib_step(ctx, 1),
+            MusicLibraryAction::Stop => self.stop_library_playback(),
+            MusicLibraryAction::Seek(time) => {
+                if let Some(m) = self.library_mpv.as_mut() {
+                    if let Err(error) = m.seek(time) {
+                        self.music_library.play_error = Some(error);
+                    }
+                }
+                self.sync_library_state();
+            }
+            MusicLibraryAction::Volume(volume) => {
+                self.cfg.media.set_library_volume(volume);
+                if let Some(m) = self.library_mpv.as_mut() {
+                    let _ = m.set_volume(volume);
+                }
+                self.sync_library_state();
+            }
+            MusicLibraryAction::Mute => {
+                if let Some(m) = self.library_mpv.as_mut() {
+                    let _ = m.toggle_mute();
+                }
+                self.sync_library_state();
+            }
+        }
+    }
+
+    /// 每帧消费音乐库后台任务结果。
+    fn tick_music_library(&mut self, ctx: &egui::Context) {
+        for event in self.music_library.poll() {
+            match event {
+                crate::musiclib::Event::CategoriesLoaded => {
+                    self.status = "音乐库分类已更新".to_string();
+                    ctx.request_repaint();
+                }
+                crate::musiclib::Event::SongsLoaded => {
+                    self.status = format!(
+                        "音乐库：{} · {} 首免费歌曲",
+                        self.music_library.active_tag_name(),
+                        self.music_library.songs.len()
+                    );
+                    ctx.request_repaint();
+                }
+                crate::musiclib::Event::SearchLoaded { count } => {
+                    self.status = format!("全渠道搜歌：找到 {count} 个可播放版本");
+                    ctx.request_repaint();
+                }
+                crate::musiclib::Event::SearchFailed { error } => {
+                    self.status = format!("全渠道搜歌失败：{error}");
+                    ctx.request_repaint();
+                }
+                crate::musiclib::Event::PlayReady { song, url } => {
+                    self.begin_library_play(ctx, song, url);
+                }
+                crate::musiclib::Event::PlayFailed { error, .. } => {
+                    self.status = format!("音乐库：{error}");
+                    ctx.request_repaint();
+                }
+            }
+        }
+        self.poll_music_covers(ctx);
+
+        if let Some(result) = self
+            .library_start_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.library_start_rx = None;
+            match result {
+                Ok(mut player) => {
+                    if let Some((song, url)) = self.library_pending.take() {
+                        let title = song.display_title();
+                        match player.play_url(
+                            &url,
+                            &title,
+                            crate::musiclib::MUSIC_LIBRARY_SOURCE,
+                        ) {
+                            Ok(()) => {
+                                self.music_library.mark_playing(song.clone());
+                                self.status = format!("正在播放：{}", song.title);
+                            }
+                            Err(error) => {
+                                self.music_library.play_error = Some(error.clone());
+                                self.status = format!("音乐库：{error}");
+                            }
+                        }
+                    }
+                    self.library_mpv = Some(player);
+                    self.sync_library_state();
+                    ctx.request_repaint();
+                }
+                Err(error) => {
+                    self.library_pending = None;
+                    self.music_library.play_error = Some(error.clone());
+                    self.status = format!("音乐库播放器不可用：{error}");
+                }
+            }
+        }
+
+        self.sync_library_state();
+        let ended = self
+            .library_mpv
+            .as_mut()
+            .map(|player| player.take_ended())
+            .unwrap_or(false);
+        if ended {
+            self.musiclib_step(ctx, 1);
+        }
+        let running = self
+            .library_mpv
+            .as_mut()
+            .map(|player| player.is_running())
+            .unwrap_or(false);
+        if library_player_may_reset(
+            running,
+            self.library_start_rx.is_some(),
+            self.library_pending.is_some(),
+            self.music_library.pending_play.is_some(),
+            self.music_library.play_error.is_some(),
+        ) {
+            self.library_mpv = None;
+            self.library_state = crate::media::State::default();
+            self.music_library.clear_playback();
+        }
+        if self.music_library.loading_categories
+            || self.music_library.loading_songs
+            || self.music_library.pending_play.is_some()
+            || self.library_start_rx.is_some()
+            || self.library_pending.is_some()
+            || self.music_library.search.loading
+        {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    fn poll_music_covers(&mut self, ctx: &egui::Context) {
+        for (url, thumb) in self.music_cover_worker.poll() {
+            match thumb {
+                Some(thumb) => {
+                    let image =
+                        ColorImage::from_rgba_unmultiplied([thumb.w, thumb.h], &thumb.rgba);
+                    let texture = ctx.load_texture(
+                        format!("music-cover:{url}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    if !self.music_covers.contains_key(&url) {
+                        self.music_cover_order.push(url.clone());
+                    }
+                    self.music_covers.insert(url, Some(texture));
+                }
+                None => {
+                    if !self.music_covers.contains_key(&url) {
+                        self.music_cover_order.push(url.clone());
+                    }
+                    self.music_covers.insert(url, None);
+                }
+            }
+        }
+        self.enforce_music_cover_cap();
+    }
+
+    fn enforce_music_cover_cap(&mut self) {
+        const MUSIC_COVER_CAP: usize = 150;
+        if self.music_cover_order.len() <= MUSIC_COVER_CAP {
+            return;
+        }
+        let extra = self.music_cover_order.len() - MUSIC_COVER_CAP;
+        let evicted: Vec<String> = self.music_cover_order.drain(0..extra).collect();
+        for key in evicted {
+            self.music_covers.remove(&key);
+            self.music_cover_worker.forget(&key);
+        }
+    }
+
+    fn begin_library_play(
+        &mut self,
+        ctx: &egui::Context,
+        song: crate::musiclib::Song,
+        url: String,
+    ) {
+        self.stop_live_for_local_media();
+        self.stop_media();
+        self.music_library.play_error = None;
+        if self.library_mpv.is_none() {
+            if let Some(old) = self.library_mpv.take() {
+                drop(old);
+            }
+            self.library_start_rx = None;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let volume = self.cfg.media.library_volume();
+            std::thread::spawn(move || {
+                let mut result = crate::media::Mpv::start(false);
+                if let Ok(player) = result.as_mut() {
+                    let _ = player.set_volume(volume);
+                }
+                let _ = tx.send(result);
+            });
+            self.library_start_rx = Some(rx);
+            self.library_pending = Some((song, url));
+            self.status = "正在准备音乐库播放器…".to_string();
+            ctx.request_repaint();
+            return;
+        }
+        self.play_library_now(song, url);
+    }
+
+    fn play_library_now(&mut self, song: crate::musiclib::Song, url: String) {
+        let title = song.display_title();
+        let Some(player) = self.library_mpv.as_mut() else {
+            self.music_library.play_error = Some("播放器尚未就绪".to_string());
+            return;
+        };
+        if let Err(error) =
+            player.play_url(&url, &title, crate::musiclib::MUSIC_LIBRARY_SOURCE)
+        {
+            self.music_library.play_error = Some(error.clone());
+            return;
+        }
+        self.music_library.mark_playing(song.clone());
+        self.status = format!("正在播放：{}", song.title);
+        self.sync_library_state();
+    }
+
+    fn musiclib_step(&mut self, ctx: &egui::Context, step: isize) {
+        let repeat = self.cfg.media.library_repeat();
+        if let Some(song) = self.music_library.step_target(step, repeat) {
+            self.music_library.start_play(song);
+            self.status = "正在获取免费播放地址…".to_string();
+            ctx.request_repaint();
+        } else if self.music_library.current.is_none() && !self.music_library.songs.is_empty() {
+            let song = if step < 0 {
+                self.music_library.songs.last().cloned()
+            } else {
+                self.music_library.songs.first().cloned()
+            };
+            if let Some(song) = song {
+                self.music_library.start_play(song);
+                self.status = "正在获取免费播放地址…".to_string();
+                ctx.request_repaint();
+            }
+        } else if step > 0 {
+            self.status = "音乐库已播放到列表末尾".to_string();
+        }
+    }
+
+    fn sync_library_state(&mut self) {
+        if let Some(player) = self.library_mpv.as_mut() {
+            player.poll();
+            self.library_state = player.state.clone();
+        }
+    }
+
+    fn stop_library_playback(&mut self) {
+        if let Some(player) = self.library_mpv.as_mut() {
+            let _ = player.stop();
+        }
+        self.library_mpv = None;
+        self.library_start_rx = None;
+        self.library_pending = None;
+        self.library_state = crate::media::State::default();
+        self.music_library.clear_playback();
+        self.status = "音乐库：已停止".to_string();
+    }
+
+    fn stop_media(&mut self) {
+        if let Some(m) = self.media_mpv.as_mut() {
+            let _ = m.stop();
+        }
+        self.media_mpv = None;
+        self.media_start_rx = None;
+        self.media_pending = None;
+        self.media_start_fullscreen = false;
+        self.media_playing = None;
+        self.media_state = crate::media::State::default();
+        self.sync_media_state();
     }
 
     fn ui_live(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -4060,11 +4543,8 @@ impl App {
             LiveAction::Play(pid) => {
                 // 电视直播与本地媒体都使用独立 mpv 窗口；开始新的直播前
                 // 收掉本地媒体，避免两路声音同时播放。
-                self.media_mpv = None;
-                self.media_start_rx = None;
-                self.media_pending = None;
-                self.media_playing = None;
-                self.media_state = crate::media::State::default();
+                self.stop_media();
+                self.stop_library_playback();
                 self.live_ui.selected_pid = Some(pid.clone());
                 self.live.play(&pid);
                 let name = self
@@ -4182,17 +4662,8 @@ impl App {
                 self.sync_media_state();
             }
             MediaAction::Stop => {
-                if let Some(m) = self.media_mpv.as_mut() {
-                    let _ = m.stop();
-                }
                 // 停止即回收 mpv，避免空闲进程驻留、下次视频窗口延迟弹出。
-                self.media_mpv = None;
-                self.media_start_rx = None;
-                self.media_pending = None;
-                self.media_start_fullscreen = false;
-                self.media_playing = None;
-                self.media_state = crate::media::State::default();
-                self.sync_media_state();
+                self.stop_media();
             }
             MediaAction::Save => self.cfg.save(),
             MediaAction::OpenMedia(kind, id) => {
@@ -4283,6 +4754,7 @@ impl App {
             self.media_error = Some("媒体文件已不在列表中，请重新扫描".to_string());
             return;
         };
+        self.stop_library_playback();
         self.media_selected.set(kind, Some(id));
         if self.media_mpv.is_none() || self.media_kind != kind {
             if self.media_start_rx.is_none() {
@@ -4310,6 +4782,10 @@ impl App {
                 self.media_error = Some(e);
                 return;
             }
+            m.set_source(match kind {
+                crate::media::Kind::Audio => "本地音乐",
+                crate::media::Kind::Video => "本地视频",
+            });
         }
         self.media_playing = Some(id);
         self.media_error = None;
@@ -4423,7 +4899,7 @@ impl App {
             .unwrap_or(false);
         if ended {
             self.media_step(ctx, 1);
-        } else if !running {
+        } else if !running && self.media_start_rx.is_none() {
             self.media_mpv = None;
             self.media_playing = None;
             self.media_state = crate::media::State::default();
@@ -4509,6 +4985,165 @@ impl App {
                 PageAction::RefreshHardware => {
                     if let Some(w) = self.armoury.as_ref() {
                         w.request_refresh();
+                    }
+                }
+                PageAction::ApplyKeyboardLighting => {
+                    if self.keyboard_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::keyboard::apply_lighting(&cfg));
+                        });
+                        self.keyboard_apply_rx = Some(rx);
+                        self.keyboard_apply_msg = None;
+                        self.status = "正在下发键盘灯效…".to_string();
+                    } else {
+                        self.status = "键盘下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyKeyboardPerformance => {
+                    if self.keyboard_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::keyboard::apply_performance(&cfg));
+                        });
+                        self.keyboard_apply_rx = Some(rx);
+                        self.keyboard_apply_msg = None;
+                        self.status = "正在下发键盘按键功能…".to_string();
+                    } else {
+                        self.status = "键盘下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyKeyboardDotLight => {
+                    if self.keyboard_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::keyboard::apply_dot_light(&cfg));
+                        });
+                        self.keyboard_apply_rx = Some(rx);
+                        self.keyboard_apply_msg = None;
+                        self.status = "正在下发键盘点阵屏…".to_string();
+                    } else {
+                        self.status = "键盘下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyKeyboardMacros => {
+                    if self.keyboard_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::keyboard::apply_macros(&cfg));
+                        });
+                        self.keyboard_apply_rx = Some(rx);
+                        self.keyboard_apply_msg = None;
+                        self.status =
+                            "正在写入键盘宏（写入前已备份本地宏定义）…".to_string();
+                    } else {
+                        self.status = "键盘下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyKeyboardKeymap {
+                    layer,
+                    index,
+                    binding,
+                } => {
+                    if self.keyboard_apply_rx.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::keyboard::apply_keymap(
+                                layer, index, &binding,
+                            ));
+                        });
+                        self.keyboard_apply_rx = Some(rx);
+                        self.keyboard_apply_msg = None;
+                        self.status = "正在写入键盘键位（写入前已备份原矩阵）…".to_string();
+                    } else {
+                        self.status = "键盘下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyMouseDpi => {
+                    if self.mouse_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_dpi(&cfg));
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.status = "正在下发鼠标 DPI 与档位颜色…".to_string();
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyMouseLighting => {
+                    if self.mouse_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_lighting(&cfg));
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.status = "正在下发鼠标灯效…".to_string();
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyMousePerformance => {
+                    if self.mouse_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_performance(&cfg));
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.status = "正在下发鼠标回报率与 X/Y 灵敏度…".to_string();
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyMouseMatrix => {
+                    if self.mouse_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_matrix(&cfg));
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.status = "正在写入鼠标按键矩阵…".to_string();
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyMouseProfile(profile) => {
+                    if self.mouse_apply_rx.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_profile(profile));
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.status = format!("正在切换鼠标设备配置 {profile}…");
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ApplyMouseOs => {
+                    if self.mouse_apply_rx.is_none() {
+                        let cfg = self.cfg.armoury.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_os(&cfg));
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.status = "正在写入 Windows 鼠标设置…".to_string();
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
                     }
                 }
                 PageAction::LockNow => {
@@ -5828,6 +6463,7 @@ impl App {
             }
             if let Some(w) = self.armoury.as_mut() {
                 w.poll();
+                w.update_cfg(self.cfg.armoury.clone());
             }
         } else if self.armoury.take().is_some() {
             self.armoury_active = false;
@@ -5857,6 +6493,51 @@ impl App {
                     self.aura_apply_rx = None;
                     self.aura_apply_pending = false;
                     self.aura_apply_msg = Some((false, "下发线程异常退出".to_string()));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = self.keyboard_apply_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(msg)) => {
+                    self.keyboard_apply_rx = None;
+                    self.keyboard_apply_msg = Some((true, msg.clone()));
+                    self.status = msg;
+                    if let Some(w) = self.armoury.as_ref() {
+                        w.request_refresh();
+                    }
+                }
+                Ok(Err(e)) => {
+                    self.keyboard_apply_rx = None;
+                    self.keyboard_apply_msg = Some((false, e.clone()));
+                    self.status = format!("键盘下发失败：{e}");
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.keyboard_apply_rx = None;
+                    self.keyboard_apply_msg =
+                        Some((false, "键盘下发线程异常退出".to_string()));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = self.mouse_apply_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(msg)) => {
+                    self.mouse_apply_rx = None;
+                    self.mouse_apply_msg = Some((true, msg.clone()));
+                    self.status = msg;
+                    if let Some(w) = self.armoury.as_ref() {
+                        w.request_refresh();
+                    }
+                }
+                Ok(Err(e)) => {
+                    self.mouse_apply_rx = None;
+                    self.mouse_apply_msg = Some((false, e.clone()));
+                    self.status = format!("鼠标下发失败：{e}");
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.mouse_apply_rx = None;
+                    self.mouse_apply_msg = Some((false, "鼠标下发线程异常退出".to_string()));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -5925,68 +6606,65 @@ impl App {
 
     fn ui_web4k_body(&mut self, ui: &mut egui::Ui) {
         // 函数 ui_web4k_body
-        let src = self.web_source.min(crate::websrc::SOURCES.len() - 1);
-        let s = &crate::websrc::SOURCES[src];
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new("CURATED WALLPAPER FEED")
+                    .font(egui::FontId::monospace(8.5))
+                    .color(theme::glow()),
+            );
+            ui.label(
+                RichText::new("// MULTI-SOURCE · STATIC + LIVE")
+                    .font(egui::FontId::monospace(8.5))
+                    .color(theme::faint()),
+            );
+        });
+        ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             // 语句
             ui.label(
                 RichText::new("网上壁纸库")
-                    .size(20.0)
+                    .size(22.0)
                     .strong()
                     .color(theme::text()),
             ); // 语句
             ui.add_space(8.0); // 语句
             chip(
                 ui,
-                &format!("{} · {}", s.name, s.host),
+                "多站点汇总",
                 theme::accent_soft(),
                 theme::accent(),
             ); // 调用 chip
-            ui.add_space(6.0); // 语句
-            chip(ui, s.tag, theme::accent_soft(), theme::accent()); // 调用 chip
         }); // 语句
         ui.add_space(2.0); // 语句
-        let note = if s.video {
-            // 变量 note
-            "联网浏览动态壁纸站：支持关键词搜索、按分类浏览、分页翻页；封面可设为静态桌面 / 静态锁屏，也可下载动态壁纸 MP4，或直接「设为动态壁纸（MP4）」。"
-        // 语句
-        } else {
-            // 语句
-            "联网浏览静态壁纸站：支持关键词搜索、按分类浏览、分页翻页；可下载静态原图、设为静态桌面壁纸或静态锁屏。"
-            // 语句
-        }; // 块结束
+        let note = "自动汇总多个壁纸站点的静态 / 动态壁纸：先选大类，关键词只搜索当前大类，分类 / 翻页统一浏览；封面可设为静态桌面 / 静态锁屏，也可下载静态原图；动态壁纸还支持下载 MP4 或直接「设为动态壁纸（MP4）」。";
         ui.label(
             // 语句
             RichText::new(note) // 调用 new
                 .size(11.5) // 语句
                 .color(theme::subtext()), // 语句
         ); // 块结束
-        ui.add_space(10.0); // 语句
+        ui.add_space(8.0); // 语句
 
-        // 站点选择器（必应排第一）----------------------------------------
-        ui.label(RichText::new("壁纸来源").size(10.5).color(theme::subtext())); // 语句
-        ui.add_space(4.0); // 语句
-        let mut switch_to: Option<usize> = None; // 变量 switch_to
+        // 静态 / 动态两大类 ------------------------------------------------
         ui.horizontal_wrapped(|ui| {
-            // 语句
-            for (i, sc) in crate::websrc::SOURCES.iter().enumerate() {
-                // 循环
-                if i != crate::websrc::SRC_BING && self.web_source_failed.contains(&i) {
-                    continue;
-                }
-                if segment(ui, self.web_source == i, sc.name) {
-                    // 条件分支
-                    switch_to = Some(i); // 语句
-                } // 块结束
-            } // 块结束
-        }); // 语句
-        if let Some(i) = switch_to {
-            // 条件分支
-            if i != self.web_source {
-                // 条件分支
-                self.web_switch(i); // 语句
-            } // 块结束
-        } // 块结束
+            if segment(ui, !self.web_dynamic, "🖼 静态壁纸") {
+                self.web_switch_kind(false);
+            }
+            if segment(ui, self.web_dynamic, "🎬 动态壁纸") {
+                self.web_switch_kind(true);
+            }
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(if self.web_dynamic {
+                    "只汇总动态壁纸站点"
+                } else {
+                    "只汇总静态壁纸站点"
+                })
+                .size(10.0)
+                .color(theme::faint()),
+            );
+        });
         ui.add_space(10.0); // 语句
 
         // 收藏 & 缓存工具 ------------------------------------------------
@@ -6054,7 +6732,7 @@ impl App {
                     if primary_button(ui, "搜索").clicked() && !self.web_query.trim().is_empty() {
                         // 条件分支
                         self.web_search_active = true; // 语句
-                        self.web_search_id = None; // 语句
+                        self.web_search_ids = vec![None; crate::websrc::SOURCES.len()]; // 语句
                         if self.web_only_fav {
                             // 条件分支
                             self.web_persist(); // 语句
@@ -6064,7 +6742,7 @@ impl App {
                     if ghost_button(ui, "返回分类").clicked() {
                         // 条件分支
                         self.web_search_active = false; // 语句
-                        self.web_search_id = None; // 语句
+                        self.web_search_ids = vec![None; crate::websrc::SOURCES.len()]; // 语句
                         self.web_query.clear(); // 语句
                         self.web_load(1); // 语句
                     } // 块结束
@@ -6088,25 +6766,54 @@ impl App {
                     } // 块结束
                 }); // 语句
                 ui.add_space(8.0); // 语句
-                let cats = s.cats; // 变量 cats
-                if cats.len() > 1 && !self.web_only_fav {
+                if !self.web_only_fav {
                     // 条件分支
                     ui.horizontal_wrapped(|ui| {
                         // 语句
-                        for (i, c) in cats.iter().enumerate() {
-                            // 循环
-                            let sel = self.web_category == i && !self.web_search_active; // 变量 sel
-                            if segment(ui, sel, c.name) {
-                                // 条件分支
-                                self.web_category = i; // 语句
-                                self.web_search_active = false; // 语句
-                                self.web_search_id = None; // 语句
-                                self.web_preview_id = None; // 语句
-                                self.web_preview_tex = None; // 语句
-                                self.web_preview_want = None; // 语句
-                                self.web_load(1); // 语句
-                            } // 块结束
-                        } // 块结束
+                        let cats = crate::websrc::merged_categories(self.web_dynamic); // 变量 cats
+                        let cur = cats
+                            .get(self.web_category.min(cats.len().saturating_sub(1)))
+                            .copied()
+                            .unwrap_or("全部"); // 变量 cur
+                        ui.label(RichText::new("分类").size(10.5).color(theme::subtext()));
+                        egui::ComboBox::from_id_salt("web_cat_combo")
+                            .selected_text(RichText::new(cur).size(11.5))
+                            .width(132.0)
+                            .show_ui(ui, |ui| {
+                                for (i, c) in cats.iter().enumerate() {
+                                    if ui
+                                        .selectable_label(
+                                            self.web_category == i && !self.web_search_active,
+                                            *c,
+                                        )
+                                        .clicked()
+                                    {
+                                        self.web_category = i;
+                                        self.web_search_active = false;
+                                        self.web_search_ids =
+                                            vec![None; crate::websrc::SOURCES.len()];
+                                        self.web_preview_id = None;
+                                        self.web_preview_tex = None;
+                                        self.web_preview_want = None;
+                                        self.web_load(1);
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        if self.web_search_active {
+                            chip(
+                                ui,
+                                &format!("汇总搜索：{}", ellipsis(&self.web_query, 14)),
+                                theme::accent_soft(),
+                                theme::accent(),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("切换分类会重新汇总全部站点")
+                                    .size(10.0)
+                                    .color(theme::faint()),
+                            );
+                        }
                     }); // 语句
                 } // 块结束
                 ui.add_space(8.0); // 语句
@@ -6138,14 +6845,7 @@ impl App {
                             // 条件分支
                             self.web_load(self.web_page - 1); // 语句
                         } // 块结束
-                        let page_label = if self.web_total_pages > 0 {
-                            // 变量 page_label
-                            format!("第 {} / {} 页", self.web_page, self.web_total_pages)
-                        // 语句
-                        } else {
-                            // 语句
-                            format!("第 {} 页", self.web_page) // 语句
-                        }; // 块结束
+                        let page_label = format!("第 {} 页", self.web_page); // 变量 page_label
                         chip(
                             // 调用 chip
                             ui,                   // 语句
@@ -6232,15 +6932,16 @@ impl App {
         } // 块结束
     } // 块结束
 
-    fn ui_web_preview(&mut self, ui: &mut egui::Ui, id: u32) {
+    fn ui_web_preview(&mut self, ui: &mut egui::Ui, id: u64) {
         // 函数 ui_web_preview
         let view = self.web_view_items(); // 变量 view
-        let item = view.iter().find(|i| i.id == id).cloned(); // 变量 item
+        let item = view.iter().find(|i| i.uid() == id).cloned(); // 变量 item
         let fav = item.as_ref().map(|i| self.web_is_fav(i)).unwrap_or(false); // 变量 fav
-        let pos = view.iter().position(|i| i.id == id); // 变量 pos
+        let pos = view.iter().position(|i| i.uid() == id); // 变量 pos
         let has_prev = matches!(pos, Some(p) if p > 0); // 变量 has_prev
         let has_next = matches!(pos, Some(p) if p + 1 < view.len()); // 变量 has_next
         let full = self.web_full.get(&id).cloned().flatten(); // 变量 full
+        let src_idx = item.as_ref().map(|i| i.src).unwrap_or(0); // 变量 src_idx
         let tex = self.web_preview_tex.as_ref().map(|t| (t.id(), t.size())); // 变量 tex
         let busy = self.web_busy; // 变量 busy
         let mut pending_apply: Option<WebApply> = None; // 变量 pending_apply
@@ -6255,6 +6956,22 @@ impl App {
             .inner_margin(egui::Margin::symmetric(16.0, 16.0)) // 语句
             .show(ui, |ui| {
                 // 语句
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(
+                        RichText::new("PREVIEW // LIVE SURFACE")
+                            .font(egui::FontId::monospace(8.0))
+                            .color(theme::glow()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("ID {id}"))
+                                .font(egui::FontId::monospace(8.0))
+                                .color(theme::faint()),
+                        );
+                    });
+                });
+                ui.add_space(6.0);
                 let w = ui.available_width(); // 变量 w
                                               // 侧栏 / 底部常驻面板里给更紧凑的预览高度（窄屏尤其要省空间）。
                 let frac = if self.compact { 0.24 } else { 0.42 }; // 变量 frac
@@ -6332,7 +7049,7 @@ impl App {
                             .color(theme::subtext()), // 语句
                         ); // 块结束
                     } // 块结束
-                    if full.as_ref().map(|f| f.video.is_some()).unwrap_or(false) {
+                    if item.as_ref().map(|i| i.is_video).unwrap_or(false) {
                         chip(ui, "🎬 动态壁纸", theme::accent(), Color32::WHITE);
                     } else {
                         chip(ui, "🖼 静态壁纸", theme::extreme(), theme::text());
@@ -6381,6 +7098,7 @@ impl App {
                             if primary_button(ui, "下载动态壁纸 MP4").clicked() {
                                 // 条件分支
                                 self.web_video_download(
+                                    src_idx,
                                     url.clone(),
                                     name.clone(),
                                     WebVideoAfter::Save,
@@ -6389,7 +7107,7 @@ impl App {
                               // 设为动态壁纸：已下载过就直接设置，否则先下载再自动设置。
                             if ghost_button(ui, "设为动态壁纸（MP4）").clicked() {
                                 // 条件分支
-                                let dest = self.web_save_dir().join(&name); // 变量 dest
+                                let dest = self.web_save_dir_for(src_idx).join(&name); // 变量 dest
                                 if dest.is_file() {
                                     // 条件分支
                                     self.with_mpv_or_download(AfterMpv::LiveWallpaper(dest));
@@ -6397,6 +7115,7 @@ impl App {
                                 } else {
                                     // 语句
                                     self.web_video_download(
+                                        src_idx,
                                         url.clone(),
                                         name.clone(),
                                         WebVideoAfter::Live,
@@ -6406,7 +7125,7 @@ impl App {
                               // 设为锁屏：Windows 锁屏只能设置静态图片，这里从视频截取一帧作为锁屏海报。
                             if ghost_button(ui, "设为静态锁屏帧").clicked() {
                                 // 条件分支
-                                let dest = self.web_save_dir().join(&name); // 变量 dest
+                                let dest = self.web_save_dir_for(src_idx).join(&name); // 变量 dest
                                 if dest.is_file() {
                                     // 条件分支
                                     self.with_mpv_or_download(AfterMpv::LockVideo(dest));
@@ -6414,6 +7133,7 @@ impl App {
                                 } else {
                                     // 语句
                                     self.web_video_download(
+                                        src_idx,
                                         url.clone(),
                                         name.clone(),
                                         WebVideoAfter::Lock,
@@ -6421,7 +7141,7 @@ impl App {
                                 } // 块结束
                             } // 块结束
                               // 用「原视频」加入轮播：轮播轮到该条目时以 mpv 播放动态壁纸（Windows）。
-                            let dest = self.web_save_dir().join(&name); // 变量 dest
+                            let dest = self.web_save_dir_for(src_idx).join(&name); // 变量 dest
                             let in_pl = self.in_playlist(&dest); // 变量 in_pl
                             let lbl = if in_pl {
                                 "移出轮播(原视频)"
@@ -6441,6 +7161,7 @@ impl App {
                                 } else {
                                     // 语句
                                     self.web_video_download(
+                                        src_idx,
                                         url.clone(),
                                         name.clone(),
                                         WebVideoAfter::Playlist,
@@ -6555,7 +7276,7 @@ impl App {
         // 函数 web_card
         let referer = crate::websrc::SOURCES[it.src.min(crate::websrc::SOURCES.len() - 1)].referer; // 变量 referer
         let img_h = (cell_w * 0.6).round().max(72.0); // 变量 img_h
-        let selected = self.web_preview_id == Some(it.id); // 变量 selected
+        let selected = self.web_preview_id == Some(it.uid()); // 变量 selected
         let stroke = if selected {
             // 变量 stroke
             Stroke::new(2.0_f32, theme::accent()) // 调用 new
@@ -6635,7 +7356,7 @@ impl App {
                                 ); // 块结束
                             } // 块结束
                         } // 块结束
-                        if it.video_url.is_some() {
+                        if it.is_video {
                             // 条件分支
                             let badge = egui::Rect::from_min_size(
                                 rect.left_top() + Vec2::new(6.0, 6.0),
@@ -6678,7 +7399,7 @@ impl App {
                     if resp.clicked() {
                         // 条件分支
                         let ctx = ui.ctx().clone(); // 变量 ctx
-                        self.web_open_preview(&ctx, it.id); // 语句
+                        self.web_open_preview(&ctx, it.uid()); // 语句
                     } // 块结束
                     ui.add_space(8.0); // 语句
                     ui.add(egui::Label::new(
@@ -6725,6 +7446,15 @@ impl App {
                 Stroke::new(1.5_f32, theme::accent()), // 字段 Stroke
             ); // 块结束
         } // 块结束
+        if selected {
+            theme::paint_rect_glow(
+                ui.painter(),
+                inner.response.rect,
+                Rounding::same(14.0),
+                theme::glow(),
+                34,
+            );
+        }
     } // 块结束
 
     fn draw_header(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
@@ -6770,8 +7500,7 @@ impl App {
                     let logo_size = if self.compact { 34.0 } else { 40.0 }; // 变量 logo_size
                     let (logo, _) = // 调用 let
                         ui.allocate_exact_size(egui::vec2(logo_size, logo_size), egui::Sense::hover()); // 语句
-                    ui.painter()
-                        .rect_filled(logo, Rounding::same(12.0), theme::accent()); // 语句
+                    theme::paint_brand_plate(ui.painter(), logo, 12.0);
                     paint_brand(ui.painter(), logo);
                     if self.compact {
                         // 手机 / 窄窗：品牌文字会把页面名和主题按钮挤出屏幕，
@@ -6800,13 +7529,16 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 5.0;
                             // 窄窗顶部空间紧张，只留页名；面包屑只在桌面上出现。
                             if !self.compact {
-                                let crumb = if self.tab.is_global() {
-                                    "工具"
+                                let code = if self.tab.is_global() {
+                                    "SYSTEM"
                                 } else {
-                                    self.tab.section().label()
+                                    section_code(self.tab.section())
                                 };
-                                ui.label(RichText::new(crumb).size(13.5).color(theme::faint()));
-                                ui.label(RichText::new("›").size(13.5).color(theme::faint()));
+                                ui.label(
+                                    RichText::new(format!("{code} //"))
+                                        .font(egui::FontId::monospace(8.5))
+                                        .color(theme::accent()),
+                                );
                             }
                             ui.label(
                                 RichText::new(self.tab.mobile_title())
@@ -6882,22 +7614,76 @@ impl App {
                                 );
                             }
                             Section::Hardware => {
-                                let ready = self
-                                    .armoury
-                                    .as_ref()
-                                    .map(|w| {
-                                        w.snap_aura.health.as_ref().map(|h| h.ok()).unwrap_or(false)
-                                    })
-                                    .unwrap_or(false);
-                                ui_kit::status_pill(
-                                    ui,
-                                    if ready {
-                                        "Aura 在线"
-                                    } else {
-                                        "Aura 不可用"
-                                    },
-                                    if ready { theme::mint() } else { theme::amber() },
-                                );
+                                if self.tab == Tab::Keyboard {
+                                    let ready = self
+                                        .armoury
+                                        .as_ref()
+                                        .map(|w| w.snap_keyboard.health_ok())
+                                        .unwrap_or(false);
+                                    ui_kit::status_pill(
+                                        ui,
+                                        if ready { "键盘在线" } else { "键盘未连接" },
+                                        if ready { theme::mint() } else { theme::amber() },
+                                    );
+                                    if let Some(kb) = self
+                                        .armoury
+                                        .as_ref()
+                                        .map(|w| &w.snap_keyboard)
+                                        .filter(|k| k.health_ok())
+                                    {
+                                        ui_kit::badge(
+                                            ui,
+                                            &format!("固件 {}", kb.firmware),
+                                            theme::extreme(),
+                                            theme::subtext(),
+                                        );
+                                    }
+                                } else if self.tab == Tab::Mouse {
+                                    let ready = self
+                                        .armoury
+                                        .as_ref()
+                                        .map(|w| w.snap_mouse.health_ok())
+                                        .unwrap_or(false);
+                                    ui_kit::status_pill(
+                                        ui,
+                                        if ready { "鼠标在线" } else { "鼠标未连接" },
+                                        if ready { theme::mint() } else { theme::amber() },
+                                    );
+                                    if let Some(ms) = self
+                                        .armoury
+                                        .as_ref()
+                                        .map(|w| &w.snap_mouse)
+                                        .filter(|m| m.health_ok())
+                                    {
+                                        ui_kit::badge(
+                                            ui,
+                                            &format!("HID {}", ms.hid_version),
+                                            theme::extreme(),
+                                            theme::subtext(),
+                                        );
+                                    }
+                                } else {
+                                    let ready = self
+                                        .armoury
+                                        .as_ref()
+                                        .map(|w| {
+                                            w.snap_aura
+                                                .health
+                                                .as_ref()
+                                                .map(|h| h.ok())
+                                                .unwrap_or(false)
+                                        })
+                                        .unwrap_or(false);
+                                    ui_kit::status_pill(
+                                        ui,
+                                        if ready {
+                                            "Aura 在线"
+                                        } else {
+                                            "Aura 不可用"
+                                        },
+                                        if ready { theme::mint() } else { theme::amber() },
+                                    );
+                                }
                             }
                             Section::Wallpaper => {
                                 let mode = if self.cfg.mode == Mode::Slideshow {
@@ -7000,15 +7786,12 @@ impl App {
                     }); // 语句
                 }); // 语句
                     // hairline under the header
-                ui.painter().line_segment(
-                    // 语句
-                    [
-                        // 语句
-                        egui::pos2(full.left(), full.bottom()), // 字段 egui
-                        egui::pos2(full.right(), full.bottom()), // 字段 egui
-                    ], // 语句
-                    Stroke::new(1.0_f32, theme::border()), // 字段 Stroke
-                ); // 块结束
+                theme::paint_hud_divider(
+                    ui.painter(),
+                    full.left_bottom(),
+                    full.right_bottom(),
+                    theme::glow(),
+                );
             }); // 语句
     } // 块结束
 
@@ -7208,10 +7991,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 let r = ui.max_rect();
-                ui.painter().line_segment(
-                    [r.right_top(), r.right_bottom()],
-                    Stroke::new(1.0_f32, theme::border()),
-                );
+                theme::paint_hud_divider(ui.painter(), r.right_top(), r.right_bottom(), theme::glow());
                 ui.vertical_centered(|ui| {
                     let (logo, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
                     ui.painter()
@@ -7255,10 +8035,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 let r = ui.max_rect();
-                ui.painter().line_segment(
-                    [r.right_top(), r.right_bottom()],
-                    Stroke::new(1.0_f32, theme::border()),
-                );
+                theme::paint_hud_divider(ui.painter(), r.right_top(), r.right_bottom(), theme::glow());
                 if on_global {
                     ui.label(
                         RichText::new("工具")
@@ -7415,13 +8192,34 @@ impl App {
             .frame(
                 // 语句
                 egui::Frame::none() // 调用 none
-                    .fill(theme::card()) // 语句
+                    .fill(theme::surface()) // 语句
                     .inner_margin(egui::Margin::symmetric(18.0, 6.0)), // 语句
             ) // 块结束
             .show(ctx, |ui| {
                 // 语句
+                let r = ui.max_rect();
+                theme::paint_hud_divider(
+                    ui.painter(),
+                    r.left_top(),
+                    r.right_top(),
+                    theme::glow(),
+                );
                 ui.horizontal(|ui| {
                     // 语句
+                    let healthy = !self.status.contains("失败")
+                        && !self.status.contains("错误")
+                        && !self.status.contains("不可用");
+                    let (dot, _) =
+                        ui.allocate_exact_size(Vec2::splat(6.0), egui::Sense::hover());
+                    let color = if healthy { theme::mint() } else { theme::amber() };
+                    ui.painter()
+                        .circle_filled(dot.center(), 6.0, ui_kit::with_alpha(color, 34));
+                    ui.painter().circle_filled(dot.center(), 2.6, color);
+                    ui.label(
+                        RichText::new("SYS //")
+                            .font(egui::FontId::monospace(8.5))
+                            .color(theme::faint()),
+                    );
                     ui.label(
                         RichText::new(&self.status)
                             .size(12.0)
@@ -7498,6 +8296,12 @@ impl App {
             .show(ctx, |ui| {
                 // 语句
                 theme::paint_bg_gradient(ui, ui.max_rect()); // 调用 paint_bg_gradient
+                theme::paint_hud_corners(
+                    ui.painter(),
+                    ui.max_rect().shrink(7.0),
+                    theme::glow(),
+                    16.0,
+                );
                 if self.compact && self.nav_from_mobile {
                     // 手机端功能页：底部已有留白，让最后一项不被贴边。
                     ui.add_space(4.0);
@@ -7560,6 +8364,12 @@ impl App {
                             ui.add_space(24.0);
                         });
                     }
+                    Tab::MusicLibrary => {
+                        vscroll().show(ui, |ui| {
+                            self.ui_music_library(ui);
+                            ui.add_space(24.0);
+                        });
+                    }
                     Tab::Live => {
                         vscroll().show(ui, |ui| {
                             self.ui_live(ui, actions);
@@ -7568,7 +8378,12 @@ impl App {
                     }
                     // 移动端 / 窄窗：硬件四页不在移动端实现（没有 Aura COM 与设备
                     // 通道）。这里给一张说明卡，而不是灰掉假装存在。
-                    Tab::Dashboard | Tab::Devices | Tab::Lighting | Tab::Fan
+                    Tab::Dashboard
+                    | Tab::Devices
+                    | Tab::Keyboard
+                    | Tab::Mouse
+                    | Tab::Lighting
+                    | Tab::Fan
                         if crate::platform::is_mobile() =>
                     {
                         vscroll().show(ui, |ui| {
@@ -7597,12 +8412,17 @@ impl App {
                                         Tab::Policy => self.ui_sense(ui, actions), // 锁屏策略
                                         Tab::Dashboard => self.ui_hardware(ui, actions), // 控制面板
                                         Tab::Devices => self.ui_hardware(ui, actions), // 设备
+                                        Tab::Keyboard => self.ui_hardware(ui, actions), // ATK 键盘
+                                        Tab::Mouse => self.ui_hardware(ui, actions), // 鼠标
                                         Tab::Lighting => self.ui_hardware(ui, actions), // 灯效
                                         Tab::Fan => self.ui_hardware(ui, actions), // Fan Xpert
                                         Tab::Library => self.ui_library(ui, actions), // 匹配分支
                                         Tab::Slideshow => self.ui_slideshow(ui, actions), // 匹配分支
                                         Tab::Online => self.ui_online(ui), // 匹配分支
-                                        Tab::Music | Tab::Video | Tab::Live => {} // 已在上方单独渲染
+                                        Tab::Music
+                                        | Tab::MusicLibrary
+                                        | Tab::Video
+                                        | Tab::Live => {} // 已在上方单独渲染
                                         Tab::Settings => self.ui_settings(ui, actions), // 匹配分支
                                         Tab::WallpaperSettings => {
                                             self.ui_wallpaper_settings(ui, actions)
@@ -9947,6 +10767,36 @@ impl App {
             let _ = setting_row(
                 ui,
                 compact,
+                "ATK 键盘控制",
+                "ATK YOGO75 PRO 键盘页的 HID 采样与下发（Evision V2）",
+                |ui| {
+                    let mut on = self.cfg.armoury.keyboard.enabled;
+                    if ui_kit::switch(ui, &mut on).changed() {
+                        self.cfg.armoury.keyboard.enabled = on;
+                    }
+                },
+            );
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            let _ = setting_row(
+                ui,
+                compact,
+                "达尔优 EM915 鼠标控制",
+                "EM915 鼠标页的 HID 只读采样与显式下发（私有协议 FF00）",
+                |ui| {
+                    let mut on = self.cfg.armoury.mouse.enabled;
+                    if ui_kit::switch(ui, &mut on).changed() {
+                        self.cfg.armoury.mouse.enabled = on;
+                    }
+                },
+            );
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            let _ = setting_row(
+                ui,
+                compact,
                 "采样间隔",
                 "后台读取 Aura / 风扇状态的频率（毫秒）",
                 |ui| {
@@ -11020,14 +11870,10 @@ impl eframe::App for App {
                 Ok(p) => {
                     // 匹配分支
                     self.web_error = None; // 语句
-                    self.web_source_failed.remove(&self.web_source);
+                    let failed = p.failed.len(); // 变量 failed
                     self.web_page = p.page.max(1); // 语句
-                    self.web_total_pages = p.total_pages; // 语句
                     self.web_has_more = p.has_more; // 语句
-                    if p.search_id.is_some() {
-                        // 条件分支
-                        self.web_search_id = p.search_id; // 语句
-                    } // 块结束
+                    self.web_search_ids = p.search_ids; // 语句
                     self.web_items = p.items; // 语句
                     self.web_thumb.reset(); // 语句
                     self.web_thumbs.clear(); // 语句
@@ -11035,39 +11881,28 @@ impl eframe::App for App {
                     self.web_preview_id = None; // 语句
                     self.web_preview_tex = None; // 语句
                     self.web_preview_want = None; // 语句
-                    let src = self.web_source.min(crate::websrc::SOURCES.len() - 1); // 变量 src
-                    let name = crate::websrc::SOURCES[src].name; // 变量 name
-                    self.status = if self.web_total_pages > 0 {
-                        // 语句
-                        format!(
-                            "{name}：第 {} / {} 页，本页 {} 张",
-                            self.web_page,
-                            self.web_total_pages,
-                            self.web_items.len()
-                        ) // 语句
+                    let suffix = if failed > 0 {
+                        format!("（{failed} 个站点暂不可用）")
                     } else {
-                        // 语句
-                        format!(
-                            "{name}：第 {} 页，本页 {} 张",
-                            self.web_page,
-                            self.web_items.len()
-                        ) // 语句
-                    }; // 块结束
+                        String::new()
+                    };
+                    let kind = if self.web_dynamic {
+                        "动态壁纸"
+                    } else {
+                        "静态壁纸"
+                    };
+                    self.status = format!(
+                        "汇总查询（{kind}）：第 {} 页，本页 {} 张{}",
+                        self.web_page,
+                        self.web_items.len(),
+                        suffix
+                    ); // 语句
                 } // 块结束
                 Err(e) => {
                     // 匹配分支
                     self.web_error = Some(e.clone()); // 语句
                     self.web_pending_item = None; // 语句
-                    if self.web_source != crate::websrc::SRC_BING {
-                        self.web_source_failed.insert(self.web_source);
-                        if let Some(next) = (0..crate::websrc::SOURCES.len())
-                            .filter(|i| *i != crate::websrc::SRC_BING)
-                            .find(|i| !self.web_source_failed.contains(i))
-                        {
-                            self.web_switch(next);
-                        }
-                    }
-                    self.status = format!("网上壁纸库获取失败：{e}"); // 语句
+                    self.status = format!("网上壁纸库汇总查询失败：{e}"); // 语句
                 } // 块结束
             } // 块结束
         } // 块结束
@@ -11515,6 +12350,7 @@ impl eframe::App for App {
         }
         self.tick_hardware(ctx);
         self.tick_media(ctx);
+        self.tick_music_library(ctx);
         self.tick_live(ctx);
         self.draw_header(ctx, &mut actions); // 语句
         if self.compact {
@@ -11564,6 +12400,8 @@ impl eframe::App for App {
                 || self.mpv_dl_rx.is_some()
                 || self.sense_blur_rx.is_some()
                 || self.aura_apply_rx.is_some()
+                || self.keyboard_apply_rx.is_some()
+                || self.mouse_apply_rx.is_some()
                 || (self.tab.is_hardware() && self.cfg.armoury.enabled))
         {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -11578,6 +12416,7 @@ impl eframe::App for App {
         self.cfg.save(); // 语句
         self.live.stop();
         self.media_mpv = None;
+        self.library_mpv = None;
     } // 块结束
 } // 块结束
 
@@ -11675,6 +12514,9 @@ fn tab_from_index(i: usize) -> Tab {
         18 => Tab::HardwareSettings,
         19 => Tab::SenseSettings,
         20 => Tab::Live,
+        21 => Tab::MusicLibrary,
+        22 => Tab::Keyboard,
+        23 => Tab::Mouse,
         _ => Tab::Web4k, // 匹配分支
     } // 块结束
 } // 块结束
@@ -11782,6 +12624,8 @@ fn tab_subtitle(tab: Tab) -> &'static str {
         Tab::Policy => "离开多久锁 · 谁能解锁 · 安全兜底",
         Tab::Dashboard => "整机状态 · 一键切换场景",
         Tab::Devices => "本机灯效设备 · 风扇通道 · 接口",
+        Tab::Keyboard => "ATK 键盘 · 灯效 · 改键 · 高级键 · 点阵屏 · 性能 · 宏 · 配置 · 测试",
+        Tab::Mouse => "达尔优 EM915 · DPI · 灯效 · 按键 · 性能",
         Tab::Lighting => "官方 Aura COM · 分区开关与实时预览",
         Tab::Fan => "曲线编辑 · 实时转速需管理员",
         Tab::Web4k => "多站点在线壁纸库",
@@ -11789,6 +12633,7 @@ fn tab_subtitle(tab: Tab) -> &'static str {
         Tab::Slideshow => "定时轮播 · 播放清单",
         Tab::Online => "每日一图 · 自动更换",
         Tab::Music => "本地音乐库 · 后台播放",
+        Tab::MusicLibrary => "全渠道在线乐库 · 分类歌曲 · 仅免费曲目",
         Tab::Video => "本地视频库 · 独立播放窗口",
         Tab::Live => "央视 / 卫视 · 官方鉴权 · 独立播放窗口",
         Tab::WallpaperSettings => "显示方式 · 扫描 · 每日壁纸",
@@ -11873,6 +12718,45 @@ fn paint_tab_icon(p: &egui::Painter, rect: egui::Rect, tab: Tab, color: Color32)
                 );
                 p.rect_stroke(rr, Rounding::same(1.5), Stroke::new(1.4_f32, color));
             }
+        }
+        // 键盘：外框 + 两排键帽。
+        Tab::Keyboard => {
+            let frame = egui::Rect::from_center_size(c, Vec2::new(r * 1.8, r * 1.15));
+            p.rect_stroke(frame, Rounding::same(2.5), s);
+            let kw = r * 0.16;
+            let kh = r * 0.14;
+            for row in 0..2 {
+                let y = frame.top() + r * (0.28 + row as f32 * 0.34);
+                for i in 0..5 {
+                    let x = frame.left() + r * (0.28 + i as f32 * 0.27);
+                    p.rect_filled(
+                        egui::Rect::from_center_size(egui::pos2(x, y), Vec2::new(kw, kh)),
+                        Rounding::same(1.0),
+                        color,
+                    );
+                }
+            }
+        }
+        // 鼠标：圆角机身 + 滚轮。
+        Tab::Mouse => {
+            let body = egui::Rect::from_center_size(c, Vec2::new(r * 1.0, r * 1.55));
+            let radius = r * 0.46;
+            p.rect_stroke(body, Rounding::same(radius), s);
+            p.line_segment(
+                [
+                    egui::pos2(c.x, body.top() + body.height() * 0.06),
+                    egui::pos2(c.x, body.top() + body.height() * 0.38),
+                ],
+                Stroke::new(1.2_f32, color),
+            );
+            p.rect_filled(
+                egui::Rect::from_center_size(
+                    egui::pos2(c.x, body.top() + body.height() * 0.20),
+                    Vec2::new(r * 0.13, r * 0.22),
+                ),
+                Rounding::same(1.5),
+                color,
+            );
         }
         // 灯泡：灯效。
         Tab::Lighting => {
@@ -11973,6 +12857,27 @@ fn paint_tab_icon(p: &egui::Painter, rect: egui::Rect, tab: Tab, color: Color32)
                 egui::pos2(c.x + r * 0.26, c.y + r * 0.48),
                 r * 0.22,
                 Stroke::new(1.5_f32, color),
+            );
+        }
+        // 唱片架 + 音符：在线音乐库。
+        Tab::MusicLibrary => {
+            let frame = egui::Rect::from_center_size(c, Vec2::new(r * 1.65, r * 1.45));
+            p.rect_stroke(frame, Rounding::same(2.0), s);
+            for i in 0..2 {
+                let y = frame.center().y - r * 0.12 + i as f32 * r * 0.44;
+                line(
+                    egui::pos2(frame.left() + r * 0.2, y),
+                    egui::pos2(frame.right() - r * 0.3, y),
+                );
+            }
+            p.circle_filled(
+                egui::pos2(frame.right() - r * 0.34, frame.bottom() - r * 0.2),
+                r * 0.12,
+                color,
+            );
+            line(
+                egui::pos2(frame.right() - r * 0.22, frame.bottom() - r * 0.2),
+                egui::pos2(frame.right() - r * 0.22, frame.top() + r * 0.2),
             );
         }
         // 胶片 + 播放三角：视频播放器。
@@ -12198,6 +13103,13 @@ fn section_button(ui: &mut egui::Ui, section: Section, selected: bool) -> bool {
     let hovered = resp.hovered();
     let t = ui.ctx().animate_bool(resp.id, hovered);
     if selected {
+        theme::paint_rect_glow(
+            ui.painter(),
+            rect.shrink2(Vec2::new(2.0, 2.0)),
+            Rounding::same(12.0),
+            theme::glow(),
+            28,
+        );
         ui.painter().rect_filled(
             rect.shrink2(Vec2::new(2.0, 2.0)),
             Rounding::same(12.0),
@@ -12250,6 +13162,13 @@ fn subpage_button(ui: &mut egui::Ui, tab: Tab, selected: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), egui::Sense::click());
     let hovered = resp.hovered();
     if selected {
+        theme::paint_rect_glow(
+            ui.painter(),
+            rect,
+            Rounding::same(8.0),
+            theme::glow(),
+            18,
+        );
         ui.painter()
             .rect_filled(rect, Rounding::same(8.0), theme::accent_soft());
         ui.painter().rect_filled(
@@ -12295,10 +13214,21 @@ fn subpage_button(ui: &mut egui::Ui, tab: Tab, selected: bool) -> bool {
 fn section_hint(s: Section) -> &'static str {
     match s {
         Section::Wallpaper => "图库 · 轮播 · 每日一图",
-        Section::Music => "本地音乐 · 后台播放",
+        Section::Music => "本地音乐 · 在线乐库 · 后台播放",
         Section::Video => "本地视频 · 电视直播",
-        Section::Hardware => "Aura 灯效 · 风扇 · 整机",
+        Section::Hardware => "Aura 灯效 · 键盘 · 鼠标 · 风扇",
         Section::Sense => "人走锁屏 · 人回提示",
+    }
+}
+
+/// 顶栏 HUD 用的英文分区代号。
+fn section_code(s: Section) -> &'static str {
+    match s {
+        Section::Wallpaper => "WALLPAPER",
+        Section::Music => "AUDIO",
+        Section::Video => "VIDEO",
+        Section::Hardware => "HARDWARE",
+        Section::Sense => "SENTINEL",
     }
 }
 
@@ -12826,9 +13756,17 @@ fn preview_img_height(ctx: &egui::Context, frac: f32) -> f32 {
 /// 常驻可见的垂直滚动区：滚动条始终显示（内容不足一屏也保留轨道），
 /// 并占满可用高度。这样右侧「可上下滑动」一目了然，点击预览 / 操作后也不会消失。
 fn vscroll() -> egui::ScrollArea {
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
-        .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible);
+    // 截图回归时可固定滚动位置，便于检查首屏以下的卡片 / 列表内容。
+    if let Some(offset) = std::env::var("WP_SHOT_SCROLL_Y")
+        .ok()
+        .and_then(|value| value.trim().parse::<f32>().ok())
+    {
+        return area.vertical_scroll_offset(offset);
+    }
+    area
 }
 
 /// 「窄桌面」布局判定：窗口宽度介于紧凑阈值与笔记本阈值之间（1366×768 / 1280×720
@@ -12836,6 +13774,18 @@ fn vscroll() -> egui::ScrollArea {
 fn is_narrow(ctx: &egui::Context) -> bool {
     let w = ctx.screen_rect().width();
     w >= COMPACT_BREAK && w < NARROW_BREAK
+}
+
+/// 音乐库播放器空闲清理条件：解析播放地址、启动 mpv 或等待错误提示期间
+/// 都不能清空状态，否则点击歌曲后会一直停在「正在获取免费播放地址」。
+fn library_player_may_reset(
+    running: bool,
+    starting: bool,
+    pending_start: bool,
+    resolving_song: bool,
+    has_error: bool,
+) -> bool {
+    !running && !starting && !pending_start && !resolving_song && !has_error
 }
 
 /// 轻量随机索引：随机轮播只需要避免连续重复，不需要密码学随机数，
@@ -12859,7 +13809,9 @@ fn random_index(len: usize) -> usize {
 #[cfg(test)] // 语句
 mod tests {
     // 模块 tests
-    use super::{evict_plan, is_generated_poster, should_background_on_close}; // 引入依赖
+    use super::{
+        evict_plan, is_generated_poster, library_player_may_reset, should_background_on_close,
+    }; // 引入依赖
     use std::path::{Path, PathBuf}; // 引入依赖
 
     #[test] // 语句
@@ -12903,4 +13855,13 @@ mod tests {
         assert!(!is_generated_poster(Path::new("/cfg/a.png"))); // 语句
         assert!(!is_generated_poster(Path::new("a.png"))); // 语句
     } // 块结束
+
+    #[test]
+    fn library_player_is_not_reset_while_resolving_or_showing_error() {
+        assert!(!library_player_may_reset(false, false, false, true, false));
+        assert!(!library_player_may_reset(false, false, false, false, true));
+        assert!(!library_player_may_reset(true, false, false, false, false));
+        assert!(!library_player_may_reset(false, true, false, false, false));
+        assert!(library_player_may_reset(false, false, false, false, false));
+    }
 } // 块结束

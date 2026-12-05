@@ -88,11 +88,18 @@ fn now_playing(ctx: &mut MediaCtx, ui: &mut egui::Ui) {
             &st.title
         };
         ui.painter().text(
-            egui::pos2(rect.center().x, rect.bottom() - 16.0),
+            egui::pos2(rect.center().x, rect.bottom() - 30.0),
             egui::Align2::CENTER_CENTER,
             label,
             egui::FontId::proportional(11.0),
             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+        );
+        ui.painter().text(
+            egui::pos2(rect.center().x, rect.bottom() - 14.0),
+            egui::Align2::CENTER_CENTER,
+            format!("音乐来源：{}", ctx.source),
+            egui::FontId::proportional(9.0),
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 130),
         );
     });
     ui.add_space(12.0);

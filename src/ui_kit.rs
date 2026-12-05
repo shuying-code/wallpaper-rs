@@ -8,34 +8,59 @@ use crate::theme;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Response, Rounding, Sense, Stroke, Ui, Vec2};
 
-/// 卡片圆角（设计稿 13px）。
-pub const CARD_R: f32 = 13.0;
+/// 卡片圆角（v3 星雾玻璃 16px）。
+pub const CARD_R: f32 = 16.0;
 /// 卡片内 padding。
 pub const CARD_PAD: Vec2 = Vec2::new(15.0, 14.0);
 /// 控件圆角。
 pub const CTL_R: f32 = 9.0;
 
-/// 标准卡片：白底 + 1px 描边 + 极轻投影。返回内层 `Ui` 的可用高度。
+/// 标准卡片：半透明玻璃 + 冷色描边 + 顶部高光 + 柔和投影。
 pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
+    let inner = egui::Frame::none()
         .fill(theme::card())
-        .stroke(Stroke::new(1.0_f32, theme::border()))
+        .stroke(Stroke::new(1.0_f32, theme::glass_border()))
         .rounding(Rounding::same(CARD_R))
         .shadow(egui::epaint::Shadow {
-            offset: egui::vec2(0.0, 2.0),
-            blur: 10.0,
+            offset: egui::vec2(0.0, 8.0),
+            blur: 28.0,
             spread: 0.0,
             color: theme::shadow(),
         })
         .inner_margin(egui::Margin::symmetric(CARD_PAD.x, CARD_PAD.y))
-        .show(ui, add_contents);
+        .show(ui, |ui| {
+            let r = ui.max_rect();
+            let mut mesh = egui::Mesh::default();
+            let top_left = theme::with_alpha(theme::glow(), 12);
+            let top_right = theme::with_alpha(theme::iris(), 10);
+            let transparent = theme::with_alpha(theme::glow(), 0);
+            mesh.colored_vertex(r.left_top(), top_left);
+            mesh.colored_vertex(r.right_top(), top_right);
+            mesh.colored_vertex(r.left_bottom(), transparent);
+            mesh.colored_vertex(r.right_bottom(), transparent);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 3, 2);
+            ui.painter().add(egui::Shape::mesh(mesh));
+            add_contents(ui);
+        });
+    let rect = inner.response.rect;
+    let painter = ui.painter();
+    theme::paint_top_highlight(painter, rect, CARD_R);
+    if theme::is_dark() {
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            Rounding::same(CARD_R),
+            Stroke::new(1.0_f32, with_alpha(theme::glow(), 16)),
+        );
+    }
 }
 
 /// 无阴影的浅色区块（用于卡片内部的分组）。
 pub fn soft_block(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
         .fill(theme::extreme())
-        .rounding(Rounding::same(CTL_R))
+        .stroke(Stroke::new(1.0_f32, theme::border()))
+        .rounding(Rounding::same(12.0))
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
         .show(ui, add_contents);
 }
@@ -44,6 +69,11 @@ pub fn soft_block(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 pub fn card_title(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {
         let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 14.0), Sense::hover());
+        ui.painter().rect_filled(
+            bar.expand2(Vec2::new(2.0, 0.0)),
+            Rounding::same(2.5),
+            with_alpha(theme::glow(), 40),
+        );
         ui.painter()
             .rect_filled(bar, Rounding::same(1.5), theme::accent());
         ui.add_space(5.0);
@@ -56,12 +86,12 @@ pub fn card_title(ui: &mut Ui, text: &str) {
     });
 }
 
-/// 页面标题（顶栏用）：16px 标题 + 9.5px 说明。
+/// 页面标题（顶栏用）：18px 标题 + 说明。
 pub fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.vertical(|ui| {
         ui.label(
             egui::RichText::new(title)
-                .size(16.5)
+                .size(18.0)
                 .strong()
                 .color(theme::text()),
         );
@@ -88,6 +118,7 @@ pub fn mono(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
 pub fn badge(ui: &mut Ui, text: &str, fill: Color32, color: Color32) -> Response {
     egui::Frame::none()
         .fill(fill)
+        .stroke(Stroke::new(1.0_f32, with_alpha(color, 56)))
         .rounding(Rounding::same(6.0))
         .inner_margin(egui::Margin::symmetric(7.0, 2.0))
         .show(ui, |ui| {
@@ -101,12 +132,15 @@ pub fn status_pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let fill = with_alpha(color, 26);
     egui::Frame::none()
         .fill(fill)
+        .stroke(Stroke::new(1.0_f32, with_alpha(color, 70)))
         .rounding(Rounding::same(20.0))
         .inner_margin(egui::Margin::symmetric(10.0, 4.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(dot.center(), 6.5, with_alpha(color, 34));
                 ui.painter().circle_filled(dot.center(), 3.0, color);
                 ui.label(egui::RichText::new(text).size(11.0).strong().color(color));
             });
@@ -155,6 +189,13 @@ fn paint_switch(ui: &Ui, rect: Rect, anim_id: Id, on: bool, enabled: bool) {
     };
     ui.painter().rect_filled(rect, Rounding::same(9.5), track);
     let cx = rect.left() + 9.5 + (rect.width() - 19.0) * t;
+    if enabled && t > 0.05 {
+        ui.painter().circle_filled(
+            Pos2::new(cx, rect.center().y),
+            10.0,
+            with_alpha(theme::glow(), (24.0 * t) as u8),
+        );
+    }
     ui.painter().circle_filled(
         Pos2::new(cx, rect.center().y),
         7.5,
@@ -186,7 +227,12 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: usize) -> Option<usize
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
                     if i == selected {
                         ui.painter()
-                            .rect_filled(r, Rounding::same(6.5), theme::card());
+                            .rect_filled(r, Rounding::same(7.0), theme::accent_soft());
+                        ui.painter().rect_stroke(
+                            r,
+                            Rounding::same(7.0),
+                            Stroke::new(1.0_f32, with_alpha(theme::accent(), 90)),
+                        );
                     } else if resp.hovered() {
                         ui.painter().rect_filled(
                             r,
@@ -224,7 +270,11 @@ pub fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str, color: Color32)
         ui.label(egui::RichText::new(label).size(9.8).color(theme::faint()));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            ui.label(egui::RichText::new(value).size(22.0).strong().color(color));
+            ui.label(
+                egui::RichText::new(value)
+                    .font(FontId::monospace(22.0))
+                    .color(color),
+            );
             if !unit.is_empty() {
                 ui.label(egui::RichText::new(unit).size(10.0).color(theme::faint()));
             }
@@ -637,14 +687,32 @@ pub fn small_button(ui: &mut Ui, text: &str) -> Response {
     )
 }
 
-/// 主按钮（靛蓝实心）。
+/// 深色头图上的半透明小按钮。
+pub fn hero_button(ui: &mut Ui, text: &str) -> Response {
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(text)
+                .size(10.5)
+                .color(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 230)),
+        )
+        .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20))
+        .stroke(Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 64),
+        ))
+        .rounding(Rounding::same(7.0))
+        .min_size(Vec2::new(0.0, 24.0)),
+    )
+}
+
+/// 主按钮（电子蓝 / 危险红，带边缘光）。
 pub fn primary_button(ui: &mut Ui, text: &str, danger: bool) -> Response {
     let fill = if danger {
         theme::danger()
     } else {
         theme::accent()
     };
-    ui.add(
+    let resp = ui.add(
         egui::Button::new(
             egui::RichText::new(text)
                 .size(12.0)
@@ -652,9 +720,21 @@ pub fn primary_button(ui: &mut Ui, text: &str, danger: bool) -> Response {
                 .color(Color32::WHITE),
         )
         .fill(fill)
+        .stroke(Stroke::new(1.0_f32, with_alpha(Color32::WHITE, 42)))
         .rounding(Rounding::same(CTL_R))
         .min_size(Vec2::new(0.0, 30.0)),
-    )
+    );
+    let rect = resp.rect;
+    let painter = ui.painter();
+    theme::paint_rect_glow(
+        painter,
+        rect,
+        Rounding::same(CTL_R),
+        if danger { theme::danger() } else { theme::glow() },
+        if resp.hovered() { 64 } else { 40 },
+    );
+    theme::paint_top_highlight(painter, rect, CTL_R);
+    resp
 }
 
 /// 无边框幽灵按钮。
