@@ -539,6 +539,7 @@ mod windows_impl {
         let mut overlay_visible = false;
         let mut overlay_hide_at: Option<Instant> = None;
         let mut last_cursor: Option<(i32, i32)> = None;
+        let mut last_input_tick = current_input_tick();
         let mut last_overlay_bounds: Option<ScreenRect> = None;
         let mut transition = TransitionState::default();
         let mut official_info_seen = false;
@@ -980,6 +981,14 @@ mod windows_impl {
             let cursor = cursor_position();
             let cursor_moved = cursor.is_some() && cursor != last_cursor;
             last_cursor = cursor;
+            let input_tick = current_input_tick();
+            let input_active = matches!(
+                (last_input_tick, input_tick),
+                (Some(previous), Some(current)) if current != previous
+            );
+            if input_tick.is_some() {
+                last_input_tick = input_tick;
+            }
 
             let overlay_rect = window_rect(&overlay_window);
             let cursor_on_overlay = cursor
@@ -988,10 +997,13 @@ mod windows_impl {
 
             if let Some(bounds) = playback_bounds {
                 let cursor_on_video = cursor.is_some_and(|(x, y)| bounds.contains(x, y));
+                // 鼠标移动只在画面/面板范围内唤出；键盘按键、点击或滚轮即使
+                // 指针没有移动，也视为对前台播放器的操作并刷新面板计时。
+                let pointer_activity = cursor_moved && (cursor_on_video || cursor_on_overlay);
+                let keyboard_activity = input_active && !cursor_moved;
                 let should_show = foreground_ok
                     && !transition.active
-                    && cursor_moved
-                    && (cursor_on_video || cursor_on_overlay);
+                    && (pointer_activity || keyboard_activity);
                 if should_show {
                     layout_overlay(&overlay_window, bounds);
                     if !overlay_visible {
@@ -1266,11 +1278,18 @@ mod windows_impl {
         y: i32,
     }
 
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        time: u32,
+    }
+
     type Hwnd = isize;
 
     #[link(name = "user32")]
     extern "system" {
         fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
         fn GetForegroundWindow() -> *mut std::ffi::c_void;
         fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process_id: *mut u32) -> u32;
         fn GetWindowRect(window: *mut std::ffi::c_void, rect: *mut Rect) -> i32;
@@ -1293,6 +1312,16 @@ mod windows_impl {
     fn cursor_position() -> Option<(i32, i32)> {
         let mut point = Point { x: 0, y: 0 };
         (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+    }
+
+    /// 系统最近一次键盘或鼠标输入的时间戳（毫秒 tick）。用于在鼠标静止
+    /// 时仍能感知按键，让悬浮面板按真实输入活动显隐。
+    fn current_input_tick() -> Option<u32> {
+        let mut info = LastInputInfo {
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+            time: 0,
+        };
+        (unsafe { GetLastInputInfo(&mut info) } != 0).then_some(info.time)
     }
 
     fn foreground_pid() -> Option<u32> {

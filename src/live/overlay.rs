@@ -170,7 +170,7 @@ body { display: flex; }
       </div>
     </div>
   </div>
-  <div class="foot" id="foot">移动鼠标唤出面板 · <strong>Esc</strong> 结束直播 · 窗口 / 全屏用上方按钮</div>
+  <div class="foot" id="foot">移动鼠标或按任意键唤出面板 · <strong>Esc</strong> 结束直播 · 窗口 / 全屏用上方按钮</div>
 </div>
 <script>
 const CHANNELS = __CHANNELS__;
@@ -369,7 +369,7 @@ function renderMode() {
     foot.innerHTML = "<strong>正在切换…</strong> 请稍候";
   } else {
     foot.innerHTML = (mode ? `<strong>${mode}</strong> · ` : "") +
-      "移动鼠标唤出面板 · <strong>Esc</strong> 结束直播 · 窗口 / 全屏用上方按钮";
+      "移动鼠标或按任意键唤出面板 · <strong>Esc</strong> 结束直播 · 窗口 / 全屏用上方按钮";
   }
 }
 
@@ -403,6 +403,7 @@ document.addEventListener("mousemove", activity, { passive: true });
 document.addEventListener("mousedown", activity, { passive: true });
 document.addEventListener("wheel", activity, { passive: true });
 document.addEventListener("keydown", (event) => {
+  activity();
   if (event.key === "Escape" || event.key === "Esc") {
     event.preventDefault();
     post({ type: "escape" });
