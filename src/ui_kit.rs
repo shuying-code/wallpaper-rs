@@ -17,23 +17,35 @@ pub const CTL_R: f32 = 9.0;
 
 /// 标准卡片：半透明玻璃 + 冷色描边 + 顶部高光 + 柔和投影。
 pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    let m = theme::material(theme::GlassLevel::Card);
     let inner = egui::Frame::none()
-        .fill(theme::card())
-        .stroke(Stroke::new(1.0_f32, theme::glass_border()))
-        .rounding(Rounding::same(CARD_R))
+        .fill(m.fill_bottom)
+        .stroke(Stroke::new(1.0_f32, m.stroke))
+        .rounding(Rounding::same(m.rounding))
         .shadow(egui::epaint::Shadow {
             offset: egui::vec2(0.0, 8.0),
             blur: 28.0,
             spread: 0.0,
-            color: theme::shadow(),
+            color: m.shadow,
         })
         .inner_margin(egui::Margin::symmetric(CARD_PAD.x, CARD_PAD.y))
         .show(ui, |ui| {
             let r = ui.max_rect();
             let mut mesh = egui::Mesh::default();
-            let top_left = theme::with_alpha(theme::glow(), 12);
-            let top_right = theme::with_alpha(theme::iris(), 10);
-            let transparent = theme::with_alpha(theme::glow(), 0);
+            // 大面积叠色使用低亮度深色而不是高亮 glow：egui 的 sRGB 混合下，
+            // 高亮色即使 alpha 很低也会被放大，整张卡会泛青（实测）。
+            let (top_left, top_right) = if theme::is_dark() {
+                (
+                    Color32::from_rgba_unmultiplied(18, 52, 76, 28),
+                    Color32::from_rgba_unmultiplied(44, 36, 86, 24),
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(196, 224, 246, 20),
+                    Color32::from_rgba_unmultiplied(218, 210, 245, 16),
+                )
+            };
+            let transparent = Color32::from_rgba_unmultiplied(18, 52, 76, 0);
             mesh.colored_vertex(r.left_top(), top_left);
             mesh.colored_vertex(r.right_top(), top_right);
             mesh.colored_vertex(r.left_bottom(), transparent);
@@ -41,15 +53,22 @@ pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
             mesh.add_triangle(0, 1, 2);
             mesh.add_triangle(1, 3, 2);
             ui.painter().add(egui::Shape::mesh(mesh));
+            theme::paint_noise(ui, r, m.noise_alpha);
             add_contents(ui);
         });
     let rect = inner.response.rect;
     let painter = ui.painter();
-    theme::paint_top_highlight(painter, rect, CARD_R);
-    if theme::is_dark() {
+    painter.line_segment(
+        [
+            egui::pos2(rect.left() + CARD_R + 2.0, rect.top() + 1.0),
+            egui::pos2(rect.right() - CARD_R - 2.0, rect.top() + 1.0),
+        ],
+        Stroke::new(1.0_f32, m.highlight),
+    );
+    if theme::is_dark() && !theme::is_classic() {
         painter.rect_stroke(
             rect.shrink(0.5),
-            Rounding::same(CARD_R),
+            Rounding::same(m.rounding),
             Stroke::new(1.0_f32, with_alpha(theme::glow(), 16)),
         );
     }
@@ -57,12 +76,22 @@ pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 
 /// 无阴影的浅色区块（用于卡片内部的分组）。
 pub fn soft_block(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    let m = theme::material(theme::GlassLevel::Soft);
     egui::Frame::none()
-        .fill(theme::extreme())
-        .stroke(Stroke::new(1.0_f32, theme::border()))
-        .rounding(Rounding::same(12.0))
+        .fill(m.fill_bottom)
+        .stroke(Stroke::new(1.0_f32, m.stroke))
+        .rounding(Rounding::same(m.rounding))
+        .shadow(egui::epaint::Shadow {
+            offset: egui::vec2(0.0, 2.0),
+            blur: 10.0,
+            spread: 0.0,
+            color: m.shadow,
+        })
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-        .show(ui, add_contents);
+        .show(ui, |ui| {
+            theme::paint_noise(ui, ui.max_rect(), m.noise_alpha);
+            add_contents(ui);
+        });
 }
 
 /// 卡片标题：3px 强调色竖条 + 12px 加粗。
@@ -89,17 +118,27 @@ pub fn card_title(ui: &mut Ui, text: &str) {
 /// 页面标题（顶栏用）：18px 标题 + 说明。
 pub fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.vertical(|ui| {
+        let (bar, _) = ui.allocate_exact_size(Vec2::new(22.0, 2.0), Sense::hover());
+        ui.painter()
+            .rect_filled(bar, Rounding::same(1.0), theme::glow());
+        ui.painter().rect_filled(
+            bar.expand2(Vec2::new(1.0, 1.0)),
+            Rounding::same(1.5),
+            with_alpha(theme::glow(), 26),
+        );
+        ui.add_space(5.0);
         ui.label(
             egui::RichText::new(title)
-                .size(18.0)
+                .size(20.0)
                 .strong()
                 .color(theme::text()),
         );
         if !subtitle.is_empty() {
+            ui.add_space(1.0);
             ui.label(
                 egui::RichText::new(subtitle)
-                    .size(11.0)
-                    .color(theme::faint()),
+                    .size(11.5)
+                    .color(theme::subtext()),
             );
         }
     });
@@ -181,9 +220,17 @@ pub fn switch_at(ui: &mut Ui, rect: Rect, id: Id, on: &mut bool, enabled: bool) 
 }
 
 fn paint_switch(ui: &Ui, rect: Rect, anim_id: Id, on: bool, enabled: bool) {
-    let t = ui.ctx().animate_bool(anim_id, on);
+    let t = if theme::reduce_motion() {
+        if on {
+            1.0
+        } else {
+            0.0
+        }
+    } else {
+        ui.ctx().animate_bool(anim_id, on)
+    };
     let track = if enabled {
-        lerp_color(theme::border2(), theme::accent(), t)
+        lerp_color(theme::switch_off(), theme::accent(), t)
     } else {
         theme::extreme()
     };
@@ -196,6 +243,12 @@ fn paint_switch(ui: &Ui, rect: Rect, anim_id: Id, on: bool, enabled: bool) {
             with_alpha(theme::glow(), (24.0 * t) as u8),
         );
     }
+    // 浅色轨道的白色滑块需要一层极轻的阴影，否则关闭态几乎看不见。
+    ui.painter().circle_filled(
+        Pos2::new(cx, rect.center().y + 0.6),
+        8.1,
+        with_alpha(Color32::BLACK, if theme::is_dark() { 78 } else { 24 }),
+    );
     ui.painter().circle_filled(
         Pos2::new(cx, rect.center().y),
         7.5,
@@ -457,8 +510,7 @@ pub fn camera_frame(ui: &mut Ui, height: f32, frame: &CamFrame) -> Rect {
     let p = ui.painter();
     let image_rect = if let Some(tex) = frame.texture.as_ref() {
         let tex_size = tex.size_vec2();
-        let scale = (rect.width() / tex_size.x.max(1.0))
-            .min(rect.height() / tex_size.y.max(1.0));
+        let scale = (rect.width() / tex_size.x.max(1.0)).min(rect.height() / tex_size.y.max(1.0));
         let size = tex_size * scale;
         let image_rect = Rect::from_center_size(rect.center(), size);
         p.image(
@@ -644,8 +696,8 @@ pub fn notice_card(
 ) -> bool {
     let mut clicked = false;
     egui::Frame::none()
-        .fill(with_alpha(tone, 18))
-        .stroke(Stroke::new(1.0_f32, with_alpha(tone, 70)))
+        .fill(with_alpha(tone, 12))
+        .stroke(Stroke::new(1.0_f32, with_alpha(tone, 54)))
         .rounding(Rounding::same(CTL_R))
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
@@ -730,7 +782,11 @@ pub fn primary_button(ui: &mut Ui, text: &str, danger: bool) -> Response {
         painter,
         rect,
         Rounding::same(CTL_R),
-        if danger { theme::danger() } else { theme::glow() },
+        if danger {
+            theme::danger()
+        } else {
+            theme::glow()
+        },
         if resp.hovered() { 64 } else { 40 },
     );
     theme::paint_top_highlight(painter, rect, CTL_R);
@@ -950,10 +1006,7 @@ mod tests {
         let mut rect = None;
         let _ = ctx.run(
             RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    Pos2::ZERO,
-                    Vec2::new(200.0, 100.0),
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0))),
                 time: Some(time),
                 events,
                 ..Default::default()
@@ -966,7 +1019,10 @@ mod tests {
                 });
             },
         );
-        (response.expect("switch response"), rect.expect("switch rect"))
+        (
+            response.expect("switch response"),
+            rect.expect("switch rect"),
+        )
     }
 
     #[test]

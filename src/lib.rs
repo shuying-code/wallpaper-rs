@@ -36,6 +36,7 @@ pub mod tray; // 模块 tray
 pub mod ui_kit; // v2 共享控件库
 pub mod wallpaper; // 模块 wallpaper
 pub mod websrc; // 模块 websrc
+pub mod window_material; // Windows DWM Mica / Acrylic 可选增强
 
 #[cfg(windows)] // 语句
 pub mod winhide; // 模块 winhide
@@ -63,12 +64,16 @@ pub fn native_options() -> eframe::NativeOptions {
     #[cfg(not(any(target_os = "android", target_os = "ios")))] // 语句
     {
         // 语句
+        // 仅当用户启用「Windows 系统材质」时请求透明视口；默认仍为不透明窗口，
+        // 避免无 Mica 的机器出现桌面透底或合成开销。
+        let want_material = cfg!(windows) && crate::config::Config::load().window_material;
         eframe::NativeOptions {
             // 语句
             viewport: egui::ViewportBuilder::default() // 语句
                 .with_inner_size([1080.0, 720.0]) // 语句
                 .with_min_inner_size([360.0, 560.0]) // 语句
-                .with_title("Wallpaper Studio · 桌面壁纸"), // 语句
+                .with_title("Wallpaper Studio · 桌面壁纸") // 语句
+                .with_transparent(want_material), // 语句
             ..Default::default() // 语句
         } // 块结束
     } // 块结束

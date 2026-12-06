@@ -50,10 +50,11 @@ impl Shooter {
         // 函数 new
         // 覆盖手机 / 平板 / 常见笔记本（1366×768、1536×864）与桌面尺寸，便于核对
         // 「不同尺寸屏幕」下的自适应布局（笔记本逻辑分辨率可能因缩放而更小）。
-        let sizes: [(&str, f32, f32); 6] = [
+        let sizes: [(&str, f32, f32); 7] = [
             ("phone", 390.0, 844.0),
             ("phone-420", 420.0, 900.0),
             ("tablet", 834.0, 1112.0),
+            ("desktop-1024", 1024.0, 768.0),
             ("laptop", 1366.0, 768.0),
             ("laptop-hd", 1536.0, 864.0),
             ("desktop", 1440.0, 900.0),
@@ -89,9 +90,13 @@ impl Shooter {
         let mut items = Vec::new();
         // 可选过滤：`WP_SHOT_SIZES=desktop,laptop` 只截这些尺寸，便于单独核对
         // 某页而不必跑完整组合（默认全跑）。
-        let only = std::env::var("WP_SHOT_SIZES").ok();
+        let only = std::env::var("WP_SHOT_SIZES")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
         // 可选过滤：`WP_SHOT_TABS=music-library,music` 只截这些页面。
-        let only_tabs = std::env::var("WP_SHOT_TABS").ok();
+        let only_tabs = std::env::var("WP_SHOT_TABS")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
         for (sname, w, h) in sizes {
             // 循环
             if let Some(f) = only.as_deref() {

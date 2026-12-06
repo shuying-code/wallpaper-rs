@@ -20,7 +20,9 @@ const GAP: f32 = 10.0; // 常量 GAP
 const CARD_PAD: f32 = 8.0; // 常量 CARD_PAD
 /// Below this content width (or on a phone/tablet) the layout switches to the
 /// compact, touch-friendly single-pane mode with a bottom navigation bar.
-const COMPACT_BREAK: f32 = 820.0; // 常量 COMPACT_BREAK
+// 平板（834 逻辑像素）也走底部 Dock / 单列布局：桌面双栏在 834 宽会把
+// 工具栏挤到重叠。900 以上再进入侧栏桌面布局。
+const COMPACT_BREAK: f32 = 900.0; // 常量 COMPACT_BREAK
 /// 「窄桌面」断点：常见笔记本（1366×768 / 1280×720，或高 DPI 缩放后的较小逻辑
 /// 宽度）低于此宽度时，收紧侧栏宽度与页面留白，把更多空间让给内容区——但仍保留
 /// 桌面式侧栏（不进入手机/平板紧凑单栏）。
@@ -111,22 +113,22 @@ impl Section {
 #[derive(PartialEq, Eq, Clone, Copy)] // 语句
 pub enum Tab {
     // 枚举 Tab
-    Sense,     // 智能感知（默认首屏）
-    Policy,    // 锁屏策略
-    Dashboard, // 控制面板
-    Devices,   // 设备
-    Keyboard,  // ATK 键盘
-    Mouse,     // 达尔优鼠标
-    Lighting,  // 灯效 & Aura Sync
-    Fan,       // 散热 Fan Xpert
-    Web4k,     // 语句
-    Library,   // 语句
-    Slideshow, // 语句
-    Online,    // 语句
-    Music,     // 本地音乐播放器
+    Sense,        // 智能感知（默认首屏）
+    Policy,       // 锁屏策略
+    Dashboard,    // 控制面板
+    Devices,      // 设备
+    Keyboard,     // ATK 键盘
+    Mouse,        // 达尔优鼠标
+    Lighting,     // 灯效 & Aura Sync
+    Fan,          // 散热 Fan Xpert
+    Web4k,        // 语句
+    Library,      // 语句
+    Slideshow,    // 语句
+    Online,       // 语句
+    Music,        // 本地音乐播放器
     MusicLibrary, // 咪咕音乐在线乐库
-    Video,     // 本地视频播放器
-    Live,      // 央视 / 卫视直播
+    Video,        // 本地视频播放器
+    Live,         // 央视 / 卫视直播
     WallpaperSettings,
     MusicSettings,
     VideoSettings,
@@ -151,9 +153,7 @@ impl Tab {
             | Tab::Mouse
             | Tab::Lighting
             | Tab::Fan
-            | Tab::HardwareSettings => {
-                Section::Hardware
-            }
+            | Tab::HardwareSettings => Section::Hardware,
             Tab::Sense | Tab::Policy | Tab::SenseSettings => Section::Sense,
             // 通用设置 / 关于是全局工具页，挂在「壁纸」下只为让面包屑有落点；
             // 它们真正的入口固定在侧栏底部。
@@ -693,24 +693,26 @@ pub struct App {
     live_rx: Receiver<(Option<PathBuf>, Result<(), String>)>, // 字段 live_rx
     /// 「设置锁屏」需要提权时，后台等待 UAC 子进程的结果（避免 UI 线程等待）。
     lock_elev_rx: Option<Receiver<crate::elevate::ElevationResult>>, // 字段 lock_elev_rx
-    status: String,       // 字段 status
-    tab: Tab,             // 字段 tab
-    thumb: Thumbnailer,   // 字段 thumb
+    status: String,                       // 字段 status
+    tab: Tab,                             // 字段 tab
+    thumb: Thumbnailer,                   // 字段 thumb
     tex_cache: HashMap<PathBuf, Option<TextureHandle>>, // 字段 tex_cache
     /// Insertion order of `tex_cache` keys, used for bounded eviction.
     tex_order: Vec<PathBuf>, // 字段 tex_order
     preview: Option<(PathBuf, TextureHandle)>, // 字段 preview
-    applied_theme: usize, // 字段 applied_theme
-    hotkey: crate::hotkey::Hotkey, // 字段 hotkey
-    tray: Option<crate::tray::Tray>, // 字段 tray
+    applied_theme: usize,                 // 字段 applied_theme
+    hotkey: crate::hotkey::Hotkey,        // 字段 hotkey
+    tray: Option<crate::tray::Tray>,      // 字段 tray
     scan_rx: Option<Receiver<Vec<PathBuf>>>, // 字段 scan_rx
-    scanning: bool,       // 字段 scanning
-    window_hidden: bool,  // 字段 window_hidden
+    scanning: bool,                       // 字段 scanning
+    window_hidden: bool,                  // 字段 window_hidden
+    /// Windows 系统材质是否真正生效；失败时为 false，继续用程序化玻璃。
+    window_material_active: bool,
     /// 托盘隐藏时，后台定时线程是否还需要叫醒 UI。固定壁纸且无感知时保持关闭。
     background_pulse: Arc<BackgroundPulse>,
     /// 上次清理 / 补全轮播清单的时间（`sync_playlist` 限流）。
     playlist_sync_at: Instant,
-    force_quit: bool,     // 字段 force_quit
+    force_quit: bool, // 字段 force_quit
     /// 「关于 → 遇到问题？」里的反馈描述（仅当前会话保存，不写入配置）。
     feedback_text: String,
     feedback_note: Option<String>,
@@ -718,7 +720,7 @@ pub struct App {
     quit_prompt: bool,
     #[cfg(windows)] // 语句
     window_hwnd: isize, // 字段 window_hwnd
-    monitors: usize,      // 字段 monitors
+    monitors: usize,         // 字段 monitors
     primary_res: (i32, i32), // 字段 primary_res
     /// 系统休眠 / 显示变化后的壁纸恢复时刻（延迟执行，等 DWM / Explorer 稳定）。
     power_recover_at: Option<Instant>,
@@ -736,32 +738,32 @@ pub struct App {
     last_online_auto: Instant, // 字段 last_online_auto
     // 网上壁纸库（多站点汇总：必应 / 彼岸图网 / MoeWalls / MotionBGs）状态。
     /// 浏览大类：`false` = 静态壁纸，`true` = 动态壁纸。
-    web_dynamic: bool,                                   // 字段 web_dynamic
-    web_items: Vec<crate::websrc::Item>,                 // 字段 web_items
-    web_page: u32,                                       // 字段 web_page
-    web_has_more: bool,                                  // 字段 web_has_more
-    web_only_fav: bool,                                  // 只看收藏
-    web_error: Option<String>,                           // 上次列表加载错误
-    web_category: usize,                                 // 字段 web_category
-    web_query: String,                                   // 字段 web_query
-    web_search_active: bool,                             // 字段 web_search_active
+    web_dynamic: bool, // 字段 web_dynamic
+    web_items: Vec<crate::websrc::Item>, // 字段 web_items
+    web_page: u32,                       // 字段 web_page
+    web_has_more: bool,                  // 字段 web_has_more
+    web_only_fav: bool,                  // 只看收藏
+    web_error: Option<String>,           // 上次列表加载错误
+    web_category: usize,                 // 字段 web_category
+    web_query: String,                   // 字段 web_query
+    web_search_active: bool,             // 字段 web_search_active
     /// 各站点的搜索结果 id（彼岸图网翻页需要）。
-    web_search_ids: Vec<Option<u32>>,                    // 字段 web_search_ids
-    web_loading: bool,                                   // 字段 web_loading
-    web_loaded_once: bool,                               // 字段 web_loaded_once
+    web_search_ids: Vec<Option<u32>>, // 字段 web_search_ids
+    web_loading: bool,                   // 字段 web_loading
+    web_loaded_once: bool,               // 字段 web_loaded_once
     web_list_rx: Option<Receiver<Result<crate::websrc::MergedPage, String>>>, // 字段 web_list_rx
-    web_thumb: crate::websrc::ThumbWorker,               // 字段 web_thumb
-    web_thumbs: HashMap<String, Option<TextureHandle>>,  // 字段 web_thumbs
-    web_thumb_order: Vec<String>,                        // 字段 web_thumb_order
+    web_thumb: crate::websrc::ThumbWorker, // 字段 web_thumb
+    web_thumbs: HashMap<String, Option<TextureHandle>>, // 字段 web_thumbs
+    web_thumb_order: Vec<String>,        // 字段 web_thumb_order
     web_full: HashMap<u64, Option<crate::websrc::Full>>, // 字段 web_full
-    web_pending_item: Option<crate::websrc::Item>,       // 字段 web_pending_item
+    web_pending_item: Option<crate::websrc::Item>, // 字段 web_pending_item
     web_full_rx: Option<Receiver<(u64, Result<crate::websrc::Full, String>)>>, // 字段 web_full_rx
-    web_preview_id: Option<u64>,                         // 字段 web_preview_id
-    web_preview_tex: Option<TextureHandle>,              // 字段 web_preview_tex
+    web_preview_id: Option<u64>,         // 字段 web_preview_id
+    web_preview_tex: Option<TextureHandle>, // 字段 web_preview_tex
     /// 网上壁纸库详情预览要解码的本地原图路径（后台解码完成后上传纹理）。
     web_preview_want: Option<PathBuf>, // 字段 web_preview_want
-    web_pending: Option<(u64, WebApply)>,                // 字段 web_pending
-    web_busy: bool,                                      // 字段 web_busy
+    web_pending: Option<(u64, WebApply)>, // 字段 web_pending
+    web_busy: bool,                      // 字段 web_busy
     /// 进行中的动态壁纸（mp4）下载：可并发多个，每个各自带「下载完成后动作」。
     web_video_jobs: Vec<(Receiver<Result<PathBuf, String>>, WebVideoAfter)>, // 字段 web_video_jobs
     /// mpv 按需下载中（仅 Windows；不随安装包分发，缺失时联网下载）。
@@ -769,7 +771,7 @@ pub struct App {
     /// mpv 下载完成后要执行的动作（设为动态壁纸 / 设为锁屏）。
     mpv_after: Option<AfterMpv>, // 字段 mpv_after
     mpv_dl_rx: Option<Receiver<Result<PathBuf, String>>>, // 字段 mpv_dl_rx
-    wallpaper_managers: Vec<String>,                     // 字段 wallpaper_managers
+    wallpaper_managers: Vec<String>,     // 字段 wallpaper_managers
     /// Compact (phone/tablet or narrow window) layout with a bottom nav bar.
     compact: bool, // 字段 compact
     /// Android 系统栏安全区（状态栏高度），单位为 egui 点。
@@ -922,29 +924,35 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // 函数 new
         let mut cfg = Config::load(); // 变量 cfg
-        // 本地人脸库是唯一事实来源；旧配置里的姓名仅同步用于兼容显示。
+                                      // 本地人脸库是唯一事实来源；旧配置里的姓名仅同步用于兼容显示。
         let gallery_store = crate::sense::face::FaceStore::load();
-        cfg.sense.authorized_faces = gallery_store
-            .names()
-            .into_iter()
-            .fold(Vec::new(), |mut names, name| {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-                names
-            });
+        cfg.sense.authorized_faces =
+            gallery_store
+                .names()
+                .into_iter()
+                .fold(Vec::new(), |mut names, name| {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                    names
+                });
         let sense_gallery = Arc::new(RwLock::new(gallery_store));
-                                  // Repair stale paths left by older builds, and mirror the persisted
-                                  // switch into the current platform's registration on every launch.
+        // Repair stale paths left by older builds, and mirror the persisted
+        // switch into the current platform's registration on every launch.
         let autostart_error = crate::autostart::reconcile(cfg.autostart).err();
+        theme::set_ui_style(&cfg.ui_style);
+        theme::set_glass_quality(&cfg.glass_quality);
+        theme::set_reduce_motion(cfg.reduce_motion);
         theme::apply(&cc.egui_ctx, cfg.theme == 1); // 调用 apply
-                                                    // 让滚动条常驻可见（实心、会占位）：右侧内容「可上下滑动」一目了然，
-                                                    // 且不会像浮动滚动条那样遮住最右侧的内容。
+        let window_material_active =
+            cfg.window_material && crate::window_material::apply(cc, cfg.theme == 1);
+        // 让滚动条常驻可见（实心、会占位）：右侧内容「可上下滑动」一目了然，
+        // 且不会像浮动滚动条那样遮住最右侧的内容。
         cc.egui_ctx.style_mut(|s| {
             // 调用 style_mut
             s.spacing.scroll = egui::style::ScrollStyle::solid(); // 语句
         }); // 语句
-        // 恢复上次「网上壁纸库」的分类 / 关键词 / 收藏筛选。
+            // 恢复上次「网上壁纸库」的分类 / 关键词 / 收藏筛选。
         let web_dynamic = cfg.web_dynamic; // 变量 web_dynamic
         let web_cat = cfg.web_category; // 变量 web_cat
         let web_query = cfg.web_query.clone(); // 变量 web_query
@@ -959,8 +967,8 @@ impl App {
                                                                               // 把 egui 上下文交给监控线程：它会在空闲 / 隐藏到托盘时主动请求重绘，
                                                                               // 避免「界面没在重绘」被误判成卡死。
         crate::report::bind_ui(cc.egui_ctx.clone()); // 调用 bind_ui
-        // 监听系统休眠 / 唤醒 / 合盖 / 显示器变化：唤醒后主动恢复壁纸，
-        // 并保证动态壁纸不会阻止系统正常息屏 / 休眠。
+                                                     // 监听系统休眠 / 唤醒 / 合盖 / 显示器变化：唤醒后主动恢复壁纸，
+                                                     // 并保证动态壁纸不会阻止系统正常息屏 / 休眠。
         crate::power::install(cc.egui_ctx.clone());
         // 清理旧版本 Aura 采样留下的临时文件；只是读目录，不启动 PowerShell。
         crate::armoury::aura::cleanup_stale_files();
@@ -1014,6 +1022,7 @@ impl App {
             scan_rx: None, // 字段 scan_rx
             scanning: false, // 字段 scanning
             window_hidden: false, // 字段 window_hidden
+            window_material_active, // 字段 window_material_active
             background_pulse: Arc::new(BackgroundPulse::new()),
             playlist_sync_at: Instant::now() - Duration::from_secs(60),
             force_quit: false, // 字段 force_quit
@@ -1182,7 +1191,7 @@ impl App {
             // 条件分支
             crate::shot::ensure_dir(&sh.dir); // 调用 ensure_dir
         } // 块结束
-        // Install the system-tray icon (needed to restore the window after the
+          // Install the system-tray icon (needed to restore the window after the
           // user hides it by clicking "X"). `None` means the platform has no tray;
           // in that case we fall back to the global-hotkey restore path.
         #[cfg(windows)] // 语句
@@ -1964,11 +1973,7 @@ impl App {
         self.monitors = wallpaper::monitor_count();
         self.primary_res = wallpaper::primary_resolution();
         crate::report::note("恢复壁纸：重新应用当前壁纸");
-        if let Some(video) = self
-            .live_video_active
-            .clone()
-            .filter(|path| path.is_file())
-        {
+        if let Some(video) = self.live_video_active.clone().filter(|path| path.is_file()) {
             // 动态壁纸在运行：重建桌面宿主与 mpv（唤醒后旧 GPU 上下文可能已失效）。
             self.apply_path(ctx, &video);
         } else if let Some(path) = self.current_path().filter(|path| path.is_file()) {
@@ -2127,8 +2132,8 @@ impl App {
         let _ = ctx; // 变量 _
         self.window_hidden = false; // 语句
         self.sync_background_mode(ctx);
-                                    // Keep the status line consistent (otherwise it can keep showing
-                                    // "已隐藏到系统托盘…" after the window is back).
+        // Keep the status line consistent (otherwise it can keep showing
+        // "已隐藏到系统托盘…" after the window is back).
         self.status = "已唤回窗口".to_string(); // 语句
     } // 块结束
 
@@ -2196,8 +2201,8 @@ impl App {
     fn hard_exit(&mut self) -> ! {
         // 函数 hard_exit
         self.force_quit = true; // 语句
-        // 先显式停掉智能感知：CameraWorker 的 Drop 会发 Stop 并最多等待
-        // 1.5 秒，确保摄像头设备被释放后再结束进程（process::exit 不跑析构）。
+                                // 先显式停掉智能感知：CameraWorker 的 Drop 会发 Stop 并最多等待
+                                // 1.5 秒，确保摄像头设备被释放后再结束进程（process::exit 不跑析构）。
         self.quit_prompt = false;
         self.shutdown_sense();
         self.cfg.save(); // 语句
@@ -2863,7 +2868,11 @@ impl App {
             .to_string();
         let sids = self.web_search_ids.clone();
         let dynamic = self.web_dynamic;
-        let kind = if dynamic { "动态壁纸" } else { "静态壁纸" };
+        let kind = if dynamic {
+            "动态壁纸"
+        } else {
+            "静态壁纸"
+        };
         self.status = format!("正在汇总查询{kind}（第 {page} 页）…");
         let (tx, rx) = std::sync::mpsc::channel();
         self.web_list_rx = Some(rx);
@@ -3000,8 +3009,8 @@ impl App {
             Err(e) => {
                 // 匹配分支
                 self.status = format!("动态壁纸设置失败：{e}"); // 语句
-                // 异步宿主线程可能已开始处理更新的壁纸；只清掉本次失败的目标，
-                // 不要误伤刚切换的新视频。
+                                                                // 异步宿主线程可能已开始处理更新的壁纸；只清掉本次失败的目标，
+                                                                // 不要误伤刚切换的新视频。
                 if what.as_deref() == self.live_video_active.as_deref() {
                     self.live_video_active = None;
                 }
@@ -3123,13 +3132,7 @@ impl App {
 
     /// 下载动态壁纸（mp4）到「图片/网上壁纸库/<站点>」目录。
     /// `after` 决定下载完成后执行的动作：保存 / 设为动态壁纸 / 加入轮播。
-    fn web_video_download(
-        &mut self,
-        src: usize,
-        url: String,
-        name: String,
-        after: WebVideoAfter,
-    ) {
+    fn web_video_download(&mut self, src: usize, url: String, name: String, after: WebVideoAfter) {
         // 允许多个下载并发进行（不同条目 / 保存 + 设为壁纸），各自完成后执行动作。
         if self.web_video_jobs.len() >= 4 {
             self.status = "动态壁纸下载队列已满，请稍候…".to_string();
@@ -3172,9 +3175,7 @@ impl App {
                 .map(|f| {
                     let src = crate::websrc::source_index_by_key(&f.key);
                     let is_video = f.is_video
-                        || crate::websrc::SOURCES
-                            [src.min(crate::websrc::SOURCES.len() - 1)]
-                        .video;
+                        || crate::websrc::SOURCES[src.min(crate::websrc::SOURCES.len() - 1)].video;
                     crate::websrc::Item {
                         id: f.id,
                         title: f.title.clone(),
@@ -3316,10 +3317,8 @@ impl App {
         self.sense_cam_error = None;
         self.sense_cam_key = self.cfg.sense.camera_id.clone();
         self.sense_cam_status = "正在加载人脸模型并打开摄像头…".to_string();
-        match crate::sense::camera::CameraWorker::start(
-            &self.cfg.sense,
-            self.sense_gallery.clone(),
-        ) {
+        match crate::sense::camera::CameraWorker::start(&self.cfg.sense, self.sense_gallery.clone())
+        {
             Ok(cam) => {
                 self.push_sense_event("摄像头后台线程已启动".to_string());
                 self.sense_cam = Some(cam);
@@ -3358,8 +3357,7 @@ impl App {
             }
             self.stop_sense_background();
             self.push_sense_event("智能感知总开关已关闭，后台任务已清理".to_string());
-            self.status =
-                "智能感知已关闭：摄像头、模型下载与壁纸虚化均已停止".to_string();
+            self.status = "智能感知已关闭：摄像头、模型下载与壁纸虚化均已停止".to_string();
         }
         ctx.request_repaint();
     }
@@ -3519,13 +3517,11 @@ impl App {
                 crate::sense::model::start_download(kind, cancel.clone()),
                 cancel,
             ));
-            self.push_sense_event(
-                format!(
-                    "开始下载 {}（约 {:.0} MB）：自动测速并选择最快渠道",
-                    kind.label(),
-                    kind.approx_mb()
-                ),
-            );
+            self.push_sense_event(format!(
+                "开始下载 {}（约 {:.0} MB）：自动测速并选择最快渠道",
+                kind.label(),
+                kind.approx_mb()
+            ));
             self.status = format!("正在测速并下载 {}…", kind.label());
             break;
         }
@@ -3593,13 +3589,16 @@ impl App {
     }
 
     fn poll_sense_runtime(&mut self, now: Instant) {
-        let result = self.sense_runtime_rx.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(result) => Some(result),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Some(Err("运行库下载线程意外结束".to_string()))
-            }
-        });
+        let result = self
+            .sense_runtime_rx
+            .as_ref()
+            .and_then(|rx| match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("运行库下载线程意外结束".to_string()))
+                }
+            });
         let Some(result) = result else {
             return;
         };
@@ -3615,9 +3614,7 @@ impl App {
             Err(error) => {
                 self.sense_runtime_error = Some(error.clone());
                 self.sense_runtime_retry_at = Some(now + SENSE_DEP_RETRY);
-                self.push_sense_event(format!(
-                    "推理运行库下载失败：{error}；10 分钟后自动重试"
-                ));
+                self.push_sense_event(format!("推理运行库下载失败：{error}；10 分钟后自动重试"));
             }
         }
     }
@@ -3662,9 +3659,7 @@ impl App {
                 crate::sense::model::DownloadMsg::Progress { done, total } => {
                     self.sense_model_downloaded = done;
                     self.sense_model_total = total.max(1);
-                    let label = active
-                        .map(|kind| kind.label())
-                        .unwrap_or("人脸识别模型");
+                    let label = active.map(|kind| kind.label()).unwrap_or("人脸识别模型");
                     self.status = format!(
                         "正在下载{label}：{:.1}/{:.1} MB",
                         done as f64 / 1_048_576.0,
@@ -3685,11 +3680,7 @@ impl App {
                     self.sense_model_errors.remove(&kind);
                     self.sense_model_retry_at.remove(&kind);
                     self.sense_model_downloaded = kind.size();
-                    self.push_sense_event(format!(
-                        "{} 已就绪：{}",
-                        kind.label(),
-                        path.display()
-                    ));
+                    self.push_sense_event(format!("{} 已就绪：{}", kind.label(), path.display()));
                     self.status = if crate::sense::model::ready_all() {
                         "128 维与 512 维模型均已就绪".to_string()
                     } else {
@@ -3724,8 +3715,7 @@ impl App {
                     );
                     if self.sense_pending_enroll.is_some() {
                         if let Some(enroll) = self.sense_enroll.as_mut() {
-                            enroll.hint =
-                                format!("模型下载失败：{error}；可取消后稍后重试");
+                            enroll.hint = format!("模型下载失败：{error}；可取消后稍后重试");
                         }
                     }
                     self.pump_sense_model_downloads();
@@ -3784,10 +3774,11 @@ impl App {
                 samples: 0,
                 needed: crate::sense::camera::ENROLL_POSES.len(),
                 pose: crate::sense::face::FacePose::Front,
-                hint: crate::sense::face::FacePose::Front.instruction().to_string(),
+                hint: crate::sense::face::FacePose::Front
+                    .instruction()
+                    .to_string(),
             });
-            self.status =
-                format!("正在录入「{name}」：请按提示依次完成正面、左右侧脸、抬头和低头");
+            self.status = format!("正在录入「{name}」：请按提示依次完成正面、左右侧脸、抬头和低头");
         } else {
             self.status = "摄像头尚未就绪，请等待模型加载完成后再点「开始录入」".to_string();
         }
@@ -3933,13 +3924,16 @@ impl App {
                 .iter()
                 .any(|kind| crate::sense::model::ready(*kind));
         }
-        let enrolling = self.sense_enroll.as_ref().map(|e| crate::pages::EnrollView {
-            name: e.name.clone(),
-            samples: e.samples,
-            needed: e.needed,
-            pose: e.pose,
-            hint: e.hint.clone(),
-        });
+        let enrolling = self
+            .sense_enroll
+            .as_ref()
+            .map(|e| crate::pages::EnrollView {
+                name: e.name.clone(),
+                samples: e.samples,
+                needed: e.needed,
+                pose: e.pose,
+                hint: e.hint.clone(),
+            });
         let model_ready = FaceModelKind::ALL
             .iter()
             .all(|kind| crate::sense::model::ready(*kind));
@@ -3979,8 +3973,7 @@ impl App {
                     .filter(|_| !crate::sense::model::ready(kind)),
             })
             .collect();
-        let runtime_ready =
-            self.sense_runtime_ready || crate::sense::runtime_present();
+        let runtime_ready = self.sense_runtime_ready || crate::sense::runtime_present();
         let next_verify_in = if camera_live && has_current_faces && model_ready {
             Some(self.sense_next_verify.saturating_duration_since(now))
         } else {
@@ -4011,7 +4004,9 @@ impl App {
             enrolling,
             face_store_path: crate::sense::face::FaceStore::gallery_path(),
             next_verify_in,
-            last_verify_ago: self.sense_last_verify.map(|t| now.saturating_duration_since(t)),
+            last_verify_ago: self
+                .sense_last_verify
+                .map(|t| now.saturating_duration_since(t)),
             verify_failures: self.sense_verify_failures,
             model_ready,
             compute_backend,
@@ -4160,8 +4155,7 @@ impl App {
             crate::pages::media::library::ui(&mut ctx, ui);
         }
         for (url, referer) in cover_requests {
-            if !self.music_covers.contains_key(&url)
-                && !self.music_cover_worker.is_requested(&url)
+            if !self.music_covers.contains_key(&url) && !self.music_cover_worker.is_requested(&url)
             {
                 self.music_cover_worker.request(&url, &referer);
             }
@@ -4317,11 +4311,7 @@ impl App {
                 Ok(mut player) => {
                     if let Some((song, url)) = self.library_pending.take() {
                         let title = song.display_title();
-                        match player.play_url(
-                            &url,
-                            &title,
-                            crate::musiclib::MUSIC_LIBRARY_SOURCE,
-                        ) {
+                        match player.play_url(&url, &title, crate::musiclib::MUSIC_LIBRARY_SOURCE) {
                             Ok(()) => {
                                 self.music_library.mark_playing(song.clone());
                                 self.status = format!("正在播放：{}", song.title);
@@ -4384,8 +4374,7 @@ impl App {
         for (url, thumb) in self.music_cover_worker.poll() {
             match thumb {
                 Some(thumb) => {
-                    let image =
-                        ColorImage::from_rgba_unmultiplied([thumb.w, thumb.h], &thumb.rgba);
+                    let image = ColorImage::from_rgba_unmultiplied([thumb.w, thumb.h], &thumb.rgba);
                     let texture = ctx.load_texture(
                         format!("music-cover:{url}"),
                         image,
@@ -4458,9 +4447,7 @@ impl App {
             self.music_library.play_error = Some("播放器尚未就绪".to_string());
             return;
         };
-        if let Err(error) =
-            player.play_url(&url, &title, crate::musiclib::MUSIC_LIBRARY_SOURCE)
-        {
+        if let Err(error) = player.play_url(&url, &title, crate::musiclib::MUSIC_LIBRARY_SOURCE) {
             self.music_library.play_error = Some(error.clone());
             return;
         }
@@ -5038,8 +5025,7 @@ impl App {
                         });
                         self.keyboard_apply_rx = Some(rx);
                         self.keyboard_apply_msg = None;
-                        self.status =
-                            "正在写入键盘宏（写入前已备份本地宏定义）…".to_string();
+                        self.status = "正在写入键盘宏（写入前已备份本地宏定义）…".to_string();
                     } else {
                         self.status = "键盘下发任务尚未完成".to_string();
                     }
@@ -5304,7 +5290,11 @@ impl App {
                         }
                     }
                     self.sense_stats.bump_lock();
-                    let mode = if app_lock { "应用锁屏" } else { "系统锁屏" };
+                    let mode = if app_lock {
+                        "应用锁屏"
+                    } else {
+                        "系统锁屏"
+                    };
                     self.push_sense_event(if err.is_empty() {
                         if app_lock {
                             format!("{mode}已启用；已授权人脸返回可自动解锁")
@@ -5341,10 +5331,10 @@ impl App {
                     }
                     if !app_lock
                         && self
-                        .cfg
-                        .sense
-                        .lock_actions
-                        .contains(&crate::config::LockAction::Blur)
+                            .cfg
+                            .sense
+                            .lock_actions
+                            .contains(&crate::config::LockAction::Blur)
                     {
                         self.set_sense_blur(true);
                     }
@@ -5365,9 +5355,9 @@ impl App {
                         .sense_gallery
                         .read()
                         .map(|g| {
-                            FaceModelKind::ALL.iter().any(|kind| {
-                                crate::sense::model::ready(*kind) && g.has_model(*kind)
-                            })
+                            FaceModelKind::ALL
+                                .iter()
+                                .any(|kind| crate::sense::model::ready(*kind) && g.has_model(*kind))
                         })
                         .unwrap_or(false);
                     if !has_enrolled_faces {
@@ -5390,16 +5380,13 @@ impl App {
                             self.sense_unlock_apply = true;
                             self.set_sense_blur(false);
                             let _ = crate::sense::wake_screen();
-                            self.push_sense_event(
-                                "识别到已授权本人：解除应用锁屏".to_string(),
-                            );
+                            self.push_sense_event("识别到已授权本人：解除应用锁屏".to_string());
                         }
                         crate::config::LockMode::System => {
                             // 只点屏，不注入鼠标 / 键盘：否则 Windows 登录界面会被
                             // 顶到前台，看起来像“解锁时突然要求验证”。
                             let _ = crate::sense::wake_screen();
-                            self.sense_next_verify =
-                                Instant::now() + Duration::from_secs(30);
+                            self.sense_next_verify = Instant::now() + Duration::from_secs(30);
                             self.push_sense_event(
                                 "检测到授权人脸：已点亮屏幕；系统安全桌面仍需 Windows 认证，未模拟输入"
                                     .to_string(),
@@ -5505,9 +5492,7 @@ impl App {
         if let Some(cam) = self.sense_cam.as_ref() {
             cam.set_thresholds(
                 self.cfg.sense.face_threshold_for(FaceModelKind::Sface128),
-                self.cfg
-                    .sense
-                    .face_threshold_for(FaceModelKind::ArcFace512),
+                self.cfg.sense.face_threshold_for(FaceModelKind::ArcFace512),
             );
         }
     }
@@ -5627,16 +5612,14 @@ impl App {
                     // 避免普通的在场占位事件误触发解锁。
                     if !locked {
                         events.push(match frame.detection.as_ref() {
-                            Some(d) => crate::sense::SenseEvent::Face(
-                                crate::sense::FaceHit {
-                                    name: d.name.clone(),
-                                    similarity: d.similarity,
-                                    authorized: d.authorized,
-                                    enrolled: d.enrolled,
-                                    verified: d.verified,
-                                    intruder: d.intruder,
-                                },
-                            ),
+                            Some(d) => crate::sense::SenseEvent::Face(crate::sense::FaceHit {
+                                name: d.name.clone(),
+                                similarity: d.similarity,
+                                authorized: d.authorized,
+                                enrolled: d.enrolled,
+                                verified: d.verified,
+                                intruder: d.intruder,
+                            }),
                             None => crate::sense::SenseEvent::NoFace,
                         });
                     }
@@ -5646,10 +5629,7 @@ impl App {
                             .verification
                             .as_ref()
                             .is_some_and(|d| d.verified && d.authorized && d.enrolled);
-                        let compared = frame
-                            .verification
-                            .as_ref()
-                            .is_some_and(|d| d.verified);
+                        let compared = frame.verification.as_ref().is_some_and(|d| d.verified);
                         if verified_ok {
                             self.sense_verify_failures = 0;
                         } else if compared
@@ -5664,11 +5644,9 @@ impl App {
                                     "连续 {} 次身份验证未通过，立即锁定",
                                     self.sense_verify_failures
                                 ));
-                                events.push(
-                                    crate::sense::SenseEvent::VerificationFailed(
-                                        self.sense_verify_failures,
-                                    ),
-                                );
+                                events.push(crate::sense::SenseEvent::VerificationFailed(
+                                    self.sense_verify_failures,
+                                ));
                             } else {
                                 self.push_sense_event(format!(
                                     "身份验证未通过（{}/{}），达到上限将立即锁屏",
@@ -5677,16 +5655,14 @@ impl App {
                             }
                         }
                         if let Some(d) = frame.verification.as_ref().filter(|d| d.verified) {
-                            events.push(crate::sense::SenseEvent::Face(
-                                crate::sense::FaceHit {
-                                    name: d.name.clone(),
-                                    similarity: d.similarity,
-                                    authorized: d.authorized,
-                                    enrolled: d.enrolled,
-                                    verified: d.verified,
-                                    intruder: d.intruder,
-                                },
-                            ));
+                            events.push(crate::sense::SenseEvent::Face(crate::sense::FaceHit {
+                                name: d.name.clone(),
+                                similarity: d.similarity,
+                                authorized: d.authorized,
+                                enrolled: d.enrolled,
+                                verified: d.verified,
+                                intruder: d.intruder,
+                            }));
                         } else if locked {
                             // 锁定态本轮没拿到可用结论：清掉过期的姓名提示。
                             events.push(crate::sense::SenseEvent::NoFace);
@@ -5741,12 +5717,7 @@ impl App {
                         .map_err(|_| "人脸库锁失效".to_string())
                         .and_then(|mut gallery| {
                             for (model, samples) in embeddings {
-                                gallery.upsert(
-                                    &name,
-                                    model,
-                                    samples,
-                                    Some(&thumbnail),
-                                )?;
+                                gallery.upsert(&name, model, samples, Some(&thumbnail))?;
                             }
                             Ok(())
                         });
@@ -5757,8 +5728,7 @@ impl App {
                             self.push_sense_event(format!(
                                 "已录入本地人脸：{name}（128 / 512 双模型）"
                             ));
-                            self.status =
-                                format!("「{name}」已录入，128 / 512 双模型特征库已更新");
+                            self.status = format!("「{name}」已录入，128 / 512 双模型特征库已更新");
                         }
                         Err(e) => {
                             self.sense_enroll = None;
@@ -5849,16 +5819,13 @@ impl App {
         let was_live = self.sense_cam_live;
         if was_live && self.sense_last_frame_at.elapsed() > Duration::from_secs(3) {
             self.sense_cam_live = false;
-            self.sense_cam_status =
-                "摄像头超过 3 秒没有新画面；智能感知已暂停".to_string();
+            self.sense_cam_status = "摄像头超过 3 秒没有新画面；智能感知已暂停".to_string();
             self.push_sense_event(
                 "摄像头画面停滞，已暂停智能感知（不会改用键鼠空闲锁屏）".to_string(),
             );
-            let effects = self.sense.step(
-                now,
-                &crate::sense::SenseEvent::CameraLost,
-                &self.cfg.sense,
-            );
+            let effects =
+                self.sense
+                    .step(now, &crate::sense::SenseEvent::CameraLost, &self.cfg.sense);
             self.handle_sense_effects(effects);
             self.sense_next_verify = now + self.sense_verify_interval();
         }
@@ -5885,11 +5852,9 @@ impl App {
 
         if !camera_live {
             // 没有摄像头就不感知：取消可能存在的离开倒计时，绝不自动锁屏。
-            let effects = self.sense.step(
-                now,
-                &crate::sense::SenseEvent::CameraLost,
-                &self.cfg.sense,
-            );
+            let effects =
+                self.sense
+                    .step(now, &crate::sense::SenseEvent::CameraLost, &self.cfg.sense);
             self.handle_sense_effects(effects);
             self.sense_next_verify = now + self.sense_verify_interval();
             self.sense_verify_failures = 0;
@@ -6062,11 +6027,7 @@ impl App {
                 "本地人脸库为空，自动解锁已禁用；请手动解除后先录入人脸",
                 theme::amber(),
             ),
-            _ => (
-                "屏幕已锁定",
-                "等待人脸识别…",
-                theme::mint(),
-            ),
+            _ => ("屏幕已锁定", "等待人脸识别…", theme::mint()),
         };
         let mut unlock_clicked = false;
         egui::CentralPanel::default()
@@ -6300,9 +6261,9 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width((width - 36.0).max(240.0));
                 ui.horizontal(|ui| {
-                    let (dot, _) =
-                        ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 5.0, theme::accent());
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 5.0, theme::accent());
                     ui.label(
                         RichText::new("人脸录入")
                             .size(15.0)
@@ -6325,8 +6286,7 @@ impl App {
                 ui.horizontal(|ui| {
                     for (i, step) in crate::sense::camera::ENROLL_POSES.iter().enumerate() {
                         let done = i < samples.min(needed);
-                        let current =
-                            !done && i == samples.min(needed.saturating_sub(1));
+                        let current = !done && i == samples.min(needed.saturating_sub(1));
                         let fill = if current {
                             theme::accent()
                         } else if done {
@@ -6347,10 +6307,7 @@ impl App {
                             .inner_margin(egui::Margin::symmetric(8.0, 4.0))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new(step.label())
-                                        .size(9.5)
-                                        .strong()
-                                        .color(color),
+                                    RichText::new(step.label()).size(9.5).strong().color(color),
                                 );
                             });
                     }
@@ -6393,8 +6350,11 @@ impl App {
                     egui::pos2(frame_rect.center().x, frame_rect.top() + 34.0),
                     Vec2::new(galley.size().x + 34.0, 40.0),
                 );
-                ui.painter()
-                    .rect_filled(pill, Rounding::same(20.0), Color32::from_black_alpha(185));
+                ui.painter().rect_filled(
+                    pill,
+                    Rounding::same(20.0),
+                    Color32::from_black_alpha(185),
+                );
                 ui.painter().rect_stroke(
                     pill,
                     Rounding::same(20.0),
@@ -6449,10 +6409,8 @@ impl App {
     fn tick_hardware(&mut self, ctx: &egui::Context) {
         // 托盘隐藏或最小化时硬件页不可见，同样不启动采样线程。
         let minimized = self.window_minimized(ctx);
-        let want = self.cfg.armoury.enabled
-            && self.tab.is_hardware()
-            && !self.window_hidden
-            && !minimized;
+        let want =
+            self.cfg.armoury.enabled && self.tab.is_hardware() && !self.window_hidden && !minimized;
         if want {
             if self.armoury.is_none() {
                 let w = crate::armoury::ArmouryWorker::start(self.cfg.armoury.clone());
@@ -6514,8 +6472,7 @@ impl App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.keyboard_apply_rx = None;
-                    self.keyboard_apply_msg =
-                        Some((false, "键盘下发线程异常退出".to_string()));
+                    self.keyboard_apply_msg = Some((false, "键盘下发线程异常退出".to_string()));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -6629,12 +6586,7 @@ impl App {
                     .color(theme::text()),
             ); // 语句
             ui.add_space(8.0); // 语句
-            chip(
-                ui,
-                "多站点汇总",
-                theme::accent_soft(),
-                theme::accent(),
-            ); // 调用 chip
+            chip(ui, "多站点汇总", theme::accent_soft(), theme::accent()); // 调用 chip
         }); // 语句
         ui.add_space(2.0); // 语句
         let note = "自动汇总多个壁纸站点的静态 / 动态壁纸：先选大类，关键词只搜索当前大类，分类 / 翻页统一浏览；封面可设为静态桌面 / 静态锁屏，也可下载静态原图；动态壁纸还支持下载 MP4 或直接「设为动态壁纸（MP4）」。";
@@ -6702,6 +6654,7 @@ impl App {
             .rounding(Rounding::same(14.0)) // 语句
             .inner_margin(egui::Margin::symmetric(16.0, 12.0)) // 语句
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 // 语句
                 ui.horizontal_wrapped(|ui| {
                     // 语句
@@ -7472,17 +7425,34 @@ impl App {
             // 语句
             (20.0, 13.0) // 语句
         }; // 块结束
+        let glass = theme::material(theme::GlassLevel::Modal);
+        let edge = if self.compact { 6.0 } else { 10.0 };
         egui::TopBottomPanel::top("hdr") // 调用 top
             .frame(
                 // 语句
                 egui::Frame::none() // 调用 none
-                    .fill(theme::surface()) // 语句
+                    .fill(glass.fill_bottom)
+                    .stroke(Stroke::new(1.0_f32, glass.stroke))
+                    .rounding(Rounding::same(16.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 8.0),
+                        blur: 30.0,
+                        spread: 0.0,
+                        color: glass.shadow,
+                    })
+                    .outer_margin(egui::Margin {
+                        left: edge,
+                        right: edge,
+                        top: if self.compact { 4.0 } else { 8.0 },
+                        bottom: 3.0,
+                    })
                     // 顶部再叠加 Android 状态栏安全区，标题不再被状态栏遮挡。
                     .inner_margin(egui::Margin::symmetric(mx, my + self.safe_top)), // 语句
             ) // 块结束
             .show(ctx, |ui| {
                 // 语句
                 let full = ui.max_rect(); // 变量 full
+                theme::paint_noise(ui, full, glass.noise_alpha);
                 ui.horizontal(|ui| {
                     // 语句
                     if !self.compact {
@@ -7622,7 +7592,11 @@ impl App {
                                         .unwrap_or(false);
                                     ui_kit::status_pill(
                                         ui,
-                                        if ready { "键盘在线" } else { "键盘未连接" },
+                                        if ready {
+                                            "键盘在线"
+                                        } else {
+                                            "键盘未连接"
+                                        },
                                         if ready { theme::mint() } else { theme::amber() },
                                     );
                                     if let Some(kb) = self
@@ -7646,7 +7620,11 @@ impl App {
                                         .unwrap_or(false);
                                     ui_kit::status_pill(
                                         ui,
-                                        if ready { "鼠标在线" } else { "鼠标未连接" },
+                                        if ready {
+                                            "鼠标在线"
+                                        } else {
+                                            "鼠标未连接"
+                                        },
                                         if ready { theme::mint() } else { theme::amber() },
                                     );
                                     if let Some(ms) = self
@@ -7785,12 +7763,13 @@ impl App {
                         } // 块结束
                     }); // 语句
                 }); // 语句
-                    // hairline under the header
-                theme::paint_hud_divider(
-                    ui.painter(),
-                    full.left_bottom(),
-                    full.right_bottom(),
-                    theme::glow(),
+                    // 顶部内高光：悬浮玻璃舱的边界。
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(full.left() + 18.0, full.top() + 1.0),
+                        egui::pos2(full.right() - 18.0, full.top() + 1.0),
+                    ],
+                    Stroke::new(1.0_f32, glass.highlight),
                 );
             }); // 语句
     } // 块结束
@@ -7981,17 +7960,32 @@ impl App {
         let mut new_section: Option<Section> = None;
 
         // ---- 一级：分区栏 -------------------------------------------------
+        let rail_glass = theme::material(theme::GlassLevel::Modal);
         egui::SidePanel::left("nav_sections")
             .resizable(false)
-            .exact_width(76.0)
+            .exact_width(86.0)
             .frame(
                 egui::Frame::none()
-                    .fill(theme::surface())
+                    .fill(rail_glass.fill_bottom)
+                    .stroke(Stroke::new(1.0_f32, rail_glass.stroke))
+                    .rounding(Rounding::same(16.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 10.0),
+                        blur: 32.0,
+                        spread: 0.0,
+                        color: rail_glass.shadow,
+                    })
+                    .outer_margin(egui::Margin {
+                        left: 10.0,
+                        right: 6.0,
+                        top: 2.0,
+                        bottom: 10.0,
+                    })
                     .inner_margin(egui::Margin::symmetric(0.0, 12.0)),
             )
             .show(ctx, |ui| {
                 let r = ui.max_rect();
-                theme::paint_hud_divider(ui.painter(), r.right_top(), r.right_bottom(), theme::glow());
+                theme::paint_noise(ui, r, rail_glass.noise_alpha);
                 ui.vertical_centered(|ui| {
                     let (logo, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
                     ui.painter()
@@ -8025,17 +8019,32 @@ impl App {
             });
 
         // ---- 二级：子页栏 -------------------------------------------------
+        let page_glass = theme::material(theme::GlassLevel::Modal);
         egui::SidePanel::left("nav_pages")
             .resizable(false)
-            .exact_width(152.0)
+            .exact_width(168.0)
             .frame(
                 egui::Frame::none()
-                    .fill(theme::surface())
+                    .fill(page_glass.fill_bottom)
+                    .stroke(Stroke::new(1.0_f32, page_glass.stroke))
+                    .rounding(Rounding::same(16.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 10.0),
+                        blur: 32.0,
+                        spread: 0.0,
+                        color: page_glass.shadow,
+                    })
+                    .outer_margin(egui::Margin {
+                        left: 0.0,
+                        right: 10.0,
+                        top: 2.0,
+                        bottom: 10.0,
+                    })
                     .inner_margin(egui::Margin::symmetric(10.0, 12.0)),
             )
             .show(ctx, |ui| {
                 let r = ui.max_rect();
-                theme::paint_hud_divider(ui.painter(), r.right_top(), r.right_bottom(), theme::glow());
+                theme::paint_noise(ui, r, page_glass.noise_alpha);
                 if on_global {
                     ui.label(
                         RichText::new("工具")
@@ -8115,32 +8124,43 @@ impl App {
         }
         egui::TopBottomPanel::bottom("mobilenav") // 调用 bottom
             // 底部叠加 Android 虚拟导航 / 手势条安全区，避免被系统栏遮挡。
-            .exact_height(66.0 + self.safe_bottom) // 语句
+            .exact_height(74.0 + self.safe_bottom) // 语句
             .frame(
                 // 语句
                 egui::Frame::none() // 调用 none
-                    .fill(theme::surface()) // 语句
+                    .fill(theme::surface())
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        theme::material(theme::GlassLevel::Modal).stroke,
+                    ))
+                    .rounding(Rounding::same(18.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 8.0),
+                        blur: 26.0,
+                        spread: 0.0,
+                        color: theme::material(theme::GlassLevel::Modal).shadow,
+                    })
+                    .outer_margin(egui::Margin {
+                        left: 8.0,
+                        right: 8.0,
+                        top: 2.0,
+                        bottom: 8.0 + self.safe_bottom,
+                    })
                     .inner_margin(egui::Margin {
                         // 语句
-                        left: 6.0,                      // 字段 left
-                        right: 6.0,                     // 字段 right
-                        top: 6.0,                       // 字段 top
-                        bottom: 6.0 + self.safe_bottom, // 字段 bottom
+                        left: 6.0,   // 字段 left
+                        right: 6.0,  // 字段 right
+                        top: 6.0,    // 字段 top
+                        bottom: 6.0, // 字段 bottom
                     }), // 语句
             ) // 块结束
             .show(ctx, |ui| {
                 // 语句
-                // hairline on top edge
-                let r = ui.max_rect(); // 变量 r
-                ui.painter().line_segment(
-                    // 语句
-                    [r.left_top(), r.right_top()],         // 语句
-                    Stroke::new(1.0_f32, theme::border()), // 字段 Stroke
-                ); // 块结束
-                   // 移动端底部是一级菜单：与桌面侧栏共用 Section::ALL，
-                   // 这样以后加音乐 / 视频等分区时，手机端不会漏项。
-                   // 「设置」是全局工具页，在底栏最右侧保留一个紧凑入口，
-                   // 不占一级菜单的位数，也不把音乐 / 视频挤出去。
+                theme::paint_noise(ui, ui.max_rect(), 4);
+                // 移动端底部是一级菜单：与桌面侧栏共用 Section::ALL，
+                // 这样以后加音乐 / 视频等分区时，手机端不会漏项。
+                // 「设置」是全局工具页，在底栏最右侧保留一个紧凑入口，
+                // 不占一级菜单的位数，也不把音乐 / 视频挤出去。
                 let items = Section::ALL;
                 let slots = items.len() as f32; // 变量 slots
                                                 // 最右侧留一个紧凑工具位给「设置」，5 个一级菜单平分其余宽度。
@@ -8188,30 +8208,43 @@ impl App {
 
     fn draw_status_bar(&self, ctx: &egui::Context) {
         // 函数 draw_status_bar
+        let glass = theme::material(theme::GlassLevel::Soft);
         egui::TopBottomPanel::bottom("status") // 调用 bottom
             .frame(
                 // 语句
                 egui::Frame::none() // 调用 none
-                    .fill(theme::surface()) // 语句
+                    .fill(theme::surface())
+                    .stroke(Stroke::new(1.0_f32, glass.stroke))
+                    .rounding(Rounding::same(12.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 4.0),
+                        blur: 18.0,
+                        spread: 0.0,
+                        color: glass.shadow,
+                    })
+                    .outer_margin(egui::Margin {
+                        left: 10.0,
+                        right: 10.0,
+                        top: 2.0,
+                        bottom: 8.0,
+                    })
                     .inner_margin(egui::Margin::symmetric(18.0, 6.0)), // 语句
             ) // 块结束
             .show(ctx, |ui| {
                 // 语句
                 let r = ui.max_rect();
-                theme::paint_hud_divider(
-                    ui.painter(),
-                    r.left_top(),
-                    r.right_top(),
-                    theme::glow(),
-                );
+                theme::paint_noise(ui, r, glass.noise_alpha);
                 ui.horizontal(|ui| {
                     // 语句
                     let healthy = !self.status.contains("失败")
                         && !self.status.contains("错误")
                         && !self.status.contains("不可用");
-                    let (dot, _) =
-                        ui.allocate_exact_size(Vec2::splat(6.0), egui::Sense::hover());
-                    let color = if healthy { theme::mint() } else { theme::amber() };
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), egui::Sense::hover());
+                    let color = if healthy {
+                        theme::mint()
+                    } else {
+                        theme::amber()
+                    };
                     ui.painter()
                         .circle_filled(dot.center(), 6.0, ui_kit::with_alpha(color, 34));
                     ui.painter().circle_filled(dot.center(), 2.6, color);
@@ -8247,10 +8280,25 @@ impl App {
     /// 手机端功能页顶部：返回上一级 + 页面标题 + 主题切换，固定在屏幕顶部。
     fn draw_mobile_page_header(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) -> bool {
         let mut back = false;
+        let glass = theme::material(theme::GlassLevel::Modal);
         egui::TopBottomPanel::top("mobile_page_header")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::surface())
+                    .fill(glass.fill_bottom)
+                    .stroke(Stroke::new(1.0_f32, glass.stroke))
+                    .rounding(Rounding::same(16.0))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 8.0),
+                        blur: 28.0,
+                        spread: 0.0,
+                        color: glass.shadow,
+                    })
+                    .outer_margin(egui::Margin {
+                        left: 6.0,
+                        right: 6.0,
+                        top: 4.0,
+                        bottom: 2.0,
+                    })
                     .inner_margin(egui::Margin {
                         left: 12.0,
                         right: 12.0,
@@ -8259,6 +8307,7 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
+                theme::paint_noise(ui, ui.max_rect(), glass.noise_alpha);
                 ui.horizontal(|ui| {
                     if ghost_button(ui, "‹ 返回").clicked() {
                         back = true;
@@ -8290,12 +8339,11 @@ impl App {
             .frame(
                 // 语句
                 egui::Frame::none() // 调用 none
-                    .fill(theme::bg()) // 语句
+                    .fill(Color32::TRANSPARENT) // 极光背景由窗口后台层统一绘制
                     .inner_margin(egui::Margin::symmetric(cx, 14.0)), // 语句
             ) // 块结束
             .show(ctx, |ui| {
                 // 语句
-                theme::paint_bg_gradient(ui, ui.max_rect()); // 调用 paint_bg_gradient
                 theme::paint_hud_corners(
                     ui.painter(),
                     ui.max_rect().shrink(7.0),
@@ -8419,10 +8467,8 @@ impl App {
                                         Tab::Library => self.ui_library(ui, actions), // 匹配分支
                                         Tab::Slideshow => self.ui_slideshow(ui, actions), // 匹配分支
                                         Tab::Online => self.ui_online(ui), // 匹配分支
-                                        Tab::Music
-                                        | Tab::MusicLibrary
-                                        | Tab::Video
-                                        | Tab::Live => {} // 已在上方单独渲染
+                                        Tab::Music | Tab::MusicLibrary | Tab::Video | Tab::Live => {
+                                        } // 已在上方单独渲染
                                         Tab::Settings => self.ui_settings(ui, actions), // 匹配分支
                                         Tab::WallpaperSettings => {
                                             self.ui_wallpaper_settings(ui, actions)
@@ -8453,6 +8499,9 @@ impl App {
             .map(|p| p.display().to_string()) // 语句
             .unwrap_or_else(|| "（未选择文件夹）".to_string()); // 语句
         let total = self.images.len(); // 变量 total
+                                       // 窄桌面（1024×768 等）虽然仍是侧栏布局，但内容区宽度不足以放下
+                                       // 路径 + 四个按钮，这里提前切成两行，避免文字与按钮重叠。
+        let tight = self.compact || is_narrow(ui.ctx());
         egui::Frame::none() // 调用 none
             .fill(theme::card()) // 语句
             .stroke(Stroke::new(1.0_f32, theme::border())) // 语句
@@ -8467,9 +8516,9 @@ impl App {
             .inner_margin(egui::Margin::symmetric(16.0, 13.0)) // 语句
             .show(ui, |ui| {
                 // 语句
-                let folder_hint = if self.compact { 30 } else { 54 }; // 变量 folder_hint
-                                                                      // Folder path chip (own row on compact, inline on desktop).
-                if self.compact {
+                let folder_hint = if tight { 30 } else { 54 }; // 变量 folder_hint
+                                                               // Folder path chip (own row on compact, inline on desktop).
+                if tight {
                     // 条件分支
                     ui.horizontal_wrapped(|ui| {
                         // 语句
@@ -8527,17 +8576,17 @@ impl App {
                                     // Filters + search. On compact screens the checkboxes, the
                                     // search field and the count chip each get their own row so
                                     // nothing overflows the narrow viewport.
-                let only_label = if self.compact {
+                let only_label = if tight {
                     "仅壁纸尺寸"
                 } else {
                     "仅壁纸尺寸(≥1280×720)"
                 }; // 变量 only_label
-                let search_w = if self.compact {
+                let search_w = if tight {
                     ui.available_width() - 24.0
                 } else {
                     210.0
                 }; // 变量 search_w
-                if self.compact {
+                if tight {
                     // 条件分支
                     ui.horizontal_wrapped(|ui| {
                         // 语句
@@ -10013,6 +10062,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(18.0, 16.0)) // 语句
             .show(ui, |ui| {
                 // 语句
+                ui.set_min_width(ui.available_width());
                 section_header(ui, "外观"); // 调用 section_header
                 ui.add_space(12.0); // 语句
                 let compact = self.compact; // 变量 compact
@@ -10033,6 +10083,84 @@ impl App {
                         } // 块结束
                     },
                 ); // 语句
+                ui.add_space(2.0);
+                let _ = setting_row(
+                    ui,
+                    compact,
+                    "界面皮肤",
+                    "星雾玻璃为本版默认；经典皮肤保留完整回退",
+                    |ui| {
+                        if segment(ui, self.cfg.ui_style != "classic", "星雾玻璃") {
+                            self.cfg.ui_style = "aurora".to_string();
+                            theme::set_ui_style("aurora");
+                            theme::apply(ui.ctx(), self.cfg.theme == 1);
+                            ui.ctx().request_repaint();
+                        }
+                        if segment(ui, self.cfg.ui_style == "classic", "经典") {
+                            self.cfg.ui_style = "classic".to_string();
+                            theme::set_ui_style("classic");
+                            theme::apply(ui.ctx(), self.cfg.theme == 1);
+                            ui.ctx().request_repaint();
+                        }
+                    },
+                );
+                ui.add_space(2.0);
+                let _ = setting_row(
+                    ui,
+                    compact,
+                    "玻璃质感",
+                    "高 = 噪点 + 高光；标准 = 轻量；关闭 = 纯色",
+                    |ui| {
+                        if segment(ui, self.cfg.glass_quality == "high", "高") {
+                            self.cfg.glass_quality = "high".to_string();
+                            theme::set_glass_quality("high");
+                            theme::apply(ui.ctx(), self.cfg.theme == 1);
+                            ui.ctx().request_repaint();
+                        }
+                        if segment(ui, self.cfg.glass_quality == "standard", "标准") {
+                            self.cfg.glass_quality = "standard".to_string();
+                            theme::set_glass_quality("standard");
+                            theme::apply(ui.ctx(), self.cfg.theme == 1);
+                            ui.ctx().request_repaint();
+                        }
+                        if segment(ui, self.cfg.glass_quality == "off", "关闭") {
+                            self.cfg.glass_quality = "off".to_string();
+                            theme::set_glass_quality("off");
+                            theme::apply(ui.ctx(), self.cfg.theme == 1);
+                            ui.ctx().request_repaint();
+                        }
+                    },
+                );
+                ui.add_space(2.0);
+                let _ = setting_row(
+                    ui,
+                    compact,
+                    "减少动效",
+                    "关闭悬停光效与多余动画，适合远程桌面 / 晕动敏感",
+                    |ui| {
+                        let mut value = self.cfg.reduce_motion;
+                        if ui_kit::switch(ui, &mut value).changed() {
+                            self.cfg.reduce_motion = value;
+                            theme::set_reduce_motion(value);
+                            ui.ctx().request_repaint();
+                        }
+                    },
+                );
+                if cfg!(windows) {
+                    ui.add_space(2.0);
+                    let _ = setting_row(
+                        ui,
+                        compact,
+                        "Windows 系统材质",
+                        "Win11 22H2+ 可尝试 Mica；失败自动回退，重启生效",
+                        |ui| {
+                            let mut value = self.cfg.window_material;
+                            if ui_kit::switch(ui, &mut value).changed() {
+                                self.cfg.window_material = value;
+                            }
+                        },
+                    );
+                }
             }); // 语句
         ui.add_space(12.0); // 语句
 
@@ -10051,6 +10179,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(18.0, 16.0)) // 语句
             .show(ui, |ui| {
                 // 语句
+                ui.set_min_width(ui.available_width());
                 section_header(ui, "启动与通用行为"); // 调用 section_header
                 ui.add_space(12.0); // 语句
                 let compact = self.compact; // 变量 compact
@@ -10114,6 +10243,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(18.0, 16.0)) // 语句
             .show(ui, |ui| {
                 // 语句
+                ui.set_min_width(ui.available_width());
                 section_header(ui, "问题上报"); // 调用 section_header
                 let compact = self.compact; // 变量 compact
                 ui.add_space(4.0); // 语句
@@ -10409,6 +10539,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(18.0, 16.0)) // 语句
             .show(ui, |ui| {
                 // 语句
+                ui.set_min_width(ui.available_width());
                 section_header(ui, "配置文件"); // 调用 section_header
                 ui.add_space(10.0); // 语句
                 egui::Frame::none() // 调用 none
@@ -11037,31 +11168,33 @@ impl App {
             } else {
                 format!(
                     "128 维{} · 512 维{}；缺失项会在后台自动下载，失败后 10 分钟重试",
-                    if sface_ready { "已就绪" } else { "未就绪" },
-                    if arcface_ready { "已就绪" } else { "未就绪" }
+                    if sface_ready {
+                        "已就绪"
+                    } else {
+                        "未就绪"
+                    },
+                    if arcface_ready {
+                        "已就绪"
+                    } else {
+                        "未就绪"
+                    }
                 )
             };
-            let _ = setting_row(
-                ui,
-                compact,
-                "双模型识别",
-                &desc,
-                |ui| {
-                    if model_ready {
-                        ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
-                    } else if let Some(kind) = downloading {
-                        ui.label(
-                            RichText::new(format!("{} 下载中", kind.label()))
-                                .size(10.0)
-                                .color(theme::amber()),
-                        );
-                    } else {
-                        if ui_kit::small_button(ui, "下载缺失依赖").clicked() {
-                            actions.push(Action::DownloadSenseDependencies);
-                        }
+            let _ = setting_row(ui, compact, "双模型识别", &desc, |ui| {
+                if model_ready {
+                    ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
+                } else if let Some(kind) = downloading {
+                    ui.label(
+                        RichText::new(format!("{} 下载中", kind.label()))
+                            .size(10.0)
+                            .color(theme::amber()),
+                    );
+                } else {
+                    if ui_kit::small_button(ui, "下载缺失依赖").clicked() {
+                        actions.push(Action::DownloadSenseDependencies);
                     }
-                },
-            );
+                }
+            });
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(8.0);
@@ -11082,25 +11215,15 @@ impl App {
             } else {
                 "Windows GPU 加速依赖未就绪；失败后每 10 分钟自动重试，也可手动下载"
             };
-            let _ = setting_row(
-                ui,
-                compact,
-                "推理运行库",
-                runtime_desc,
-                |ui| {
-                    if runtime_ready {
-                        ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
-                    } else if runtime_busy {
-                        ui.label(
-                            RichText::new("下载中")
-                                .size(10.0)
-                                .color(theme::amber()),
-                        );
-                    } else if ui_kit::small_button(ui, "手动下载运行库").clicked() {
-                        actions.push(Action::DownloadSenseDependencies);
-                    }
-                },
-            );
+            let _ = setting_row(ui, compact, "推理运行库", runtime_desc, |ui| {
+                if runtime_ready {
+                    ui.label(RichText::new("已就绪").size(10.0).color(theme::mint()));
+                } else if runtime_busy {
+                    ui.label(RichText::new("下载中").size(10.0).color(theme::amber()));
+                } else if ui_kit::small_button(ui, "手动下载运行库").clicked() {
+                    actions.push(Action::DownloadSenseDependencies);
+                }
+            });
             if let Some(error) = self.sense_runtime_error.as_ref() {
                 ui.label(
                     RichText::new(format!("最近一次运行库下载失败：{error}"))
@@ -11120,11 +11243,7 @@ impl App {
                 );
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new("阈值主模型")
-                        .size(9.5)
-                        .color(theme::faint()),
-                );
+                ui.label(RichText::new("阈值主模型").size(9.5).color(theme::faint()));
                 for kind in FaceModelKind::ALL {
                     if ui
                         .selectable_label(kind == model_kind, kind.label())
@@ -11143,15 +11262,13 @@ impl App {
                 .color(theme::faint()),
             );
             if !self.sense_cam_status.is_empty() {
-                ui.label(
-                    RichText::new(&self.sense_cam_status)
-                        .size(9.5)
-                        .color(if self.sense_cam_live {
-                            theme::mint()
-                        } else {
-                            theme::faint()
-                        }),
-                );
+                ui.label(RichText::new(&self.sense_cam_status).size(9.5).color(
+                    if self.sense_cam_live {
+                        theme::mint()
+                    } else {
+                        theme::faint()
+                    },
+                ));
             }
         });
         ui.add_space(12.0);
@@ -11298,8 +11415,8 @@ impl App {
                     self.cfg.sense.lock_mode.label(),
                     crate::sense::face::FaceStore::gallery_path().display()
                 ))
-                    .size(10.5)
-                    .color(theme::faint()),
+                .size(10.5)
+                .color(theme::faint()),
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
@@ -11635,7 +11752,7 @@ impl eframe::App for App {
         // 函数 update
         // 看门狗心跳：每帧打点，监控线程据此判断 UI 是否卡死。
         crate::report::heartbeat(); // 调用 heartbeat
-        // 先处理电源 / 显示事件：后续轮播计时、壁纸恢复都以唤醒后的时间为准。
+                                    // 先处理电源 / 显示事件：后续轮播计时、壁纸恢复都以唤醒后的时间为准。
         self.handle_power_events(ctx);
         if crate::instances::take_show_request() {
             self.autostart_launch = false;
@@ -11731,7 +11848,7 @@ impl eframe::App for App {
                 self.status = "已唤回窗口".to_string();
             }
         } // 块结束
-        // 隐藏或最小化时都视为「前台不可见」：不再为页面动效 / 缩略图轮询重绘。
+          // 隐藏或最小化时都视为「前台不可见」：不再为页面动效 / 缩略图轮询重绘。
         let ui_inactive = self.window_hidden || self.window_minimized(ctx);
 
         // Global hotkey: show / hide the window (bonus shortcut, tray optional).
@@ -12282,7 +12399,7 @@ impl eframe::App for App {
                 self.advance(ctx); // 语句
             } // 块结束
             let remain = iv.saturating_sub(self.last_switch.elapsed()); // 变量 remain
-            // 隐藏时只按轮播到点时间唤醒；可见时保留 400ms 以刷新倒计时。
+                                                                        // 隐藏时只按轮播到点时间唤醒；可见时保留 400ms 以刷新倒计时。
             let cap = if ui_inactive {
                 iv
             } else {
@@ -12300,10 +12417,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(350));
         } // 块结束
 
-        if !ui_inactive
-            && self.media_mpv.is_some()
-            && matches!(self.tab, Tab::Music | Tab::Video)
-        {
+        if !ui_inactive && self.media_mpv.is_some() && matches!(self.tab, Tab::Music | Tab::Video) {
             // 播放进度与音量状态需要低频刷新。
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -12342,6 +12456,15 @@ impl eframe::App for App {
         }); // 语句
 
         let mut actions: Vec<Action> = Vec::new(); // 变量 actions
+                                                   // 极光背景是整窗的底层：顶栏 / 侧栏 / 状态栏都是悬浮玻璃，从同一张环境图上透出。
+        theme::paint_window_bg_alpha(
+            ctx,
+            if self.window_material_active && self.shot.is_none() {
+                128
+            } else {
+                255
+            },
+        );
         self.tick_sense(ctx);
         if self.sense_lock_ui {
             self.draw_sense_lock_overlay(ctx);
@@ -12409,6 +12532,16 @@ impl eframe::App for App {
         // 每次更新都同步隐藏态：托盘线程可能直接改了 OS 窗口状态。
         self.sync_background_mode(ctx);
     } // 块结束
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Mica 生效时必须让 GL 清屏保持全透明；普通模式用主题底色，
+        // 避免透明视口在极端情况下闪出桌面。
+        if self.window_material_active && self.shot.is_none() {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            theme::bg().to_normalized_gamma_f32()
+        }
+    }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // 函数 on_exit
@@ -12525,15 +12658,20 @@ fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     // 函数 page_title
     ui.horizontal(|ui| {
         // 语句
-        let (bar, _) = ui.allocate_exact_size(Vec2::new(4.0, 34.0), egui::Sense::hover()); // 调用 let
+        let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 38.0), egui::Sense::hover()); // 调用 let
+        ui.painter().rect_filled(
+            bar.expand2(Vec2::new(3.0, 1.0)),
+            Rounding::same(2.5),
+            ui_kit::with_alpha(theme::glow(), 28),
+        );
         ui.painter()
-            .rect_filled(bar, Rounding::same(2.0), theme::accent()); // 语句
+            .rect_filled(bar, Rounding::same(1.5), theme::glow()); // 语句
         ui.add_space(6.0); // 语句
         ui.vertical(|ui| {
             // 语句
             ui.label(
                 RichText::new(title)
-                    .size(19.0)
+                    .size(21.0)
                     .strong()
                     .color(theme::text()),
             ); // 语句
@@ -13101,7 +13239,15 @@ fn paint_section_icon(p: &egui::Painter, rect: egui::Rect, s: Section, color: Co
 fn section_button(ui: &mut egui::Ui, section: Section, selected: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(60.0, 58.0), egui::Sense::click());
     let hovered = resp.hovered();
-    let t = ui.ctx().animate_bool(resp.id, hovered);
+    let t = if theme::reduce_motion() {
+        if hovered {
+            1.0
+        } else {
+            0.0
+        }
+    } else {
+        ui.ctx().animate_bool(resp.id, hovered)
+    };
     if selected {
         theme::paint_rect_glow(
             ui.painter(),
@@ -13162,13 +13308,7 @@ fn subpage_button(ui: &mut egui::Ui, tab: Tab, selected: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), egui::Sense::click());
     let hovered = resp.hovered();
     if selected {
-        theme::paint_rect_glow(
-            ui.painter(),
-            rect,
-            Rounding::same(8.0),
-            theme::glow(),
-            18,
-        );
+        theme::paint_rect_glow(ui.painter(), rect, Rounding::same(8.0), theme::glow(), 18);
         ui.painter()
             .rect_filled(rect, Rounding::same(8.0), theme::accent_soft());
         ui.painter().rect_filled(

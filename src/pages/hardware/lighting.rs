@@ -1,13 +1,13 @@
 //! 灯效 & Aura Sync：效果模式、颜色、亮度 / 速度、异步下发。
 //!
-//! 预览条是自绘示意（按设备分段画圆点），不代表真实灯珠排布；
+//! 预览条是自绘键盘剪影示意，不代表真实灯珠排布；
 //! 下发失败只显示服务返回的原因，不做乐观假设。
 
 use super::HwCtx;
 use crate::pages::PageAction;
 use crate::{theme, ui_kit};
 use eframe::egui;
-use egui::{Align, Color32, Layout, Pos2, RichText, Rounding, Sense, Stroke, Vec2};
+use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, Vec2};
 
 const PRESETS: [(&str, &str); 6] = [
     ("#2F4BFF", "靛蓝"),
@@ -275,62 +275,112 @@ fn preview_card(ctx: &mut HwCtx, ui: &mut egui::Ui) {
 
 fn preview_band(ui: &mut egui::Ui, ctx: &HwCtx, color: Color32) {
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 96.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 108.0), Sense::hover());
     let p = ui.painter();
 
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), theme::video1());
-    mesh.colored_vertex(rect.right_top(), theme::video2());
-    mesh.colored_vertex(rect.left_bottom(), theme::video2());
-    mesh.colored_vertex(rect.right_bottom(), theme::video1());
+    mesh.colored_vertex(rect.left_top(), Color32::from_rgb(0x0B, 0x13, 0x22));
+    mesh.colored_vertex(rect.right_top(), Color32::from_rgb(0x08, 0x0F, 0x1B));
+    mesh.colored_vertex(rect.left_bottom(), Color32::from_rgb(0x03, 0x06, 0x0C));
+    mesh.colored_vertex(rect.right_bottom(), Color32::from_rgb(0x04, 0x08, 0x10));
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(1, 3, 2);
     p.add(egui::Shape::mesh(mesh));
     p.rect_stroke(
         rect,
-        Rounding::same(10.0),
-        Stroke::new(1.0_f32, theme::border2()),
+        Rounding::same(12.0),
+        Stroke::new(1.0_f32, ui_kit::with_alpha(color, 55)),
     );
-
-    let devices = ctx.view.devices();
-    let mut groups: Vec<usize> = Vec::new();
-    for d in devices.iter().take(6) {
-        groups.push((d.leds as usize).clamp(1, 24));
+    // 四角 HUD 短刻线。
+    for (corner, dx, dy) in [
+        (rect.left_top(), 1.0, 1.0),
+        (rect.right_top(), -1.0, 1.0),
+        (rect.left_bottom(), 1.0, -1.0),
+        (rect.right_bottom(), -1.0, -1.0),
+    ] {
+        let c = ui_kit::with_alpha(color, 70);
+        p.line_segment(
+            [corner, egui::pos2(corner.x + 12.0 * dx, corner.y)],
+            Stroke::new(1.0_f32, c),
+        );
+        p.line_segment(
+            [corner, egui::pos2(corner.x, corner.y + 12.0 * dy)],
+            Stroke::new(1.0_f32, c),
+        );
     }
-    if groups.is_empty() {
-        groups.push(16);
-    }
-    let dots: usize = groups.iter().map(|n| *n).sum::<usize>().max(1);
-    let group_gap = 16.0;
-    let usable =
-        (rect.width() - 28.0 - group_gap * groups.len().saturating_sub(1) as f32).max(60.0);
-    let step = (usable / dots as f32).clamp(5.5, 13.0);
-    let dot = step * 0.55;
-    let total = step * dots as f32 + group_gap * groups.len().saturating_sub(1) as f32;
-    let mut x = (rect.center().x - total * 0.5).max(rect.left() + 12.0);
-    let cy = rect.center().y;
 
-    for (gi, n) in groups.iter().enumerate() {
+    // 键盘剪影：5 排键帽 + 底边灯带。不是精确按键映射，只传达「整机灯效」。
+    let kb_w = (rect.width() * 0.82)
+        .clamp(280.0, 860.0)
+        .min(rect.width() - 40.0);
+    let kb_h = 62.0;
+    let kb = Rect::from_center_size(
+        Pos2::new(rect.center().x, rect.center().y + 2.0),
+        Vec2::new(kb_w, kb_h),
+    );
+    p.rect_filled(
+        kb.expand(7.0),
+        Rounding::same(12.0),
+        ui_kit::with_alpha(color, 10),
+    );
+    p.rect_filled(kb, Rounding::same(9.0), Color32::from_rgb(0x08, 0x0D, 0x17));
+    p.rect_stroke(
+        kb,
+        Rounding::same(9.0),
+        Stroke::new(1.0_f32, ui_kit::with_alpha(color, 78)),
+    );
+    let rows: [usize; 5] = [21, 21, 19, 18, 11];
+    let pad = 7.0;
+    let gap = 1.6;
+    let row_gap = 1.6;
+    let key_h = (kb.height() - pad * 2.0 - row_gap * 4.0) / 5.0;
+    for (ri, n) in rows.iter().enumerate() {
+        let key_w = (kb.width() - pad * 2.0 - gap * (*n as f32 - 1.0)) / *n as f32;
+        let y = kb.top() + pad + ri as f32 * (key_h + row_gap);
         for i in 0..*n {
-            let t = if *n > 1 {
-                i as f32 / (*n as f32 - 1.0)
-            } else {
-                0.5
-            };
-            let c = ui_kit::lerp_color(ui_kit::with_alpha(color, 110), color, 0.35 + t * 0.65);
-            let center = Pos2::new(x + dot * 0.5, cy);
-            p.circle_filled(center, dot * 0.5 + 2.0, ui_kit::with_alpha(c, 30));
-            p.circle_filled(center, dot * 0.5, c);
-            x += step;
-        }
-        if gi + 1 < groups.len() {
-            x += group_gap;
+            let x = kb.left() + pad + i as f32 * (key_w + gap);
+            let kr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(key_w, key_h));
+            let wave = ((i as f32 * 0.73 + ri as f32 * 1.91).sin() * 0.5 + 0.5).powf(2.2);
+            let glow_mix = 0.12 + wave * 0.78;
+            let base = Color32::from_rgb(0x18, 0x20, 0x2E);
+            let key_color = ui_kit::lerp_color(base, color, glow_mix);
+            if wave > 0.55 {
+                p.rect_filled(
+                    kr.expand(1.5),
+                    Rounding::same(2.4),
+                    ui_kit::with_alpha(color, 18),
+                );
+            }
+            p.rect_filled(kr, Rounding::same(2.0), key_color);
+            p.line_segment(
+                [kr.left_top(), kr.right_top()],
+                Stroke::new(0.8_f32, ui_kit::with_alpha(Color32::WHITE, 20)),
+            );
         }
     }
+    // 底部灯带：三层柔光模拟 Aura 漫反射。
+    for (offset, alpha) in [(0.0, 90), (2.0, 46), (4.5, 20)] {
+        p.line_segment(
+            [
+                egui::pos2(kb.left() + 10.0, kb.bottom() + offset),
+                egui::pos2(kb.right() - 10.0, kb.bottom() + offset),
+            ],
+            Stroke::new(1.6_f32, ui_kit::with_alpha(color, alpha)),
+        );
+    }
+
+    let devices = ctx.view.devices().len();
     p.text(
         Pos2::new(rect.left() + 12.0, rect.bottom() - 9.0),
         egui::Align2::LEFT_BOTTOM,
         "HUD · AURA COM PREVIEW",
+        egui::FontId::monospace(8.5),
+        ui_kit::with_alpha(Color32::WHITE, 110),
+    );
+    p.text(
+        Pos2::new(rect.right() - 12.0, rect.bottom() - 9.0),
+        egui::Align2::RIGHT_BOTTOM,
+        format!("{} LEDS / {} DEVICES", ctx.view.aura.led_count, devices),
         egui::FontId::monospace(8.5),
         ui_kit::with_alpha(Color32::WHITE, 110),
     );

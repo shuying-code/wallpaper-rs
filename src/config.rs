@@ -1,7 +1,7 @@
 //! Persistent settings and cross-platform config directory.
 
-use crate::wallpaper::Fit; // 引入依赖
 use crate::sense::model::FaceModelKind;
+use crate::wallpaper::Fit; // 引入依赖
 use serde::{Deserialize, Serialize}; // 引入依赖
 use std::collections::BTreeMap;
 use std::collections::BTreeSet; // 引入依赖
@@ -1010,7 +1010,27 @@ pub struct Config {
     /// 音乐 / 视频播放器（媒体库目录、音量、循环）。
     #[serde(default)]
     pub media: MediaCfg,
+    /// 界面皮肤：`aurora`（星雾玻璃，默认）/ `classic`（旧版平面皮肤）。
+    #[serde(default = "default_ui_style")]
+    pub ui_style: String,
+    /// 玻璃质感：`high` / `standard` / `off`。低配机器可降到 standard 或 off。
+    #[serde(default = "default_glass_quality")]
+    pub glass_quality: String,
+    /// 减少界面动效（尊重晕动症 / 远程桌面场景）。
+    #[serde(default)]
+    pub reduce_motion: bool,
+    /// Windows 11：尝试启用 DWM Mica / Acrylic 系统材质；失败自动回退。
+    #[serde(default)]
+    pub window_material: bool,
 } // 块结束
+
+fn default_ui_style() -> String {
+    "aurora".to_string()
+}
+
+fn default_glass_quality() -> String {
+    "high".to_string()
+}
 
 fn default_true() -> bool {
     // 函数 default_true
@@ -1184,6 +1204,10 @@ impl Default for Config {
             sense: SenseCfg::default(),
             armoury: ArmouryCfg::default(),
             media: MediaCfg::default(),
+            ui_style: default_ui_style(),
+            glass_quality: default_glass_quality(),
+            reduce_motion: false,
+            window_material: false,
         } // 块结束
     } // 块结束
 } // 块结束
@@ -1509,7 +1533,10 @@ mod tests {
         assert_eq!((base.class, base.code, base.code1), (0x10, 0, 0x1E));
         assert_eq!(base.label, "A");
         let fn_key = kb.remaps.get("fn:12").expect("fn remap");
-        assert_eq!((fn_key.class, fn_key.code, fn_key.code1), (0x30, 0xE2, 0x00));
+        assert_eq!(
+            (fn_key.class, fn_key.code, fn_key.code1),
+            (0x30, 0xE2, 0x00)
+        );
         let fire = kb.advanced.get("base:10").expect("advanced fire");
         assert_eq!(fire.kind, "fire");
         assert_eq!((fire.interval_ms, fire.count), (40, 255));
