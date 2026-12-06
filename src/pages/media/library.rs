@@ -99,11 +99,8 @@ fn hero(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
             15.0,
             Color32::from_rgba_unmultiplied(255, 255, 255, 58),
         );
-        ui.painter().circle_filled(
-            disc,
-            5.0,
-            Color32::from_rgb(32, 42, 82),
-        );
+        ui.painter()
+            .circle_filled(disc, 5.0, Color32::from_rgb(32, 42, 82));
         ui.painter().circle_stroke(
             egui::pos2(rect.left() + 140.0, rect.bottom() + 34.0),
             92.0,
@@ -171,8 +168,7 @@ fn hero(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
             .rounding(Rounding::same(9.0))
             .inner_margin(egui::Margin::symmetric(10.0, 4.0))
             .show(ui, |ui| {
-                ui.visuals_mut().override_text_color =
-                    Some(Color32::from_rgb(24, 30, 42));
+                ui.visuals_mut().override_text_color = Some(Color32::from_rgb(24, 30, 42));
                 ui.visuals_mut().extreme_bg_color = Color32::TRANSPARENT;
                 ui.add_sized(
                     [search_width.max(120.0), 22.0],
@@ -243,7 +239,9 @@ fn now_playing(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
                             song.artist.clone()
                         }
                     })
-                    .unwrap_or_else(|| "音乐馆使用独立播放器，与本地音乐播放器互不影响".to_string());
+                    .unwrap_or_else(|| {
+                        "音乐馆使用独立播放器，与本地音乐播放器互不影响".to_string()
+                    });
                 ui.label(RichText::new(artist).size(11.0).color(theme::subtext()));
                 let extra = song
                     .as_ref()
@@ -283,9 +281,7 @@ fn progress_bar(ui: &mut egui::Ui, st: &media::State, actions: &mut Vec<MusicLib
     if (resp.dragged() || resp.clicked()) && st.duration > 0.0 {
         if let Some(pos) = resp.interact_pointer_pos() {
             let fraction = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            actions.push(MusicLibraryAction::Seek(
-                fraction as f64 * st.duration,
-            ));
+            actions.push(MusicLibraryAction::Seek(fraction as f64 * st.duration));
         }
     }
     ui.painter()
@@ -338,8 +334,16 @@ fn controls(ctx: &mut LibraryCtx, ui: &mut egui::Ui, has: bool) {
         if ui_kit::small_button(ui, "⏮ 上一首").clicked() {
             ctx.actions.push(MusicLibraryAction::Prev);
         }
-        if ui_kit::primary_button(ui, if !has || paused { "▶ 播放" } else { "⏸ 暂停" }, false)
-            .clicked()
+        if ui_kit::primary_button(
+            ui,
+            if !has || paused {
+                "▶ 播放"
+            } else {
+                "⏸ 暂停"
+            },
+            false,
+        )
+        .clicked()
         {
             ctx.actions.push(MusicLibraryAction::Toggle);
         }
@@ -471,8 +475,7 @@ fn categories(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
                 for (index, group) in ctx.lib.groups.iter().enumerate() {
                     let active = index == ctx.lib.group;
                     if chip(ui, &group.name, active).clicked() {
-                        ctx.actions
-                            .push(MusicLibraryAction::SelectGroup(index));
+                        ctx.actions.push(MusicLibraryAction::SelectGroup(index));
                     }
                 }
             });
@@ -523,10 +526,7 @@ fn songs(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
     ui_kit::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui_kit::card_title(
-                ui,
-                &format!("{} · 全部免费歌曲", ctx.lib.active_tag_name()),
-            );
+            ui_kit::card_title(ui, &format!("{} · 全部免费歌曲", ctx.lib.active_tag_name()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ctx.lib.loading_songs {
                     ui_kit::badge(ui, "正在加载…", theme::amber_soft(), theme::amber());
@@ -582,8 +582,7 @@ fn song_grid(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
     let min_width = if ctx.compact { 142.0 } else { 162.0 };
     let available = ui.available_width();
     let columns = (((available + gap) / (min_width + gap)).floor() as usize).clamp(2, 7);
-    let cell_width = ((available - gap * (columns.saturating_sub(1)) as f32)
-        / columns as f32)
+    let cell_width = ((available - gap * (columns.saturating_sub(1)) as f32) / columns as f32)
         .floor()
         .max(120.0);
     let total = ctx.lib.songs.len().min(300);
@@ -618,12 +617,9 @@ fn song_grid(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
     }
     if ctx.lib.songs.len() > total {
         ui.label(
-            RichText::new(format!(
-                "列表较长，仅显示前 {} 首免费歌曲。",
-                total
-            ))
-            .size(10.0)
-            .color(theme::faint()),
+            RichText::new(format!("列表较长，仅显示前 {} 首免费歌曲。", total))
+                .size(10.0)
+                .color(theme::faint()),
         );
     }
 }
@@ -650,12 +646,9 @@ fn song_rows(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
     }
     if ctx.lib.songs.len() > total {
         ui.label(
-            RichText::new(format!(
-                "列表较长，仅显示前 {} 首免费歌曲。",
-                total
-            ))
-            .size(10.0)
-            .color(theme::faint()),
+            RichText::new(format!("列表较长，仅显示前 {} 首免费歌曲。", total))
+                .size(10.0)
+                .color(theme::faint()),
         );
     }
 }
@@ -671,10 +664,7 @@ fn song_card(
     index: usize,
 ) {
     let height = width + 86.0;
-    let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(width, height),
-        egui::Sense::click(),
-    );
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
     let pointer = ui.ctx().pointer_hover_pos();
     let hovered = response.hovered();
     ui.painter()
@@ -694,10 +684,7 @@ fn song_card(
 
     let pad = 8.0;
     let inner = rect.shrink(pad);
-    let cover_rect = egui::Rect::from_min_size(
-        inner.min,
-        Vec2::new(inner.width(), inner.width()),
-    );
+    let cover_rect = egui::Rect::from_min_size(inner.min, Vec2::new(inner.width(), inner.width()));
     if ui.is_rect_visible(cover_rect) {
         request_cover(song, covers, cover_requests);
     }
@@ -719,8 +706,7 @@ fn song_card(
     }
     if hovered || playing {
         let center = cover_rect.right_bottom() - Vec2::new(18.0, 18.0);
-        ui.painter()
-            .circle_filled(center, 15.0, theme::accent());
+        ui.painter().circle_filled(center, 15.0, theme::accent());
         ui.painter().text(
             center + Vec2::new(1.0, 0.0),
             egui::Align2::CENTER_CENTER,
@@ -729,10 +715,7 @@ fn song_card(
             Color32::WHITE,
         );
     }
-    let title = truncate_text(
-        &song.title,
-        if width < 150.0 { 13 } else { 16 },
-    );
+    let title = truncate_text(&song.title, if width < 150.0 { 13 } else { 16 });
     ui.painter().text(
         egui::pos2(inner.left(), cover_rect.bottom() + 14.0),
         egui::Align2::LEFT_CENTER,
@@ -956,14 +939,25 @@ fn search_result_row(
             .pointer_hover_pos()
             .map(|pos| play_rect.contains(pos))
             .unwrap_or(false);
-    ui.painter()
-        .rect_filled(play_rect, Rounding::same(11.0), if hovered_play { theme::accent() } else { theme::accent_soft() });
+    ui.painter().rect_filled(
+        play_rect,
+        Rounding::same(11.0),
+        if hovered_play {
+            theme::accent()
+        } else {
+            theme::accent_soft()
+        },
+    );
     ui.painter().text(
         play_rect.center(),
         egui::Align2::CENTER_CENTER,
         "▶ 播放",
         egui::FontId::proportional(9.6),
-        if hovered_play { Color32::WHITE } else { theme::accent() },
+        if hovered_play {
+            Color32::WHITE
+        } else {
+            theme::accent()
+        },
     );
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -977,14 +971,22 @@ fn paint_search_pill(ui: &egui::Ui, rect: egui::Rect, hovered: bool) {
     ui.painter().rect_filled(
         rect,
         Rounding::same(10.0),
-        if hovered { theme::accent() } else { theme::accent_soft() },
+        if hovered {
+            theme::accent()
+        } else {
+            theme::accent_soft()
+        },
     );
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "全渠道搜歌",
         egui::FontId::proportional(9.2),
-        if hovered { Color32::WHITE } else { theme::accent() },
+        if hovered {
+            Color32::WHITE
+        } else {
+            theme::accent()
+        },
     );
 }
 
@@ -1007,12 +1009,7 @@ fn paint_cover(
     ui.painter().rect_filled(
         rect,
         rounding,
-        Color32::from_rgba_unmultiplied(
-            base.r().max(20),
-            base.g().max(20),
-            base.b().max(20),
-            230,
-        ),
+        Color32::from_rgba_unmultiplied(base.r().max(20), base.g().max(20), base.b().max(20), 230),
     );
     ui.painter().circle_filled(
         rect.center() + Vec2::new(rect.width() * 0.28, -rect.height() * 0.28),
@@ -1027,8 +1024,7 @@ fn paint_cover(
     if let Some(texture) = texture {
         let size = texture.size();
         let uv = cover_uv(size, rect);
-        ui.painter()
-            .image(texture.id(), rect, uv, Color32::WHITE);
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
     } else {
         ui.painter().text(
             rect.center(),
@@ -1116,7 +1112,11 @@ fn chip(ui: &mut egui::Ui, text: &str, active: bool) -> egui::Response {
             .fill(fill)
             .stroke(Stroke::new(
                 1.0_f32,
-                if active { theme::accent() } else { theme::border() },
+                if active {
+                    theme::accent()
+                } else {
+                    theme::border()
+                },
             ))
             .rounding(Rounding::same(12.0))
             .min_size(Vec2::new(0.0, 24.0)),

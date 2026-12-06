@@ -8,11 +8,14 @@
 //! 官方驱动是 32 位 Qt4 程序，自带的 `hidapi.dll` 也是 32 位，不能加载进本进程；
 //! 这里直接调用 Windows HID API。所有设备 IO 只在后台采样线程 / 下发线程里执行。
 //!
-//! 只实现本机实测确认的命令，不调用任何恢复出厂 / 刷机 / 宏写入命令：
+//! 只实现本机实测确认的命令；恢复出厂设置按官方驱动同款逻辑写回默认配置，
+//! 不调用刷机 / 宏写入 / 固件复位等破坏性命令：
 //! - 读：0x81 回报率、0x82 当前配置、0x8B 当前 DPI 档位、0x8D 灯效、
 //!   0x8E X/Y 灵敏度、0x90 档位颜色、0x91 DPI、0x92 按键矩阵；
 //! - 写：0x01 回报率、0x02 当前配置、0x0D 灯效、0x0E X/Y 灵敏度、
-//!   0x10 档位颜色、0x11 DPI、0x12 按键矩阵。
+//!   0x10 档位颜色、0x11 DPI、0x12 按键矩阵；
+//! - 恢复出厂设置 = 官方默认回报率 / X-Y / DPI / 颜色 / 灯效 / 按键矩阵
+//!   + Windows 指针 / 双击 / 滚轮默认值（与官方 QML 的 resetProfile + init(true) 一致）。
 
 use crate::config::ArmouryCfg;
 use std::time::Instant;
@@ -674,6 +677,24 @@ pub fn apply_os(cfg: &ArmouryCfg) -> Result<String, String> {
     #[cfg(windows)]
     {
         win::apply_os(cfg)
+    }
+}
+
+/// 恢复出厂设置：官方驱动「恢复出厂设置」同款，把官方默认配置写回鼠标。
+///
+/// 官方 UI 的确认按钮执行 `ui_View.resetProfile(profileNo)` 后重新下发每个页面的默认值：
+/// 回报率（0x01）、X/Y 灵敏度（0x0E）、DPI 档位与颜色（0x11 + 0x10）、灯效（0x0D）、
+/// 按键矩阵（0x12），以及 Windows 指针 / 双击 / 滚轮默认值（与官方
+/// `mouseRateMain / doubleRateMain / scrollRateMain.init(true)` 一致）。
+pub fn apply_factory_reset() -> Result<String, String> {
+    let _guard = hid_io_guard();
+    #[cfg(not(windows))]
+    {
+        Err("鼠标控制仅在 Windows 上可用".to_string())
+    }
+    #[cfg(windows)]
+    {
+        win::apply_factory_reset()
     }
 }
 
@@ -1448,6 +1469,77 @@ mod win {
             dev.set_feature(CMD_SET_PROFILE, &[profile])?;
             Ok(format!("已切换到设备配置 {profile}"))
         })
+    }
+
+    pub(super) fn apply_factory_reset() -> Result<String, String> {
+        let defaults = crate::config::MouseCfg::default();
+        with_device(|dev| {
+            // 官方默认：500Hz 回报率 + X/Y 100 / 100。
+            dev.set_feature(CMD_SET_REPORT_RATE, &[defaults.report_rate])?;
+            dev.set_feature(CMD_SET_XY, &[defaults.xy[0], defaults.xy[1]])?;
+
+            // 8 个 DPI 档位（官方默认前 6 档开启）。
+            let dpi = defaults.dpi8();
+            let enabled = defaults.dpi_enabled8();
+            let mut codes = [0x80u8; 8];
+            for i in 0..8 {
+                codes[i] = encode_dpi(dpi[i], enabled[i]);
+            }
+            dev.set_feature(CMD_SET_DPI, &[0x07, 0x08])?;
+            let mut report = [0u8; REPORT_LEN];
+            report[1..9].copy_from_slice(&codes);
+            dev.write_report(&report)?;
+
+            // 6 个档位默认颜色。
+            let mut color_data = [0u8; 18];
+            for i in 0..6 {
+                let hex = defaults
+                    .colors
+                    .get(i)
+                    .map(String::as_str)
+                    .unwrap_or("#000000");
+                let c = crate::ui_kit::parse_hex(hex);
+                color_data[i * 3] = c.r();
+                color_data[i * 3 + 1] = c.g();
+                color_data[i * 3 + 2] = c.b();
+            }
+            dev.set_feature(CMD_SET_COLORS, &[0x01, 0x18])?;
+            let mut report = [0u8; REPORT_LEN];
+            report[1..19].copy_from_slice(&color_data);
+            dev.write_report(&report)?;
+
+            // 出厂灯效：呼吸 5 秒——与官方 `pD_standard.bin` 的 `ledEffect=2,4,2`
+            // 及本机 EM915 实测出厂读数一致（官方 UI 滑杆第 1 档）。
+            let (effect, option1, option2) = lighting_packet(2, 1);
+            dev.set_feature(CMD_SET_LIGHTING, &[effect, option1, option2])?;
+
+            // 官方默认 16 项按键矩阵。
+            let matrix = default_matrix();
+            if matrix.len() < 16 {
+                return Err("本地默认按键矩阵不完整".to_string());
+            }
+            dev.set_feature(CMD_SET_MATRIX, &[0x01, 0x40, 0x08])?;
+            let flat: Vec<u8> = matrix
+                .iter()
+                .take(16)
+                .flat_map(|item| item.iter().copied())
+                .collect();
+            let mut first = [0u8; REPORT_LEN];
+            first[1..33].copy_from_slice(&flat[..32]);
+            dev.write_report(&first)?;
+            let mut second = [0u8; REPORT_LEN];
+            second[1..33].copy_from_slice(&flat[32..64]);
+            dev.write_report(&second)?;
+            Ok("鼠标默认配置已写入设备".to_string())
+        })?;
+
+        // 官方重置同样会把 Windows 指针 / 双击 / 滚轮恢复默认（SystemParametersInfo）。
+        let os_cfg = crate::config::ArmouryCfg {
+            mouse: defaults.clone(),
+            ..crate::config::ArmouryCfg::default()
+        };
+        let os_msg = apply_os(&os_cfg)?;
+        Ok(format!("鼠标已恢复出厂设置：{os_msg}"))
     }
 
     pub(super) fn read_os() -> MouseOsInfo {

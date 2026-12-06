@@ -40,6 +40,8 @@ pub enum PageAction {
         index: u16,
         binding: KeyBindingCfg,
     },
+    /// 键盘恢复出厂设置（ATK HUB v3 同款 0x31 复位）。
+    ResetKeyboardFactory,
     /// 下发鼠标 DPI 档位与档位颜色。
     ApplyMouseDpi,
     /// 下发鼠标灯效。
@@ -50,6 +52,8 @@ pub enum PageAction {
     ApplyMouseMatrix,
     /// 切换鼠标设备配置（1..6）。
     ApplyMouseProfile(u8),
+    /// 鼠标恢复出厂设置（官方驱动同款：写回出厂配置）。
+    ResetMouseFactory,
     /// 下发 Windows 指针速度 / 双击速度 / 滚轮行数。
     ApplyMouseOs,
     /// 立即锁屏。

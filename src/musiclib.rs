@@ -324,10 +324,7 @@ impl MusicLibrary {
 
     /// 首次进入页面时自动加载分类和默认歌曲。
     pub fn ensure_loaded(&mut self) {
-        if !self.categories_attempted
-            && !self.loading_categories
-            && self.categories_rx.is_none()
-        {
+        if !self.categories_attempted && !self.loading_categories && self.categories_rx.is_none() {
             self.start_categories();
         }
         if self.songs.is_empty()
@@ -638,8 +635,7 @@ impl MusicLibrary {
         let (tx, rx) = mpsc::channel();
         let worker_tag = tag.clone();
         std::thread::spawn(move || {
-            let result = fetch_category_songs(&worker_tag)
-                .map(|data| (worker_tag.clone(), data));
+            let result = fetch_category_songs(&worker_tag).map(|data| (worker_tag.clone(), data));
             let _ = tx.send(result);
         });
         self.songs_rx = Some(rx);
@@ -900,7 +896,10 @@ fn fetch_playlist_ids(tag: &str) -> Result<Vec<String>, String> {
                 ("templateVersion", "2"),
             ],
         )?;
-        let Some(items) = value.pointer("/data/contentItemList").and_then(|v| v.as_array()) else {
+        let Some(items) = value
+            .pointer("/data/contentItemList")
+            .and_then(|v| v.as_array())
+        else {
             continue;
         };
         for item in items {
@@ -1089,7 +1088,10 @@ fn gequbao_warm(agent: &ureq::Agent) -> Result<(), String> {
     let result = agent
         .get(GEQUBAO_BASE)
         .set("User-Agent", THIRD_PARTY_HEADERS[0].1)
-        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .set(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
         .set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         .call()
         .map(|_| ())
@@ -1107,7 +1109,10 @@ fn gequbao_get(url: &str, referer: &str) -> Result<String, String> {
         .get(url)
         .set("User-Agent", THIRD_PARTY_HEADERS[0].1)
         .set("Referer", referer)
-        .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .set(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
         .set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         .call()
         .map_err(|error| format!("歌曲宝请求失败：{error}"))?;
@@ -1283,8 +1288,8 @@ fn resolve_gequbao_url(song: &Song) -> Result<String, String> {
     let text = response
         .into_string()
         .map_err(|error| format!("读取歌曲宝播放响应失败：{error}"))?;
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| format!("歌曲宝播放响应无法解析：{error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("歌曲宝播放响应无法解析：{error}"))?;
     let code = value.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
     if code != 1 {
         let message = value
@@ -1699,7 +1704,11 @@ fn migu_best_image(items: &[serde_json::Value]) -> Option<String> {
             continue;
         };
         let url = normalize_migu_image(url);
-        if best.as_ref().map(|(best_rank, _)| rank > *best_rank).unwrap_or(true) {
+        if best
+            .as_ref()
+            .map(|(best_rank, _)| rank > *best_rank)
+            .unwrap_or(true)
+        {
             best = Some((rank, url));
         }
     }
@@ -1885,8 +1894,8 @@ fn api_get_json(path: &str, params: &[(&str, &str)]) -> Result<serde_json::Value
         .read_to_end(&mut raw)
         .map_err(|error| format!("读取咪咕接口响应失败：{error}"))?;
     let plain = decode_response(&raw);
-    let value: serde_json::Value = serde_json::from_slice(&plain)
-        .map_err(|error| format!("咪咕接口返回无法解析：{error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&plain).map_err(|error| format!("咪咕接口返回无法解析：{error}"))?;
     let code = value
         .get("code")
         .and_then(|v| v.as_str())
@@ -1954,7 +1963,10 @@ mod tests {
         let shift = 17u8;
         let mut encoded = vec![0xAB, 0xCD, 0x01, shift];
         for (index, byte) in payload.iter().enumerate() {
-            encoded.push(byte.wrapping_sub(shift).wrapping_add(DECRYPT_KEY[index % DECRYPT_KEY.len()]));
+            encoded.push(
+                byte.wrapping_sub(shift)
+                    .wrapping_add(DECRYPT_KEY[index % DECRYPT_KEY.len()]),
+            );
         }
         assert_eq!(decode_response(&encoded), payload);
     }
@@ -2039,7 +2051,10 @@ mod tests {
     fn gequbao_app_data_parses_escaped_json() {
         let html = r#"<script>window.appData = JSON.parse('{\u0022mp3_title\u0022:\u0022\\u6d4b\\u8bd5\u0022,\u0022mp3_cover\u0022:\u0022http:\\\/\\\/img\\\/x.jpg\u0022,\u0022mp3_duration\u0022:\u002203:34\u0022,\u0022play_id\u0022:\u0022abc\u0022}');</script>"#;
         let value = extract_gequbao_app_data(html).expect("appData");
-        assert_eq!(value.get("mp3_title").and_then(|v| v.as_str()), Some("测试"));
+        assert_eq!(
+            value.get("mp3_title").and_then(|v| v.as_str()),
+            Some("测试")
+        );
         assert_eq!(
             value.get("mp3_cover").and_then(|v| v.as_str()),
             Some("http://img/x.jpg")
@@ -2107,7 +2122,10 @@ mod tests {
 
     #[test]
     fn urlencode_encodes_chinese_and_spaces() {
-        assert_eq!(urlencode("简单爱 周杰伦"), "%E7%AE%80%E5%8D%95%E7%88%B1+%E5%91%A8%E6%9D%B0%E4%BC%A6");
+        assert_eq!(
+            urlencode("简单爱 周杰伦"),
+            "%E7%AE%80%E5%8D%95%E7%88%B1+%E5%91%A8%E6%9D%B0%E4%BC%A6"
+        );
     }
 
     #[test]
@@ -2157,7 +2175,10 @@ mod tests {
             if tick % 20 == 0 {
                 eprintln!(
                     "musiclib mpv wait: active={} online={} title={} error={:?}",
-                    player.state.active, player.state.online, player.state.title, player.state.error
+                    player.state.active,
+                    player.state.online,
+                    player.state.title,
+                    player.state.error
                 );
             }
             tick += 1;
@@ -2209,8 +2230,7 @@ mod tests {
     fn live_merged_and_search_smoke() {
         let merged = fetch_category_songs(ALL_RECOMMEND_TAG).expect("综合推荐");
         assert!(!merged.songs.is_empty());
-        let providers: HashSet<Provider> =
-            merged.songs.iter().map(|song| song.provider).collect();
+        let providers: HashSet<Provider> = merged.songs.iter().map(|song| song.provider).collect();
         assert!(providers.len() >= 2, "综合推荐应合并至少两个渠道");
         let results = search_all_sources("简单爱 周杰伦").expect("全渠道搜歌");
         assert!(!results.is_empty(), "全渠道搜歌应有结果");

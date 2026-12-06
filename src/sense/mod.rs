@@ -264,10 +264,8 @@ impl SenseEngine {
                         if cfg.away_secs > 0 && away >= grace {
                             let need = Duration::from_secs(cfg.away_secs.max(1) as u64);
                             let deadline = miss + need;
-                            let left = deadline
-                                .saturating_duration_since(now)
-                                .as_secs()
-                                .max(1) as u32;
+                            let left =
+                                deadline.saturating_duration_since(now).as_secs().max(1) as u32;
                             self.presence = Presence::Countdown;
                             self.countdown_total = cfg.away_secs;
                             self.countdown_deadline = Some(deadline);
@@ -711,11 +709,7 @@ mod tests {
         failed.authorized = false;
         failed.enrolled = false;
         failed.intruder = false;
-        let out = e.step(
-            t0 + Duration::from_secs(3),
-            &SenseEvent::Face(failed),
-            &c,
-        );
+        let out = e.step(t0 + Duration::from_secs(3), &SenseEvent::Face(failed), &c);
         assert!(!out.contains(&SenseEffect::Lock));
         assert_eq!(e.presence(), Presence::Locked);
         assert!(!e.status(t0).stranger_latched);
@@ -774,11 +768,7 @@ mod tests {
         failed.authorized = false;
         failed.enrolled = false;
         failed.intruder = false;
-        let out = e.step(
-            t0 + Duration::from_secs(2),
-            &SenseEvent::Face(failed),
-            &c,
-        );
+        let out = e.step(t0 + Duration::from_secs(2), &SenseEvent::Face(failed), &c);
         assert!(!out.contains(&SenseEffect::Unlock));
         let out = e.step(
             t0 + Duration::from_millis(2_100),
@@ -807,11 +797,7 @@ mod tests {
             &SenseEvent::Face(hit.clone()),
             &c,
         );
-        let out = e.step(
-            t0 + Duration::from_secs(8),
-            &SenseEvent::Face(hit),
-            &c,
-        );
+        let out = e.step(t0 + Duration::from_secs(8), &SenseEvent::Face(hit), &c);
         assert!(!out.contains(&SenseEffect::Unlock));
         assert_eq!(e.presence(), Presence::Locked);
     }

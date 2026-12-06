@@ -9,7 +9,8 @@
 //! - 所有 HID IO 只在后台采样线程 / 下发线程里执行，绝不占用 UI 线程；
 //! - 读取失败如实返回错误，不缓存旧的“已连接”状态；
 //! - 只实现已验证的只读命令与照明 / 按键功能 / 点阵 / 键位 / 宏写入；
-//! - 不调用 0x31 复位、刷机、工厂重置等破坏性命令。
+//! - 恢复出厂设置使用 ATK HUB v3 同款 0x31 复位命令（用户显式二次确认后才下发）；
+//!   不调用 Bootloader / 刷机等无法恢复的命令。
 
 use crate::config::{ArmouryCfg, KeyBindingCfg};
 use std::time::Instant;
@@ -51,6 +52,8 @@ const CMD_SET_CURRENT_BASE: u8 = 0x1B;
 const CMD_GET_CURRENT_FN: u8 = 0x1C;
 const CMD_SET_CURRENT_FN: u8 = 0x1D;
 const CMD_SET_MACRO: u8 = 0x2D;
+/// ATK HUB v3「恢复出厂设置」同款设备复位命令。
+const CMD_RESET_DEVICE: u8 = 0x31;
 
 /// 键盘健康状态，直接驱动 UI 的空状态文案。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,15 +289,21 @@ impl KeyboardSnapshot {
 
     /// 基础层是否有用户自定义（当前矩阵存在非零三元组）。
     pub fn base_customized(&self) -> bool {
-        (0..MATRIX_KEYS).any(|i| self.effective_base(i) != self.default_base.get(i).copied().unwrap_or_default())
+        (0..MATRIX_KEYS).any(|i| {
+            self.effective_base(i) != self.default_base.get(i).copied().unwrap_or_default()
+        })
     }
 
     pub fn fn_customized(&self) -> bool {
-        (0..MATRIX_KEYS).any(|i| self.effective_fn(i) != self.default_fn.get(i).copied().unwrap_or_default())
+        (0..MATRIX_KEYS)
+            .any(|i| self.effective_fn(i) != self.default_fn.get(i).copied().unwrap_or_default())
     }
 
     pub fn health_ok(&self) -> bool {
-        self.health.as_ref().map(KeyboardHealth::ok).unwrap_or(false)
+        self.health
+            .as_ref()
+            .map(KeyboardHealth::ok)
+            .unwrap_or(false)
     }
 }
 
@@ -434,6 +443,22 @@ pub fn apply_keymap(layer: u8, index: u16, binding: &KeyBindingCfg) -> Result<St
     }
 }
 
+/// 恢复出厂设置：下发 ATK HUB v3 同款 `0x31` 复位命令。
+///
+/// Evision V2 固件收到 `0x31` 后自行恢复出厂数据；键盘可能立即重启并重新枚举，
+/// 因此收不到回复也按成功处理，采样线程稍后会重新识别设备。
+pub fn apply_factory_reset() -> Result<String, String> {
+    let _guard = hid_io_guard();
+    #[cfg(not(windows))]
+    {
+        Err("键盘控制仅在 Windows 上可用".to_string())
+    }
+    #[cfg(windows)]
+    {
+        win::apply_factory_reset()
+    }
+}
+
 /// 备份目录：`<config>/armoury/keyboard`。
 pub fn work_dir() -> std::path::PathBuf {
     crate::config::config_dir().join("armoury").join("keyboard")
@@ -468,13 +493,11 @@ mod win {
         INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
     };
+    use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
     use windows_sys::Win32::System::IO::OVERLAPPED;
-    use windows_sys::Win32::System::Threading::{
-        CreateEventW, ResetEvent, WaitForSingleObject,
-    };
 
     const REPORT_LEN: usize = 65;
     const TARGET_USAGE_PAGE: u16 = 0xFF60;
@@ -688,6 +711,47 @@ mod win {
             Ok(())
         }
 
+        /// ATK HUB v3 同款 `0x31` 复位帧：先写入、再尽力收一帧回复。
+        ///
+        /// 写入失败（接口被占用等）如实返回错误；写完读不到回复时，视为设备已复位并
+        /// 重新枚举，返回 `Ok(false)`（调用方文案区分「已确认」与「已下发」）。
+        fn reset_device(&mut self) -> Result<bool, String> {
+            let req = self.next_req();
+            let mut packet = [0u8; 64];
+            packet[0] = 0xAA;
+            packet[1] = CMD_RESET_DEVICE;
+            packet[5] = (req & 0xFF) as u8;
+            packet[6] = ((req >> 8) & 0xFF) as u8;
+            let mut out = [0u8; REPORT_LEN];
+            out[1..1 + packet.len()].copy_from_slice(&packet);
+            self.write_report(&out)?;
+
+            for _ in 0..3 {
+                let mut buf = [0u8; REPORT_LEN];
+                match self.read_report(&mut buf) {
+                    Ok(n) if n >= 2 => {
+                        let body = &buf[1..n.min(REPORT_LEN)];
+                        if body.len() < 9 || body[0] != 0xAA || body[1] != CMD_RESET_DEVICE {
+                            continue;
+                        }
+                        let resp_req = body[5] as u16 | (body[6] as u16) << 8;
+                        if resp_req != req {
+                            continue;
+                        }
+                        if body[7] != 0x55 {
+                            return Err(format!("键盘拒绝复位命令 0x31（状态 0x{:02X}）", body[7]));
+                        }
+                        return Ok(true);
+                    }
+                    _ => {
+                        // 复位后设备摘下重新枚举，句柄读取失败是正常现象。
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(false)
+        }
+
         fn start(&mut self) -> Result<(), String> {
             self.transfer(CMD_START, 0, &[]).map(|_| ())
         }
@@ -739,13 +803,8 @@ mod win {
                     cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                     ..Default::default()
                 };
-                let ok = SetupDiEnumDeviceInterfaces(
-                    info,
-                    std::ptr::null(),
-                    &guid,
-                    index,
-                    &mut iface,
-                );
+                let ok =
+                    SetupDiEnumDeviceInterfaces(info, std::ptr::null(), &guid, index, &mut iface);
                 if ok == 0 {
                     break;
                 }
@@ -875,9 +934,7 @@ mod win {
                 Err(e) => last_err = e,
             }
             // 写权限被占用时退回只读，至少还能显示真实状态。
-            if let Ok((handle, event, input_len, output_len, product)) =
-                open_path(&path, false)
-            {
+            if let Ok((handle, event, input_len, output_len, product)) = open_path(&path, false) {
                 return Ok(Some(Device {
                     handle,
                     event,
@@ -896,10 +953,7 @@ mod win {
         })
     }
 
-    fn open_path(
-        path: &str,
-        write: bool,
-    ) -> Result<(HANDLE, HANDLE, u32, u32, String), String> {
+    fn open_path(path: &str, write: bool) -> Result<(HANDLE, HANDLE, u32, u32, String), String> {
         let wide_path = wide(path);
         let access = if write {
             GENERIC_READ | GENERIC_WRITE
@@ -1030,10 +1084,8 @@ mod win {
             snap.keyfunc = Some(KeyboardKeyFunc::parse(&func_raw));
 
             if full {
-                snap.default_base =
-                    triplets_from_bytes(&dev.read_matrix(CMD_GET_DEFAULT_BASE)?);
-                snap.current_base =
-                    triplets_from_bytes(&dev.read_matrix(CMD_GET_CURRENT_BASE)?);
+                snap.default_base = triplets_from_bytes(&dev.read_matrix(CMD_GET_DEFAULT_BASE)?);
+                snap.current_base = triplets_from_bytes(&dev.read_matrix(CMD_GET_CURRENT_BASE)?);
                 snap.default_fn = triplets_from_bytes(&dev.read_matrix(CMD_GET_DEFAULT_FN)?);
                 snap.current_fn = triplets_from_bytes(&dev.read_matrix(CMD_GET_CURRENT_FN)?);
             }
@@ -1055,9 +1107,7 @@ mod win {
         snap
     }
 
-    fn with_device<T>(
-        f: impl FnOnce(&mut Device) -> Result<T, String>,
-    ) -> Result<T, String> {
+    fn with_device<T>(f: impl FnOnce(&mut Device) -> Result<T, String>) -> Result<T, String> {
         let mut dev = open_device()?.ok_or_else(|| {
             format!(
                 "未找到 ATK YOGO75 PRO 控制接口（VID {:04X} / UsagePage FF60 / Usage 61）",
@@ -1216,13 +1266,7 @@ mod win {
                         step.key
                     )
                 })?;
-                push_macro_action(
-                    &mut actions,
-                    step.delay_ms,
-                    keycode,
-                    is_modifier,
-                    false,
-                );
+                push_macro_action(&mut actions, step.delay_ms, keycode, is_modifier, false);
                 push_macro_action(
                     &mut actions,
                     step.hold_ms.max(1),
@@ -1335,10 +1379,7 @@ mod win {
                 return Some((0x04 + (ch - b'a'), false));
             }
             if ch.is_ascii_digit() {
-                return Some((
-                    if ch == b'0' { 0x27 } else { 0x1E + (ch - b'1') },
-                    false,
-                ));
+                return Some((if ch == b'0' { 0x27 } else { 0x1E + (ch - b'1') }, false));
             }
         }
         if let Some(rest) = lower.strip_prefix('f') {
@@ -1376,11 +1417,7 @@ mod win {
         Ok(())
     }
 
-    pub fn apply_keymap(
-        layer: u8,
-        index: u16,
-        binding: &KeyBindingCfg,
-    ) -> Result<String, String> {
+    pub fn apply_keymap(layer: u8, index: u16, binding: &KeyBindingCfg) -> Result<String, String> {
         let index = index as usize;
         if index >= MATRIX_KEYS {
             return Err(format!("键位索引 {index} 超出范围"));
@@ -1420,6 +1457,17 @@ mod win {
         })
     }
 
+    pub(super) fn apply_factory_reset() -> Result<String, String> {
+        with_device(|dev| {
+            let ack = dev.reset_device()?;
+            Ok(if ack {
+                "键盘已恢复出厂设置：0x31 复位命令已确认，设备正在应用出厂数据".to_string()
+            } else {
+                "键盘已收到恢复出厂命令：设备可能正在重启，稍后会自动重新采样".to_string()
+            })
+        })
+    }
+
     fn save_backup(
         layer: u8,
         index: usize,
@@ -1441,7 +1489,7 @@ mod win {
             "binding": binding,
             "current_hex": hex_bytes(current),
             "default_hex": hex_bytes(default),
-            "note": "写入前自动备份。可用 ATK HUB 恢复默认键位。"
+            "note": "写入前自动备份。误改可用设置页「恢复出厂设置」复位。"
         });
         std::fs::write(
             &path,
@@ -1563,10 +1611,7 @@ mod tests {
             KeyTriplet::new(0x10, 0, 0x29),
             KeyTriplet::new(0x10, 0, 0x3A),
         ];
-        let current = vec![
-            KeyTriplet::new(0, 0, 0x1E),
-            KeyTriplet::new(0x30, 0, 0),
-        ];
+        let current = vec![KeyTriplet::new(0, 0, 0x1E), KeyTriplet::new(0x30, 0, 0)];
         assert_eq!(effective_triplet(&current, &default, 0).code1, 0x1E);
         assert_eq!(effective_triplet(&current, &default, 0).class, 0x10);
         assert_eq!(effective_triplet(&current, &default, 1).class, 0x30);
@@ -1642,7 +1687,10 @@ mod tests {
         assert_eq!(u16::from_le_bytes([out[4], out[5]]), 16);
         let first_offset = u16::from_le_bytes([out[8], out[9]]) as usize;
         assert_eq!(first_offset, 8 + 16 * 2);
-        assert_eq!(u16::from_le_bytes([out[first_offset], out[first_offset + 1]]), 2);
+        assert_eq!(
+            u16::from_le_bytes([out[first_offset], out[first_offset + 1]]),
+            2
+        );
         // 第一条动作：30ms 后按下 A（普通键 flags 0x81）；45ms 后抬起（0x01）。
         assert_eq!(
             &out[first_offset + 4..first_offset + 8],
@@ -1653,7 +1701,10 @@ mod tests {
             &[45, 0, 0x04, 0x01]
         );
         let second_offset = u16::from_le_bytes([out[10], out[11]]) as usize;
-        assert_eq!(u16::from_le_bytes([out[second_offset], out[second_offset + 1]]), 2);
+        assert_eq!(
+            u16::from_le_bytes([out[second_offset], out[second_offset + 1]]),
+            2
+        );
         // Ctrl 为修饰键：按下 0x82、抬起 0x02。
         assert_eq!(
             &out[second_offset + 4..second_offset + 8],
@@ -1681,10 +1732,6 @@ mod tests {
             "health={:?} name={:?} vid={:04X} pid={:04X} fw={:?}",
             snap.health, snap.name, snap.vid, snap.pid, snap.firmware
         );
-        assert!(
-            snap.health_ok(),
-            "keyboard probe failed: {:?}",
-            snap.health
-        );
+        assert!(snap.health_ok(), "keyboard probe failed: {:?}", snap.health);
     }
 }

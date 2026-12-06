@@ -883,10 +883,14 @@ pub struct App {
     keyboard_apply_rx: Option<Receiver<Result<String, String>>>,
     /// 最近一次键盘下发结果。
     keyboard_apply_msg: Option<(bool, String)>,
+    /// 键盘恢复出厂命令已发出，成功后把本地键盘配置同步回默认值。
+    keyboard_reset_pending: bool,
     /// 鼠标下发中的接收端。
     mouse_apply_rx: Option<Receiver<Result<String, String>>>,
     /// 最近一次鼠标下发结果。
     mouse_apply_msg: Option<(bool, String)>,
+    /// 鼠标恢复出厂命令已发出，成功后把本地鼠标配置同步回默认值。
+    mouse_reset_pending: bool,
     /// 硬件页是否已激活过后台采样。
     armoury_active: bool,
     // ---- 媒体：音乐 / 视频 ----
@@ -1141,8 +1145,10 @@ impl App {
             aura_apply_msg: None,
             keyboard_apply_rx: None,
             keyboard_apply_msg: None,
+            keyboard_reset_pending: false,
             mouse_apply_rx: None,
             mouse_apply_msg: None,
+            mouse_reset_pending: false,
             armoury_active: false,
             media_lib: None,
             media_scan_rx: None,
@@ -5083,6 +5089,21 @@ impl App {
                         self.status = "键盘下发任务尚未完成".to_string();
                     }
                 }
+                PageAction::ResetKeyboardFactory => {
+                    if self.keyboard_apply_rx.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::keyboard::apply_factory_reset());
+                        });
+                        self.keyboard_apply_rx = Some(rx);
+                        self.keyboard_apply_msg = None;
+                        self.keyboard_reset_pending = true;
+                        self.status =
+                            "正在恢复键盘出厂设置（0x31 复位，键盘可能短暂离线）…".to_string();
+                    } else {
+                        self.status = "键盘下发任务尚未完成".to_string();
+                    }
+                }
                 PageAction::ApplyMouseDpi => {
                     if self.mouse_apply_rx.is_none() {
                         let cfg = self.cfg.armoury.clone();
@@ -5162,6 +5183,20 @@ impl App {
                         self.mouse_apply_rx = Some(rx);
                         self.mouse_apply_msg = None;
                         self.status = "正在写入 Windows 鼠标设置…".to_string();
+                    } else {
+                        self.status = "鼠标下发任务尚未完成".to_string();
+                    }
+                }
+                PageAction::ResetMouseFactory => {
+                    if self.mouse_apply_rx.is_none() {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::armoury::mouse::apply_factory_reset());
+                        });
+                        self.mouse_apply_rx = Some(rx);
+                        self.mouse_apply_msg = None;
+                        self.mouse_reset_pending = true;
+                        self.status = "正在恢复鼠标出厂设置（官方默认配置）…".to_string();
                     } else {
                         self.status = "鼠标下发任务尚未完成".to_string();
                     }
@@ -6493,6 +6528,19 @@ impl App {
             match rx.try_recv() {
                 Ok(Ok(msg)) => {
                     self.keyboard_apply_rx = None;
+                    if self.keyboard_reset_pending {
+                        self.keyboard_reset_pending = false;
+                        let mut sync_cfg = crate::config::KeyboardCfg::default();
+                        sync_cfg.enabled = self.cfg.armoury.keyboard.enabled;
+                        sync_cfg.macros = std::mem::take(&mut self.cfg.armoury.keyboard.macros);
+                        sync_cfg.remaps = std::mem::take(&mut self.cfg.armoury.keyboard.remaps);
+                        sync_cfg.advanced = std::mem::take(&mut self.cfg.armoury.keyboard.advanced);
+                        sync_cfg.profiles = std::mem::take(&mut self.cfg.armoury.keyboard.profiles);
+                        sync_cfg.active_profile =
+                            std::mem::take(&mut self.cfg.armoury.keyboard.active_profile);
+                        self.cfg.armoury.keyboard = sync_cfg;
+                        self.cfg.save();
+                    }
                     self.keyboard_apply_msg = Some((true, msg.clone()));
                     self.status = msg;
                     if let Some(w) = self.armoury.as_ref() {
@@ -6501,11 +6549,13 @@ impl App {
                 }
                 Ok(Err(e)) => {
                     self.keyboard_apply_rx = None;
+                    self.keyboard_reset_pending = false;
                     self.keyboard_apply_msg = Some((false, e.clone()));
                     self.status = format!("键盘下发失败：{e}");
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.keyboard_apply_rx = None;
+                    self.keyboard_reset_pending = false;
                     self.keyboard_apply_msg = Some((false, "键盘下发线程异常退出".to_string()));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -6515,6 +6565,19 @@ impl App {
             match rx.try_recv() {
                 Ok(Ok(msg)) => {
                     self.mouse_apply_rx = None;
+                    if self.mouse_reset_pending {
+                        self.mouse_reset_pending = false;
+                        let mut sync_cfg = crate::config::MouseCfg::default();
+                        sync_cfg.enabled = self.cfg.armoury.mouse.enabled;
+                        // 出厂灯效为呼吸 5 秒（设备读数 2,4,2），与本地滑杆档位对齐。
+                        sync_cfg.lighting_mode = 2;
+                        sync_cfg.lighting_slider = 1;
+                        sync_cfg.profiles = std::mem::take(&mut self.cfg.armoury.mouse.profiles);
+                        sync_cfg.active_profile =
+                            std::mem::take(&mut self.cfg.armoury.mouse.active_profile);
+                        self.cfg.armoury.mouse = sync_cfg;
+                        self.cfg.save();
+                    }
                     self.mouse_apply_msg = Some((true, msg.clone()));
                     self.status = msg;
                     if let Some(w) = self.armoury.as_ref() {
@@ -6523,11 +6586,13 @@ impl App {
                 }
                 Ok(Err(e)) => {
                     self.mouse_apply_rx = None;
+                    self.mouse_reset_pending = false;
                     self.mouse_apply_msg = Some((false, e.clone()));
                     self.status = format!("鼠标下发失败：{e}");
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.mouse_apply_rx = None;
+                    self.mouse_reset_pending = false;
                     self.mouse_apply_msg = Some((false, "鼠标下发线程异常退出".to_string()));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}

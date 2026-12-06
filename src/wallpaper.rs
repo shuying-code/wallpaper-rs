@@ -356,8 +356,8 @@ fn windows_impl(path: &Path, fit: Fit) -> Result<(), String> {
         // 窗口处理，因此不会被无响应的第三方程序拖住。
         post_setting_change();
     }
-                         // If the readback doesn't match yet, nudge once more (some configurations
-                         // need a second call before the desktop repaints immediately).
+    // If the readback doesn't match yet, nudge once more (some configurations
+    // need a second call before the desktop repaints immediately).
     if ok != 0 && !same_path(current_wallpaper().as_deref(), path) {
         // 条件分支
         std::thread::sleep(std::time::Duration::from_millis(60)); // 调用 sleep
@@ -528,12 +528,7 @@ extern "system" {
         pv_param: *mut std::ffi::c_void, // 字段 pv_param
         f_win_ini: u32,                  // 字段 f_win_ini
     ) -> i32; // 语句
-    fn PostMessageW(
-        hwnd: isize,
-        msg: u32,
-        wparam: usize,
-        lparam: isize,
-    ) -> i32; // 函数 PostMessageW
+    fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32; // 函数 PostMessageW
 } // 块结束
 
 /// 异步广播「桌面设置已变化」，不等待任何窗口响应。
@@ -542,8 +537,8 @@ fn post_setting_change() {
     // 函数 post_setting_change
     const HWND_BROADCAST: usize = 0xFFFF; // 常量 HWND_BROADCAST
     const WM_SETTINGCHANGE: u32 = 0x001A; // 常量 WM_SETTINGCHANGE
-    // WM_SETTINGCHANGE 的 lParam 必须指向以 NUL 结尾的 "Wallpaper" 字符串，
-    // 且消息处理前要保持有效；静态数组满足这个生命周期要求。
+                                          // WM_SETTINGCHANGE 的 lParam 必须指向以 NUL 结尾的 "Wallpaper" 字符串，
+                                          // 且消息处理前要保持有效；静态数组满足这个生命周期要求。
     const WALLPAPER: [u16; 10] = [87, 97, 108, 108, 112, 97, 112, 101, 114, 0];
     unsafe {
         PostMessageW(

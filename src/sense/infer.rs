@@ -5,11 +5,11 @@
 //! 建会话或首次推理失败时回退到纯 Rust 的 tract CPU，保证摄像头线程不会因
 //! 显卡驱动、虚拟机或远程桌面环境直接退出。其他平台继续使用 CPU。
 
-#[cfg(windows)]
-use std::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 use tract_onnx::prelude::*;
 
 /// 实际用于人脸推理的计算后端。
@@ -112,8 +112,7 @@ impl InferenceSession {
 
         #[cfg(not(windows))]
         {
-            let model = load_tract(bytes)
-                .map_err(|e| format!("{model_name}加载失败：{e}"))?;
+            let model = load_tract(bytes).map_err(|e| format!("{model_name}加载失败：{e}"))?;
             Ok(Self {
                 inner: SessionImpl::Tract(model),
                 backend: ComputeBackend::Cpu,
@@ -211,8 +210,7 @@ fn run_tract(
     input: &[f32],
     shape: [usize; 4],
 ) -> Result<Vec<Vec<f32>>, String> {
-    let tensor =
-        Tensor::from_shape(&shape, input).map_err(|e| format!("准备模型输入失败：{e}"))?;
+    let tensor = Tensor::from_shape(&shape, input).map_err(|e| format!("准备模型输入失败：{e}"))?;
     let outputs = model
         .run(tvec!(tensor.into()))
         .map_err(|e| format!("模型推理失败：{e}"))?;
@@ -309,10 +307,7 @@ fn ensure_ort_gpu_runtime_impl(
         cache.failed_at = None;
         cache.error.clear();
     }
-    if cache
-        .failed_at
-        .is_some_and(|at| at.elapsed() < RETRY_AFTER)
-    {
+    if cache.failed_at.is_some_and(|at| at.elapsed() < RETRY_AFTER) {
         return Err(cache.error.clone());
     }
     match load_or_install_ort_gpu(cancel) {
@@ -772,10 +767,13 @@ fn resolve_ort_gpu_pack() -> OrtGpuPack {
         });
     }
     drop(tx);
-    rx.into_iter().flatten().next().unwrap_or_else(|| OrtGpuPack {
-        url: FALLBACK_URL.to_string(),
-        sha256: FALLBACK_SHA256.to_string(),
-    })
+    rx.into_iter()
+        .flatten()
+        .next()
+        .unwrap_or_else(|| OrtGpuPack {
+            url: FALLBACK_URL.to_string(),
+            sha256: FALLBACK_SHA256.to_string(),
+        })
 }
 
 #[cfg(windows)]
@@ -935,8 +933,7 @@ fn download_file(
             ));
         }
         if dest.exists() {
-            std::fs::remove_file(dest)
-                .map_err(|e| format!("替换旧 DirectML 运行库失败：{e}"))?;
+            std::fs::remove_file(dest).map_err(|e| format!("替换旧 DirectML 运行库失败：{e}"))?;
         }
         std::fs::rename(&tmp, dest).map_err(|e| format!("保存 DirectML 运行库失败：{e}"))?;
         Ok(())
@@ -1013,15 +1010,15 @@ fn tract_tensor_slice(t: &TValue) -> Result<Vec<f32>, String> {
 mod tests {
     use super::*;
 
-    const YUNET: &[u8] =
-        include_bytes!("../../assets/models/face_detection_yunet_2023mar.onnx");
-    const SFACE: &[u8] =
-        include_bytes!("../../assets/models/face_recognition_sface_2021dec.onnx");
+    const YUNET: &[u8] = include_bytes!("../../assets/models/face_detection_yunet_2023mar.onnx");
+    const SFACE: &[u8] = include_bytes!("../../assets/models/face_recognition_sface_2021dec.onnx");
 
     #[test]
     fn cpu_yunet_runs_with_all_outputs() {
         let mut session = InferenceSession::from_bytes_cpu(YUNET, "YuNet").unwrap();
-        let outputs = session.run(&vec![0.0; 3 * 640 * 640], [1, 3, 640, 640]).unwrap();
+        let outputs = session
+            .run(&vec![0.0; 3 * 640 * 640], [1, 3, 640, 640])
+            .unwrap();
         assert_eq!(outputs.len(), 12);
         assert_eq!(outputs[0].len(), 80 * 80);
     }
@@ -1029,7 +1026,9 @@ mod tests {
     #[test]
     fn cpu_sface_runs_with_128_dimensions() {
         let mut session = InferenceSession::from_bytes_cpu(SFACE, "SFace").unwrap();
-        let outputs = session.run(&vec![0.0; 3 * 112 * 112], [1, 3, 112, 112]).unwrap();
+        let outputs = session
+            .run(&vec![0.0; 3 * 112 * 112], [1, 3, 112, 112])
+            .unwrap();
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0].len(), 128);
         assert!(outputs[0].iter().all(|v| v.is_finite()));

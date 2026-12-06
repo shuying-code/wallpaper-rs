@@ -4,9 +4,7 @@
 //! 未连接时仍可查看本地配置，但所有下发按钮禁用，并显示真实失败原因。
 
 use super::HwCtx;
-use crate::armoury::keyboard::{
-    mode_label, KeyTriplet, KeyboardSnapshot, LIGHT_MODES,
-};
+use crate::armoury::keyboard::{mode_label, KeyTriplet, KeyboardSnapshot, LIGHT_MODES};
 use crate::config::{
     AdvancedKeyCfg, KeyBindingCfg, KeyboardCfg, KeyboardMacroCfg, KeyboardMacroStepCfg,
 };
@@ -160,7 +158,11 @@ pub fn ui(ctx: &mut HwCtx, ui: &mut egui::Ui) {
             let text = RichText::new(p.label())
                 .size(11.5)
                 .strong()
-                .color(if selected { theme::accent() } else { theme::subtext() });
+                .color(if selected {
+                    theme::accent()
+                } else {
+                    theme::subtext()
+                });
             let btn = egui::Button::new(text)
                 .fill(if selected {
                     theme::accent_soft()
@@ -199,7 +201,7 @@ pub fn ui(ctx: &mut HwCtx, ui: &mut egui::Ui) {
     ui.add_space(10.0);
     ui.label(
         RichText::new(
-            "键盘控制使用 ATK Evision V2 私有 HID 协议，与 ATK HUB v3 同源；只实现本机实测确认的命令，不调用复位 / 刷机 / 工厂重置。",
+            "键盘控制使用 ATK Evision V2 私有 HID 协议，与 ATK HUB v3 同源；恢复出厂设置在「配置 → 设备信息与维护」中提供，不调用 Bootloader / 刷机。",
         )
         .size(9.5)
         .color(theme::faint()),
@@ -223,7 +225,11 @@ fn device_center(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                 ui_kit::badge(
                     ui,
                     if ready { "已连接" } else { "离线" },
-                    if ready { theme::mint_soft() } else { theme::amber_soft() },
+                    if ready {
+                        theme::mint_soft()
+                    } else {
+                        theme::amber_soft()
+                    },
                     if ready { theme::mint() } else { theme::amber() },
                 );
             });
@@ -277,11 +283,7 @@ fn device_info(_ctx: &HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
         ui_kit::status_pill(
             ui,
             if ready { "在线" } else { "未连接" },
-            if ready {
-                theme::mint()
-            } else {
-                theme::amber()
-            },
+            if ready { theme::mint() } else { theme::amber() },
         );
         ui_kit::badge(ui, "USB 有线", theme::extreme(), theme::subtext());
         if snap.protocol > 0 {
@@ -324,25 +326,10 @@ fn device_info(_ctx: &HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
         } else {
             "n/a".to_string()
         };
-        ui_kit::kv_row(
-            ui,
-            "固件",
-            &firmware,
-            theme::text(),
-        );
+        ui_kit::kv_row(ui, "固件", &firmware, theme::text());
         ui_kit::kv_row(ui, "协议", "EVISION V2", theme::subtext());
-        ui_kit::kv_row(
-            ui,
-            "VID / PID",
-            &vid_pid,
-            theme::subtext(),
-        );
-        ui_kit::kv_row(
-            ui,
-            "灯效模式",
-            &lighting,
-            theme::subtext(),
-        );
+        ui_kit::kv_row(ui, "VID / PID", &vid_pid, theme::subtext());
+        ui_kit::kv_row(ui, "灯效模式", &lighting, theme::subtext());
         ui_kit::kv_row(
             ui,
             "采样",
@@ -380,25 +367,17 @@ fn lighting_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         let rw = (total - gap - lw).max(300.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(lw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(lw);
-                    lighting_preview(ctx, ui, &snap);
-                    ui.add_space(12.0);
-                    lighting_modes(ctx, ui);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(lw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(lw);
+                lighting_preview(ctx, ui, &snap);
+                ui.add_space(12.0);
+                lighting_modes(ctx, ui);
+            });
             ui.add_space(gap);
-            ui.allocate_ui_with_layout(
-                Vec2::new(rw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(rw);
-                    lighting_params(ctx, ui, &snap);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(rw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(rw);
+                lighting_params(ctx, ui, &snap);
+            });
         });
     }
     ui.add_space(12.0);
@@ -408,9 +387,7 @@ fn lighting_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let can = ready && !playing;
             if ui
-                .add_enabled_ui(can, |ui| {
-                    ui_kit::primary_button(ui, "应用到键盘", false)
-                })
+                .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "应用到键盘", false))
                 .inner
                 .clicked()
             {
@@ -418,7 +395,11 @@ fn lighting_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
             }
             if playing {
                 ui.spinner();
-                ui.label(RichText::new("正在写入灯效…").size(10.0).color(theme::amber()));
+                ui.label(
+                    RichText::new("正在写入灯效…")
+                        .size(10.0)
+                        .color(theme::amber()),
+                );
             }
             if !ready {
                 ui.label(
@@ -437,11 +418,11 @@ fn lighting_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         });
         if let Some((ok, msg)) = ctx.keyboard_apply_msg.clone() {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(msg)
-                    .size(10.0)
-                    .color(if ok { theme::mint() } else { theme::danger() }),
-            );
+            ui.label(RichText::new(msg).size(10.0).color(if ok {
+                theme::mint()
+            } else {
+                theme::danger()
+            }));
         }
         ui.add_space(4.0);
         ui.label(
@@ -466,7 +447,11 @@ fn lighting_preview(ctx: &HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui_kit::mono(
                     ui,
-                    &format!("{} · {}%", mode_label(ctx.cfg.keyboard.lighting_mode), ctx.cfg.keyboard.brightness),
+                    &format!(
+                        "{} · {}%",
+                        mode_label(ctx.cfg.keyboard.lighting_mode),
+                        ctx.cfg.keyboard.brightness
+                    ),
                     9.5,
                     theme::subtext(),
                 );
@@ -519,9 +504,11 @@ fn lighting_modes(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                         break;
                     };
                     let selected = ctx.cfg.keyboard.lighting_mode == *id;
-                    let text = RichText::new(*name)
-                        .size(10.0)
-                        .color(if selected { theme::accent() } else { theme::subtext() });
+                    let text = RichText::new(*name).size(10.0).color(if selected {
+                        theme::accent()
+                    } else {
+                        theme::subtext()
+                    });
                     let btn = egui::Button::new(text)
                         .fill(if selected {
                             theme::accent_soft()
@@ -631,16 +618,12 @@ fn lighting_params(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) 
                 }
             }
             if ui.color_edit_button_srgb(&mut rgb).changed() {
-                ctx.cfg.keyboard.color =
-                    ui_kit::to_hex(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                ctx.cfg.keyboard.color = ui_kit::to_hex(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
             }
             ui.label(
-                RichText::new(format!(
-                    "RGB {} / {} / {}",
-                    rgb[0], rgb[1], rgb[2]
-                ))
-                .size(9.0)
-                .color(theme::faint()),
+                RichText::new(format!("RGB {} / {} / {}", rgb[0], rgb[1], rgb[2]))
+                    .size(9.0)
+                    .color(theme::faint()),
             );
         });
         ui.add_space(8.0);
@@ -656,7 +639,12 @@ fn lighting_params(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) 
         ui.add_space(12.0);
         ui.separator();
         ui.add_space(8.0);
-        ui.label(RichText::new("设备读数").size(10.0).strong().color(theme::text()));
+        ui.label(
+            RichText::new("设备读数")
+                .size(10.0)
+                .strong()
+                .color(theme::text()),
+        );
         ui.add_space(4.0);
         if let Some(f) = snap.keyfunc.as_ref() {
             ui_kit::kv_row(ui, "模式", mode_label(f.led_mode), theme::subtext());
@@ -669,13 +657,15 @@ fn lighting_params(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) 
             ui_kit::kv_row(
                 ui,
                 "颜色",
-                &format!(
-                    "#{:02X}{:02X}{:02X}",
-                    f.color[0], f.color[1], f.color[2]
-                ),
+                &format!("#{:02X}{:02X}{:02X}", f.color[0], f.color[1], f.color[2]),
                 theme::subtext(),
             );
-            ui_kit::kv_row(ui, "全彩", if f.colorful { "开" } else { "关" }, theme::subtext());
+            ui_kit::kv_row(
+                ui,
+                "全彩",
+                if f.colorful { "开" } else { "关" },
+                theme::subtext(),
+            );
         } else {
             ui.label(
                 RichText::new("未读到设备灯效配置")
@@ -704,9 +694,8 @@ fn lighting_dirty(snap: &KeyboardSnapshot, cfg: &KeyboardCfg) -> bool {
 fn remap_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
     let snap = ctx.view.keyboard.clone();
     let ready = snap.health_ok();
-    let mut layer = ui.data_mut(|d| {
-        *d.get_temp_mut_or_insert_with(egui::Id::new("kb_remap_layer"), || 0u8)
-    });
+    let mut layer =
+        ui.data_mut(|d| *d.get_temp_mut_or_insert_with(egui::Id::new("kb_remap_layer"), || 0u8));
     let mut selected = ui.data_mut(|d| {
         *d.get_temp_mut_or_insert_with(egui::Id::new("kb_remap_selected"), || None::<usize>)
     });
@@ -722,23 +711,15 @@ fn remap_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         let rw = (total - gap - lw).max(300.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(lw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(lw);
-                    remap_board(ctx, ui, &snap, &mut layer, &mut selected);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(lw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(lw);
+                remap_board(ctx, ui, &snap, &mut layer, &mut selected);
+            });
             ui.add_space(gap);
-            ui.allocate_ui_with_layout(
-                Vec2::new(rw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(rw);
-                    remap_catalog(ctx, ui, &snap, layer, selected);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(rw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(rw);
+                remap_catalog(ctx, ui, &snap, layer, selected);
+            });
         });
     }
     ui.data_mut(|d| {
@@ -799,7 +780,11 @@ fn remap_board(
                     } else {
                         theme::extreme()
                     },
-                    if custom { theme::accent() } else { theme::faint() },
+                    if custom {
+                        theme::accent()
+                    } else {
+                        theme::faint()
+                    },
                 );
             }
         });
@@ -831,12 +816,7 @@ fn remap_board(
                             .color(theme::text()),
                     );
                     if synced {
-                        ui_kit::badge(
-                            ui,
-                            "已写入 · 与设备一致",
-                            theme::mint_soft(),
-                            theme::mint(),
-                        );
+                        ui_kit::badge(ui, "已写入 · 与设备一致", theme::mint_soft(), theme::mint());
                     } else if staged.is_some() {
                         ui_kit::badge(ui, "本地已暂存", theme::amber_soft(), theme::amber());
                     }
@@ -887,16 +867,18 @@ fn remap_catalog(
     selected: Option<usize>,
 ) {
     let groups = key_catalog();
-    let mut group = ui.data_mut(|d| {
-        *d.get_temp_mut_or_insert_with(egui::Id::new("kb_remap_group"), || 0usize)
-    });
+    let mut group =
+        ui.data_mut(|d| *d.get_temp_mut_or_insert_with(egui::Id::new("kb_remap_group"), || 0usize));
     ui_kit::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui_kit::card_title(ui, "按键功能");
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             for (i, (name, _)) in groups.iter().enumerate() {
-                if ui.selectable_label(group == i, RichText::new(*name).size(10.0)).clicked() {
+                if ui
+                    .selectable_label(group == i, RichText::new(*name).size(10.0))
+                    .clicked()
+                {
                     group = i;
                 }
             }
@@ -943,15 +925,13 @@ fn remap_catalog(
                         break;
                     };
                     let selected_binding = staged.as_ref() == Some(binding);
-                    let btn = egui::Button::new(
-                        RichText::new(&binding.label)
-                            .size(9.5)
-                            .color(if selected_binding {
-                                theme::accent()
-                            } else {
-                                theme::text()
-                            }),
-                    )
+                    let btn = egui::Button::new(RichText::new(&binding.label).size(9.5).color(
+                        if selected_binding {
+                            theme::accent()
+                        } else {
+                            theme::text()
+                        },
+                    ))
                     .fill(if selected_binding {
                         theme::accent_soft()
                     } else {
@@ -997,10 +977,18 @@ fn remap_catalog(
                     } else {
                         theme::amber_soft()
                     },
-                    if synced { theme::mint() } else { theme::amber() },
+                    if synced {
+                        theme::mint()
+                    } else {
+                        theme::amber()
+                    },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let clear_label = if synced { "清除本地记录" } else { "清除" };
+                    let clear_label = if synced {
+                        "清除本地记录"
+                    } else {
+                        "清除"
+                    };
                     if ui_kit::ghost_button(ui, clear_label).clicked() {
                         ctx.cfg.keyboard.remaps.remove(&stage_key);
                         ctx.actions.push(PageAction::Save);
@@ -1013,7 +1001,11 @@ fn remap_catalog(
                 .add_enabled_ui(can, |ui| {
                     ui_kit::primary_button(
                         ui,
-                        if synced { "重新写入" } else { "下发当前键位" },
+                        if synced {
+                            "重新写入"
+                        } else {
+                            "下发当前键位"
+                        },
                         false,
                     )
                 })
@@ -1028,7 +1020,7 @@ fn remap_catalog(
             }
             ui.label(
                 RichText::new(if synced {
-                    "该键位已写入键盘；清除只会删除本地记录，不会恢复固件默认键位。可用 ATK HUB 恢复默认。"
+                    "该键位已写入键盘；清除只会删除本地记录，不会恢复固件默认键位；可用设置页「恢复出厂设置」复位。"
                 } else {
                     "写入前会把当前 / 默认矩阵备份到配置目录（armoury/keyboard/*.json）。"
                 })
@@ -1037,18 +1029,20 @@ fn remap_catalog(
             );
         } else {
             ui.label(
-                RichText::new("尚未暂存改键。选择功能后会先记在本地，点「下发当前键位」才会写入固件。")
-                    .size(9.5)
-                    .color(theme::faint()),
+                RichText::new(
+                    "尚未暂存改键。选择功能后会先记在本地，点「下发当前键位」才会写入固件。",
+                )
+                .size(9.5)
+                .color(theme::faint()),
             );
         }
         if let Some((ok, msg)) = ctx.keyboard_apply_msg.clone() {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(msg)
-                    .size(9.5)
-                    .color(if ok { theme::mint() } else { theme::danger() }),
-            );
+            ui.label(RichText::new(msg).size(9.5).color(if ok {
+                theme::mint()
+            } else {
+                theme::danger()
+            }));
         }
     });
     ui.data_mut(|d| {
@@ -1077,23 +1071,15 @@ fn advanced_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         let rw = (total - gap - lw).max(320.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(lw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(lw);
-                    advanced_board(ctx, ui, &snap, &mut selected);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(lw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(lw);
+                advanced_board(ctx, ui, &snap, &mut selected);
+            });
             ui.add_space(gap);
-            ui.allocate_ui_with_layout(
-                Vec2::new(rw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(rw);
-                    advanced_editor(ctx, ui, &snap, selected);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(rw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(rw);
+                advanced_editor(ctx, ui, &snap, selected);
+            });
         });
     }
 
@@ -1274,11 +1260,7 @@ fn advanced_editor(
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("基础键")
-                        .size(10.0)
-                        .color(theme::subtext()),
-                );
+                ui.label(RichText::new("基础键").size(10.0).color(theme::subtext()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     egui::ComboBox::from_id_salt("kb_advanced_target")
                         .selected_text(
@@ -1294,18 +1276,12 @@ fn advanced_editor(
                             for (group, items) in key_catalog() {
                                 let usable: Vec<_> = items
                                     .into_iter()
-                                    .filter(|b| {
-                                        b.class == 0x10 && b.code == 0 && b.code1 != 0
-                                    })
+                                    .filter(|b| b.class == 0x10 && b.code == 0 && b.code1 != 0)
                                     .collect();
                                 if usable.is_empty() {
                                     continue;
                                 }
-                                ui.label(
-                                    RichText::new(group)
-                                        .size(9.0)
-                                        .color(theme::faint()),
-                                );
+                                ui.label(RichText::new(group).size(9.0).color(theme::faint()));
                                 ui.horizontal_wrapped(|ui| {
                                     for binding in usable {
                                         let selected = draft.target == binding;
@@ -1338,11 +1314,7 @@ fn advanced_editor(
         } else {
             let continuous = draft.count == 255;
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("连发间隔")
-                        .size(10.0)
-                        .color(theme::subtext()),
-                );
+                ui.label(RichText::new("连发间隔").size(10.0).color(theme::subtext()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add(
                         egui::DragValue::new(&mut draft.interval_ms)
@@ -1353,11 +1325,7 @@ fn advanced_editor(
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("触发次数")
-                        .size(10.0)
-                        .color(theme::subtext()),
-                );
+                ui.label(RichText::new("触发次数").size(10.0).color(theme::subtext()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled(
                         !continuous,
@@ -1419,7 +1387,11 @@ fn advanced_editor(
                 .add_enabled_ui(can, |ui| {
                     ui_kit::primary_button(
                         ui,
-                        if synced { "重新写入高级键" } else { "下发高级键" },
+                        if synced {
+                            "重新写入高级键"
+                        } else {
+                            "下发高级键"
+                        },
                         false,
                     )
                 })
@@ -1468,11 +1440,11 @@ fn advanced_editor(
         );
         if let Some((ok, msg)) = ctx.keyboard_apply_msg.clone() {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(msg)
-                    .size(9.5)
-                    .color(if ok { theme::mint() } else { theme::danger() }),
-            );
+            ui.label(RichText::new(msg).size(9.5).color(if ok {
+                theme::mint()
+            } else {
+                theme::danger()
+            }));
         }
     });
 }
@@ -1585,23 +1557,15 @@ fn dot_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         let rw = (total - gap - lw).max(340.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(lw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(lw);
-                    dot_preview(ctx, ui);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(lw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(lw);
+                dot_preview(ctx, ui);
+            });
             ui.add_space(gap);
-            ui.allocate_ui_with_layout(
-                Vec2::new(rw, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_width(rw);
-                    dot_settings(ctx, ui, &snap);
-                },
-            );
+            ui.allocate_ui_with_layout(Vec2::new(rw, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(rw);
+                dot_settings(ctx, ui, &snap);
+            });
         });
     }
     ui.add_space(12.0);
@@ -1610,9 +1574,7 @@ fn dot_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let can = ready && !ctx.keyboard_applying;
             if ui
-                .add_enabled_ui(can, |ui| {
-                    ui_kit::primary_button(ui, "应用到点阵屏", false)
-                })
+                .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "应用到点阵屏", false))
                 .inner
                 .clicked()
             {
@@ -1620,7 +1582,11 @@ fn dot_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
             }
             if ctx.keyboard_applying {
                 ui.spinner();
-                ui.label(RichText::new("正在写入点阵屏…").size(10.0).color(theme::amber()));
+                ui.label(
+                    RichText::new("正在写入点阵屏…")
+                        .size(10.0)
+                        .color(theme::amber()),
+                );
             }
             if !ready {
                 ui.label(RichText::new("键盘未连接").size(10.0).color(theme::faint()));
@@ -1635,11 +1601,11 @@ fn dot_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         });
         if let Some((ok, msg)) = ctx.keyboard_apply_msg.clone() {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(msg)
-                    .size(9.5)
-                    .color(if ok { theme::mint() } else { theme::danger() }),
-            );
+            ui.label(RichText::new(msg).size(9.5).color(if ok {
+                theme::mint()
+            } else {
+                theme::danger()
+            }));
         }
         ui.add_space(4.0);
         ui.label(
@@ -1731,7 +1697,11 @@ fn dot_intensity(cfg: &KeyboardCfg, x: usize, y: usize, cols: usize, rows: usize
         -1 => 0.0,
         0 => {
             let h = ((x * 73 + y * 131 + 17) % 97) as f32 / 97.0;
-            if h > 0.78 { h } else { 0.0 }
+            if h > 0.78 {
+                h
+            } else {
+                0.0
+            }
         }
         1 => {
             let dx = fx - 0.5;
@@ -1740,7 +1710,11 @@ fn dot_intensity(cfg: &KeyboardCfg, x: usize, y: usize, cols: usize, rows: usize
         }
         2 => {
             let line = (x as f32 * 0.8) % cols as f32;
-            if (line - 8.0).abs() < 1.2 { 0.95 } else { 0.12 }
+            if (line - 8.0).abs() < 1.2 {
+                0.95
+            } else {
+                0.12
+            }
         }
         3 => {
             let dx = fx - 0.5;
@@ -1749,20 +1723,36 @@ fn dot_intensity(cfg: &KeyboardCfg, x: usize, y: usize, cols: usize, rows: usize
         }
         4 => {
             let h = ((x * 31 + y * 7) % 11) as f32 / 11.0;
-            if h > 0.55 { 0.85 } else { 0.15 }
+            if h > 0.55 {
+                0.85
+            } else {
+                0.15
+            }
         }
         5 => {
-            if x < 9 && y % 2 == 0 { 0.8 } else { 0.08 }
+            if x < 9 && y % 2 == 0 {
+                0.8
+            } else {
+                0.08
+            }
         }
         7 => {
             let h = ((x * 17 + y * 29 + 5) % 13) as f32 / 13.0;
-            if h > 0.5 { 0.9 } else { 0.05 }
+            if h > 0.5 {
+                0.9
+            } else {
+                0.05
+            }
         }
         8 => {
             let dx = fx - 0.5;
             let dy = fy - 0.6;
             let d = (dx * dx + dy * dy).sqrt();
-            if (d - 0.25).abs() < 0.08 { 1.0 } else { 0.0 }
+            if (d - 0.25).abs() < 0.08 {
+                1.0
+            } else {
+                0.0
+            }
         }
         9 => {
             let wave = ((x as f32 * 0.65).sin() * 0.5 + 0.5) * (1.0 - (fy - 0.5).abs() * 2.0);
@@ -1775,10 +1765,18 @@ fn dot_intensity(cfg: &KeyboardCfg, x: usize, y: usize, cols: usize, rows: usize
         }
         11 => {
             let h = ((x * 3 + y * 5) % 17) as f32 / 17.0;
-            if h > 0.7 { 0.95 } else { 0.1 }
+            if h > 0.7 {
+                0.95
+            } else {
+                0.1
+            }
         }
         12 => {
-            if (6..=9).contains(&x) && (1..=3).contains(&y) { 0.9 } else { 0.05 }
+            if (6..=9).contains(&x) && (1..=3).contains(&y) {
+                0.9
+            } else {
+                0.05
+            }
         }
         _ => 0.0,
     }
@@ -1790,11 +1788,7 @@ fn dot_settings(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
         ui_kit::card_title(ui, "点阵屏设置");
         ui.add_space(8.0);
 
-        ui.label(
-            RichText::new("显示模式")
-                .size(10.5)
-                .color(theme::subtext()),
-        );
+        ui.label(RichText::new("显示模式").size(10.5).color(theme::subtext()));
         ui.add_space(5.0);
         let cols = if ctx.compact { 3 } else { 4 };
         let gap = 5.0;
@@ -1807,9 +1801,11 @@ fn dot_settings(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
                         break;
                     };
                     let selected = dot_mode_value(&ctx.cfg.keyboard) == *value;
-                    let text = RichText::new(*name)
-                        .size(9.5)
-                        .color(if selected { theme::accent() } else { theme::subtext() });
+                    let text = RichText::new(*name).size(9.5).color(if selected {
+                        theme::accent()
+                    } else {
+                        theme::subtext()
+                    });
                     let btn = egui::Button::new(text)
                         .fill(if selected {
                             theme::accent_soft()
@@ -1881,8 +1877,7 @@ fn dot_settings(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
                 for (hex, name) in PRESET_COLORS {
                     let color = ui_kit::parse_hex(hex);
                     let selected = ctx.cfg.keyboard.dot_color.eq_ignore_ascii_case(hex);
-                    let (rect, resp) =
-                        ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                     ui.painter().circle_filled(rect.center(), 10.0, color);
                     if selected {
                         ui.painter().circle_stroke(
@@ -1936,7 +1931,12 @@ fn dot_settings(ctx: &mut HwCtx, ui: &mut egui::Ui, snap: &KeyboardSnapshot) {
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(8.0);
-        ui.label(RichText::new("设备读数").size(10.0).strong().color(theme::text()));
+        ui.label(
+            RichText::new("设备读数")
+                .size(10.0)
+                .strong()
+                .color(theme::text()),
+        );
         ui.add_space(4.0);
         if let Some(f) = snap.keyfunc.as_ref() {
             ui_kit::kv_row(
@@ -2067,7 +2067,12 @@ fn performance_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         ui.separator();
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("睡眠时间").size(12.0).strong().color(theme::text()));
+            ui.label(
+                RichText::new("睡眠时间")
+                    .size(12.0)
+                    .strong()
+                    .color(theme::text()),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let current = SLEEP_OPTIONS
                     .iter()
@@ -2078,11 +2083,7 @@ fn performance_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                     .selected_text(RichText::new(current).size(10.0))
                     .show_ui(ui, |ui| {
                         for (name, value) in SLEEP_OPTIONS {
-                            ui.selectable_value(
-                                &mut ctx.cfg.keyboard.sleep_time,
-                                value,
-                                name,
-                            );
+                            ui.selectable_value(&mut ctx.cfg.keyboard.sleep_time, value, name);
                         }
                     });
             });
@@ -2094,21 +2095,49 @@ fn performance_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         );
         ui.add_space(12.0);
         if let Some(f) = snap.keyfunc.as_ref() {
-            ui.label(RichText::new("设备读数").size(10.0).strong().color(theme::text()));
+            ui.label(
+                RichText::new("设备读数")
+                    .size(10.0)
+                    .strong()
+                    .color(theme::text()),
+            );
             ui.add_space(4.0);
-            ui_kit::kv_row(ui, "Win 锁", if f.win_lock { "开" } else { "关" }, theme::subtext());
+            ui_kit::kv_row(
+                ui,
+                "Win 锁",
+                if f.win_lock { "开" } else { "关" },
+                theme::subtext(),
+            );
             ui_kit::kv_row(
                 ui,
                 "WASD 互换",
                 if f.wasd_exchange { "开" } else { "关" },
                 theme::subtext(),
             );
-            ui_kit::kv_row(ui, "Mac 模式", if f.mac_win { "开" } else { "关" }, theme::subtext());
-            ui_kit::kv_row(ui, "六键无冲", if f.six_key { "开" } else { "关" }, theme::subtext());
+            ui_kit::kv_row(
+                ui,
+                "Mac 模式",
+                if f.mac_win { "开" } else { "关" },
+                theme::subtext(),
+            );
+            ui_kit::kv_row(
+                ui,
+                "六键无冲",
+                if f.six_key { "开" } else { "关" },
+                theme::subtext(),
+            );
             ui_kit::kv_row(
                 ui,
                 "扫描延迟",
-                &format!("{}（{}）", f.scan_delay, if f.scan_delay == 0 { "低延迟" } else { "默认" }),
+                &format!(
+                    "{}（{}）",
+                    f.scan_delay,
+                    if f.scan_delay == 0 {
+                        "低延迟"
+                    } else {
+                        "默认"
+                    }
+                ),
                 theme::subtext(),
             );
             ui_kit::kv_row(
@@ -2122,9 +2151,7 @@ fn performance_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let can = ready && !ctx.keyboard_applying;
             if ui
-                .add_enabled_ui(can, |ui| {
-                    ui_kit::primary_button(ui, "应用到键盘", false)
-                })
+                .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "应用到键盘", false))
                 .inner
                 .clicked()
             {
@@ -2140,11 +2167,11 @@ fn performance_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         });
         if let Some((ok, msg)) = ctx.keyboard_apply_msg.clone() {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(msg)
-                    .size(10.0)
-                    .color(if ok { theme::mint() } else { theme::danger() }),
-            );
+            ui.label(RichText::new(msg).size(10.0).color(if ok {
+                theme::mint()
+            } else {
+                theme::danger()
+            }));
         }
     });
     if apply {
@@ -2167,7 +2194,12 @@ fn performance_dirty(snap: &KeyboardSnapshot, cfg: &KeyboardCfg) -> bool {
 fn setting_switch(ui: &mut egui::Ui, title: &str, desc: &str, value: &mut bool) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new(title).size(12.0).strong().color(theme::text()));
+            ui.label(
+                RichText::new(title)
+                    .size(12.0)
+                    .strong()
+                    .color(theme::text()),
+            );
             ui.label(RichText::new(desc).size(9.5).color(theme::faint()));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2202,7 +2234,11 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                     } else {
                         theme::extreme()
                     },
-                    if n > 16 { theme::danger() } else { theme::subtext() },
+                    if n > 16 {
+                        theme::danger()
+                    } else {
+                        theme::subtext()
+                    },
                 );
             });
         });
@@ -2238,7 +2274,11 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                 .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("宏 {}", mi + 1)).size(9.0).color(theme::faint()));
+                        ui.label(
+                            RichText::new(format!("宏 {}", mi + 1))
+                                .size(9.0)
+                                .color(theme::faint()),
+                        );
                         ui.add(
                             egui::TextEdit::singleline(&mut m.name)
                                 .hint_text("宏名称")
@@ -2254,7 +2294,11 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                     let mut remove_step: Option<usize> = None;
                     for (si, step) in m.steps.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{}", si + 1)).size(9.0).color(theme::faint()));
+                            ui.label(
+                                RichText::new(format!("{}", si + 1))
+                                    .size(9.0)
+                                    .color(theme::faint()),
+                            );
                             ui.add(
                                 egui::TextEdit::singleline(&mut step.key)
                                     .hint_text("按键，如 A / Enter")
@@ -2265,11 +2309,7 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                                     .range(0..=5000)
                                     .suffix(" ms"),
                             );
-                            ui.label(
-                                RichText::new("按住")
-                                    .size(9.0)
-                                    .color(theme::faint()),
-                            );
+                            ui.label(RichText::new("按住").size(9.0).color(theme::faint()));
                             ui.add(
                                 egui::DragValue::new(&mut step.hold_ms)
                                     .range(1..=5000)
@@ -2303,9 +2343,7 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                 && !ctx.cfg.keyboard.macros.is_empty()
                 && ctx.cfg.keyboard.macros.len() <= 16;
             if ui
-                .add_enabled_ui(can, |ui| {
-                    ui_kit::primary_button(ui, "下发宏到键盘", false)
-                })
+                .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "下发宏到键盘", false))
                 .inner
                 .clicked()
             {
@@ -2313,7 +2351,11 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
             }
             if ctx.keyboard_applying {
                 ui.spinner();
-                ui.label(RichText::new("正在写入宏…").size(10.0).color(theme::amber()));
+                ui.label(
+                    RichText::new("正在写入宏…")
+                        .size(10.0)
+                        .color(theme::amber()),
+                );
             }
             if !ready {
                 ui.label(RichText::new("键盘未连接").size(10.0).color(theme::faint()));
@@ -2335,11 +2377,11 @@ fn macro_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         );
         if let Some((ok, msg)) = ctx.keyboard_apply_msg.clone() {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(msg)
-                    .size(9.5)
-                    .color(if ok { theme::mint() } else { theme::danger() }),
-            );
+            ui.label(RichText::new(msg).size(9.5).color(if ok {
+                theme::mint()
+            } else {
+                theme::danger()
+            }));
         }
     });
     if add {
@@ -2395,7 +2437,12 @@ fn profile_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         }
         for p in ctx.cfg.keyboard.profiles.clone() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&p.name).size(11.5).strong().color(theme::text()));
+                ui.label(
+                    RichText::new(&p.name)
+                        .size(11.5)
+                        .strong()
+                        .color(theme::text()),
+                );
                 ui_kit::badge(
                     ui,
                     &format!("{} 改键 / {} 宏", p.remaps.len(), p.macros.len()),
@@ -2442,11 +2489,68 @@ fn profile_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         ui_kit::kv_row(ui, "协议", "EVISION V2", theme::subtext());
         ui_kit::kv_row(ui, "VID / PID", &vid_pid, theme::subtext());
         ui.add_space(8.0);
+        ui_kit::card_title(ui, "恢复出厂设置");
+        ui.label(
+            RichText::new(
+                "与 ATK HUB v3 同款 0x31 复位：键盘自行恢复全部出厂数据（灯效 / 键位 / 宏 / 性能），\
+                 会丢弃设备上的自定义设置。",
+            )
+            .size(9.5)
+            .color(theme::faint()),
+        );
+        ui.add_space(8.0);
+        let confirm_id = egui::Id::new("hardware.keyboard.factory_reset_confirm");
+        let confirmed = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+        let mut next_confirmed = confirmed;
+        let mut do_reset = false;
+        ui.horizontal(|ui| {
+            let can = ready && !ctx.keyboard_applying;
+            if confirmed {
+                if ui
+                    .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "确认恢复出厂", true))
+                    .inner
+                    .clicked()
+                {
+                    do_reset = true;
+                    next_confirmed = false;
+                }
+                if ui_kit::ghost_button(ui, "取消").clicked() {
+                    next_confirmed = false;
+                }
+                ui.label(
+                    RichText::new("键盘全部设置将被清零，可能短暂离线，再次点击确认。")
+                        .size(9.5)
+                        .color(theme::amber()),
+                );
+            } else if ui
+                .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "恢复出厂设置", true))
+                .inner
+                .clicked()
+            {
+                next_confirmed = true;
+            }
+            if ctx.keyboard_applying {
+                ui.spinner();
+                ui.label(
+                    RichText::new("正在下发复位命令…")
+                        .size(10.0)
+                        .color(theme::amber()),
+                );
+            }
+            if !ready {
+                ui.label(RichText::new("键盘未连接").size(10.0).color(theme::faint()));
+            }
+        });
+        if do_reset {
+            ctx.actions.push(PageAction::ResetKeyboardFactory);
+        }
+        ui.data_mut(|d| d.insert_temp(confirm_id, next_confirmed));
+        ui.add_space(6.0);
         ui_kit::notice_card(
             ui,
             theme::amber(),
-            "固件升级 / 恢复出厂请在 ATK HUB 中操作",
-            "本程序不调用 0x31 复位、Bootloader 或工厂重置命令，避免把键盘置于无法恢复的状态。",
+            "固件升级请在 ATK HUB 中操作",
+            "本程序不调用 Bootloader 或刷机命令，避免把键盘置于无法恢复的状态。",
             None,
         );
     });
@@ -2827,11 +2931,7 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
         4 => (t, p, v),
         _ => (v, p, q),
     };
-    (
-        (r * 255.0) as u8,
-        (g * 255.0) as u8,
-        (b * 255.0) as u8,
-    )
+    ((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
 // ---- key labels -------------------------------------------------------------
@@ -3329,7 +3429,10 @@ mod tests {
             target: KeyBindingCfg::new(0x10, 0, 0x04, "A"),
         };
         let binding = advanced_binding(&combo);
-        assert_eq!((binding.class, binding.code, binding.code1), (0x10, 0x03, 0x04));
+        assert_eq!(
+            (binding.class, binding.code, binding.code1),
+            (0x10, 0x03, 0x04)
+        );
         let decoded = advanced_from_triplet(KeyTriplet::new(0x10, 0x03, 0x04)).expect("combo");
         assert_eq!(decoded.kind, "combo");
         assert_eq!(decoded.modifiers, 0x03);
@@ -3366,4 +3469,3 @@ mod tests {
         assert_eq!(key_label(KeyTriplet::new(0x60, 1, 0), 0), "M2");
     }
 }
-

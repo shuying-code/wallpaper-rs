@@ -104,10 +104,9 @@ pub fn estimate_pose(face: &FaceDetection) -> PoseEstimate {
         (right_mouth[0] + left_mouth[0]) * 0.5,
         (right_mouth[1] + left_mouth[1]) * 0.5,
     );
-    let interocular = ((right_eye[0] - left_eye[0]).powi(2)
-        + (right_eye[1] - left_eye[1]).powi(2))
-    .sqrt()
-    .max(1.0);
+    let interocular = ((right_eye[0] - left_eye[0]).powi(2) + (right_eye[1] - left_eye[1]).powi(2))
+        .sqrt()
+        .max(1.0);
     let eye_mouth = (mouth_mid.1 - eye_mid.1).abs().max(1.0);
     PoseEstimate {
         yaw: (nose[0] - eye_mid.0) / interocular,
@@ -226,7 +225,9 @@ impl Default for FaceStore {
 
 impl FaceStore {
     pub fn gallery_path() -> PathBuf {
-        crate::config::config_dir().join("faces").join("gallery.json")
+        crate::config::config_dir()
+            .join("faces")
+            .join("gallery.json")
     }
 
     pub fn face_dir() -> PathBuf {
@@ -303,12 +304,9 @@ impl FaceStore {
     }
 
     pub fn remove(&mut self, name: &str, model: FaceModelKind) -> bool {
-        let thumbnail = self
-            .get_for(name, model)
-            .and_then(|f| f.thumbnail.clone());
+        let thumbnail = self.get_for(name, model).and_then(|f| f.thumbnail.clone());
         let before = self.faces.len();
-        self.faces
-            .retain(|f| !(f.name == name && f.model == model));
+        self.faces.retain(|f| !(f.name == name && f.model == model));
         let removed = self.faces.len() != before;
         if removed {
             if let Some(rel) = thumbnail {
@@ -431,12 +429,10 @@ impl FaceStore {
             .filter(|f| f.model == model && query.len() == model.embed_dim())
             .filter_map(|f| {
                 let similarity = f.best_similarity(query);
-                similarity
-                    .is_finite()
-                    .then_some(FaceMatch {
-                        name: f.name.clone(),
-                        similarity,
-                    })
+                similarity.is_finite().then_some(FaceMatch {
+                    name: f.name.clone(),
+                    similarity,
+                })
             })
             .filter(|m| m.similarity >= threshold)
             .max_by(|a, b| {
@@ -655,16 +651,20 @@ impl FaceEngine {
                     }
                     let mut landmarks = [[0f32; 2]; 5];
                     for k in 0..5 {
-                        landmarks[k][0] =
-                            ((kps[idx * 10 + k * 2] + c as f32) * stride as f32 - pad_x as f32)
-                                / scale;
-                        landmarks[k][1] =
-                            ((kps[idx * 10 + k * 2 + 1] + r as f32) * stride as f32
-                                - pad_y as f32)
-                                / scale;
+                        landmarks[k][0] = ((kps[idx * 10 + k * 2] + c as f32) * stride as f32
+                            - pad_x as f32)
+                            / scale;
+                        landmarks[k][1] = ((kps[idx * 10 + k * 2 + 1] + r as f32) * stride as f32
+                            - pad_y as f32)
+                            / scale;
                     }
                     raw.push(FaceDetection {
-                        bbox: (x1 / fw as f32, y1 / fh as f32, x2 / fw as f32, y2 / fh as f32),
+                        bbox: (
+                            x1 / fw as f32,
+                            y1 / fh as f32,
+                            x2 / fw as f32,
+                            y2 / fh as f32,
+                        ),
                         landmarks,
                         score,
                     });
@@ -787,11 +787,7 @@ pub fn iou(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> f32 {
 }
 
 /// 归一化框转像素尺寸。
-pub fn bbox_px(
-    bbox: (f32, f32, f32, f32),
-    width: u32,
-    height: u32,
-) -> (f32, f32, f32, f32) {
+pub fn bbox_px(bbox: (f32, f32, f32, f32), width: u32, height: u32) -> (f32, f32, f32, f32) {
     (
         bbox.0 * width as f32,
         bbox.1 * height as f32,
@@ -831,11 +827,8 @@ pub fn region_sharpness(frame: &RgbImage, bbox: (f32, f32, f32, f32)) -> f32 {
     for y in 1..h - 1 {
         for x in 1..w - 1 {
             let idx = y * w + x;
-            let lap = 4.0 * gray[idx]
-                - gray[idx - 1]
-                - gray[idx + 1]
-                - gray[idx - w]
-                - gray[idx + w];
+            let lap =
+                4.0 * gray[idx] - gray[idx - 1] - gray[idx + 1] - gray[idx - w] - gray[idx + w];
             sum += lap;
             sum_sq += lap * lap;
             count += 1.0;
@@ -1195,8 +1188,12 @@ mod tests {
                 updated_ms: 1,
             });
         }
-        assert!(store.get_for("双模型用户", FaceModelKind::Sface128).is_some());
-        assert!(store.get_for("双模型用户", FaceModelKind::ArcFace512).is_some());
+        assert!(store
+            .get_for("双模型用户", FaceModelKind::Sface128)
+            .is_some());
+        assert!(store
+            .get_for("双模型用户", FaceModelKind::ArcFace512)
+            .is_some());
         assert!(store.remove("双模型用户", FaceModelKind::Sface128));
         assert!(!store.has_model(FaceModelKind::Sface128));
         assert!(store.has_model(FaceModelKind::ArcFace512));
@@ -1214,9 +1211,7 @@ mod tests {
     #[ignore = "set WP_FACE_TEST_IMAGE to a photo containing one frontal face"]
     fn external_face_image_smoke() {
         let path = std::env::var("WP_FACE_TEST_IMAGE").expect("WP_FACE_TEST_IMAGE");
-        let img = image::open(&path)
-            .expect("open test image")
-            .to_rgb8();
+        let img = image::open(&path).expect("open test image").to_rgb8();
         let mut engine = FaceEngine::load(FaceModelKind::Sface128).expect("models load");
         let faces = engine.detect(&img).expect("detect");
         assert!(!faces.is_empty(), "no face detected in {path}");

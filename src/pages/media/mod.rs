@@ -3,8 +3,8 @@
 //! 页面只负责画 UI 与产出 `MediaAction`；播放器实例、线程和磁盘 IO 都在
 //! `App` 里，这样切换一级菜单不会打断正在播放的媒体。
 
-pub mod music;
 pub mod library;
+pub mod music;
 pub mod video;
 
 use crate::config::MediaCfg;
@@ -209,9 +209,9 @@ pub fn player(ctx: &mut MediaCtx, ui: &mut egui::Ui) {
                 };
                 ui.label(
                     RichText::new(display_title)
-                    .size(13.0)
-                    .strong()
-                    .color(theme::text()),
+                        .size(13.0)
+                        .strong()
+                        .color(theme::text()),
                 );
                 if ctx.kind == Kind::Audio {
                     ui.label(

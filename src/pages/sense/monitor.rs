@@ -103,9 +103,7 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 label: if cam_live {
                     format!(
                         "CAM · {}×{} · {:.1} FPS",
-                        ctx.view.preview_size.0,
-                        ctx.view.preview_size.1,
-                        ctx.view.fps
+                        ctx.view.preview_size.0, ctx.view.preview_size.1, ctx.view.fps
                     )
                 } else {
                     "等待摄像头画面".into()
@@ -123,8 +121,11 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 texture: ctx.view.preview_tex.clone(),
                 bbox: ctx.view.preview_bbox,
                 face_count: ctx.view.face_count,
-                overlay: ctx.view.enrolling.as_ref().map(|enroll| {
-                    ui_kit::CamOverlay {
+                overlay: ctx
+                    .view
+                    .enrolling
+                    .as_ref()
+                    .map(|enroll| ui_kit::CamOverlay {
                         title: format!(
                             "录入第 {}/{} 步 · {}",
                             (enroll.samples + 1).min(enroll.needed.max(1)),
@@ -133,8 +134,7 @@ fn camera_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                         ),
                         detail: enroll.hint.clone(),
                         progress: Some((enroll.samples, enroll.needed)),
-                    }
-                }),
+                    }),
             },
         );
         ui.add_space(8.0);
@@ -231,13 +231,10 @@ fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
         return lines;
     }
     if !ctx.cfg.enable {
-        return vec![
-            "智能感知已关闭；摄像头与自动锁屏都不会运行。".to_string(),
-        ];
+        return vec!["智能感知已关闭；摄像头与自动锁屏都不会运行。".to_string()];
     }
-    let mut lines = vec![
-        "没有可用摄像头时不进行智能感知，也不会改用键鼠空闲检测锁屏。".to_string(),
-    ];
+    let mut lines =
+        vec!["没有可用摄像头时不进行智能感知，也不会改用键鼠空闲检测锁屏。".to_string()];
     if let Some(err) = &ctx.view.camera_error {
         lines.push(format!("采集失败：{err}"));
     } else if !ctx.view.camera_status.is_empty() {
@@ -249,9 +246,7 @@ fn camera_status_lines(ctx: &SenseCtx) -> Vec<String> {
 // ---- 在场时间线 -------------------------------------------------------------
 
 fn timeline_notes(ctx: &SenseCtx) -> Vec<String> {
-    let mut notes = vec![
-        "时间线展示本次连续识别状态；今日锁定与离开次数会持久化。".to_string(),
-    ];
+    let mut notes = vec!["时间线展示本次连续识别状态；今日锁定与离开次数会持久化。".to_string()];
     if !ctx.view.camera_live {
         notes.push("没有摄像头时感知暂停；时间线只保留此前的人脸在场记录。".to_string());
     }
@@ -469,10 +464,7 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                 ui.label(
                     RichText::new(if ctx.cfg.enable {
                         if ctx.view.camera_live {
-                            format!(
-                                "每 {} 分钟验证一次",
-                                ctx.cfg.verify_interval_secs / 60
-                            )
+                            format!("每 {} 分钟验证一次", ctx.cfg.verify_interval_secs / 60)
                         } else if ctx.view.camera_error.is_some() {
                             "无摄像头 · 感知暂停".to_string()
                         } else {
@@ -529,8 +521,7 @@ fn status_card(ctx: &mut SenseCtx, ui: &mut Ui) {
                     "智能感知总开关已关闭 · 摄像头与所有后台任务均已停止".to_string()
                 } else if !ctx.view.camera_live {
                     if ctx.view.camera_error.is_some() {
-                        "未检测到可用摄像头 · 智能感知暂停（不会改用键鼠空闲锁屏）"
-                            .to_string()
+                        "未检测到可用摄像头 · 智能感知暂停（不会改用键鼠空闲锁屏）".to_string()
                     } else {
                         "摄像头正在连接或等待首帧；出帧前不进行离开判定".to_string()
                     }

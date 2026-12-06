@@ -191,8 +191,7 @@ impl CameraWorker {
         let (msg_tx, msg_rx) = mpsc::channel();
         let running = Arc::new(AtomicBool::new(true));
         let threshold_sface_bits = Arc::new(AtomicU32::new(cfg.threshold.to_bits()));
-        let threshold_arcface_bits =
-            Arc::new(AtomicU32::new(cfg.threshold_arcface.to_bits()));
+        let threshold_arcface_bits = Arc::new(AtomicU32::new(cfg.threshold_arcface.to_bits()));
         let verify_pending = Arc::new(AtomicBool::new(false));
         let run = running.clone();
         let threshold_sface = threshold_sface_bits.clone();
@@ -250,14 +249,10 @@ impl CameraWorker {
     }
 
     pub fn set_thresholds(&self, sface: f32, arcface: f32) {
-        self.threshold_sface_bits.store(
-            sface.clamp(0.0, 1.0).to_bits(),
-            Ordering::Relaxed,
-        );
-        self.threshold_arcface_bits.store(
-            arcface.clamp(0.0, 1.0).to_bits(),
-            Ordering::Relaxed,
-        );
+        self.threshold_sface_bits
+            .store(sface.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.threshold_arcface_bits
+            .store(arcface.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
     /// 请求在下一次分析帧执行一次身份验证。摄像头线程会把请求合并为一次。
@@ -660,15 +655,13 @@ fn scan_identity(
             if candidate.similarity >= threshold {
                 // 两个模型分数分布不同，用超出各自阈值的余量比较，避免把
                 // ArcFace 的较低绝对值误判为不如 SFace。
-                let confidence =
-                    (candidate.similarity - threshold) / (1.0 - threshold).max(0.01);
+                let confidence = (candidate.similarity - threshold) / (1.0 - threshold).max(0.01);
                 if best_known
                     .as_ref()
                     .map(|(_, _, _, best)| confidence > *best)
                     .unwrap_or(true)
                 {
-                    best_known =
-                        Some((candidate.name, model, candidate.similarity, confidence));
+                    best_known = Some((candidate.name, model, candidate.similarity, confidence));
                 }
             } else {
                 best_unknown = best_unknown.max(candidate.similarity);
@@ -784,11 +777,10 @@ fn verification_detection(
     if !summary.stable_known && summary.unknown == 0 {
         return None;
     }
-    let unlockable = summary.known > 0
-        && summary.stable_known
-        && summary.best_known_px >= UNLOCK_MIN_FACE_PX;
-    let verified = summary.unknown > 0
-        || (summary.known > 0 && summary.best_known_px >= UNLOCK_MIN_FACE_PX);
+    let unlockable =
+        summary.known > 0 && summary.stable_known && summary.best_known_px >= UNLOCK_MIN_FACE_PX;
+    let verified =
+        summary.unknown > 0 || (summary.known > 0 && summary.best_known_px >= UNLOCK_MIN_FACE_PX);
     let name = if unlockable {
         summary.name.clone()
     } else if summary.known > 0 {
@@ -903,16 +895,18 @@ fn worker_loop(
                             let _ = tx.send(CamMsg::ModelMissing(e));
                             let _ = tx.send(CamMsg::EnrollFailed {
                                 name,
-                                error: "128 维与 512 维模型尚未全部就绪，请等待自动下载完成或手动下载"
-                                    .to_string(),
+                                error:
+                                    "128 维与 512 维模型尚未全部就绪，请等待自动下载完成或手动下载"
+                                        .to_string(),
                             });
                             continue;
                         }
                         if engine.ready_models().len() < FaceModelKind::ALL.len() {
                             let _ = tx.send(CamMsg::EnrollFailed {
                                 name,
-                                error: "128 维与 512 维模型尚未全部就绪，请等待自动下载完成或手动下载"
-                                    .to_string(),
+                                error:
+                                    "128 维与 512 维模型尚未全部就绪，请等待自动下载完成或手动下载"
+                                        .to_string(),
                             });
                             continue;
                         }
@@ -971,9 +965,8 @@ fn worker_loop(
             let e = enroll.take().unwrap();
             let _ = tx.send(CamMsg::EnrollFailed {
                 name: e.name,
-                error:
-                    "录入超时：请按提示依次完成正面、左右侧脸、抬头和低头，并保证画面中只有一人"
-                        .to_string(),
+                error: "录入超时：请按提示依次完成正面、左右侧脸、抬头和低头，并保证画面中只有一人"
+                    .to_string(),
             });
         }
 
@@ -1024,12 +1017,7 @@ fn worker_loop(
         let mut enrolled_now = None;
         let store_empty = gallery
             .read()
-            .map(|g| {
-                engine
-                    .ready_models()
-                    .iter()
-                    .all(|kind| !g.has_model(*kind))
-            })
+            .map(|g| engine.ready_models().iter().all(|kind| !g.has_model(*kind)))
             .unwrap_or(true);
 
         // 录入：每个姿态只采一帧，这一帧同时生成 128 / 512 两套特征。
@@ -1073,9 +1061,7 @@ fn worker_loop(
                                 sample
                                     .iter()
                                     .find(|(sample_model, _)| sample_model == model)
-                                    .map(|(_, previous)| {
-                                        face::cosine(previous, embedding) > 0.999
-                                    })
+                                    .map(|(_, previous)| face::cosine(previous, embedding) > 0.999)
                                     .unwrap_or(false)
                             })
                         }) {
@@ -1323,8 +1309,13 @@ fn worker_loop(
                             }
                             last_scan = Some(summary);
                         } else {
-                            detection =
-                                Some(presence_detection(faces.len(), None, false, f.bbox, f.score));
+                            detection = Some(presence_detection(
+                                faces.len(),
+                                None,
+                                false,
+                                f.bbox,
+                                f.score,
+                            ));
                         }
                         next_identity_scan = now + identity_scan_interval(model);
                     } else {
@@ -1447,7 +1438,13 @@ mod tests {
 
     #[test]
     fn pending_unknown_face_does_not_report_intruder() {
-        let d = presence_detection(2, Some(&scan(1, 1, 120.0)), false, (0.0, 0.0, 1.0, 1.0), 0.9);
+        let d = presence_detection(
+            2,
+            Some(&scan(1, 1, 120.0)),
+            false,
+            (0.0, 0.0, 1.0, 1.0),
+            0.9,
+        );
         assert!(!d.intruder);
         assert!(d.authorized);
         assert_eq!(d.unknown_faces, 1);
@@ -1520,9 +1517,7 @@ mod tests {
         }
         // SFace 的 0.45 阈值未通过，ArcFace 的 0.36 阈值通过；不能用同一个阈值
         // 把 ArcFace 的有效命中误判成陌生人。
-        let summary = fusion
-            .summary_for(0.45, 0.36)
-            .expect("ArcFace candidate");
+        let summary = fusion.summary_for(0.45, 0.36).expect("ArcFace candidate");
         assert!(summary.stable_known);
         assert_eq!(summary.name, "本人");
         assert!((summary.similarity - 0.40).abs() < 1e-6);
@@ -1686,16 +1681,22 @@ mod tests {
     #[ignore = "requires a physical webcam"]
     fn camera_live_frame_smoke() {
         let gallery = Arc::new(RwLock::new(FaceStore::default()));
-        let worker = CameraWorker::start(&SenseCfg::default(), gallery)
-            .expect("camera thread should start");
+        let worker =
+            CameraWorker::start(&SenseCfg::default(), gallery).expect("camera thread should start");
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            assert!(Instant::now() < deadline, "timed out waiting for camera frame");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for camera frame"
+            );
             match worker.poll() {
                 Some(CamMsg::Frame(frame)) => {
                     assert!(frame.width >= 320);
                     assert!(frame.height >= 240);
-                    assert_eq!(frame.rgb.len(), frame.width as usize * frame.height as usize * 3);
+                    assert_eq!(
+                        frame.rgb.len(),
+                        frame.width as usize * frame.height as usize * 3
+                    );
                     break;
                 }
                 Some(CamMsg::Failed(error)) => panic!("camera failed: {error}"),

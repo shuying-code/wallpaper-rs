@@ -6,9 +6,9 @@
 //! 官方离线模型包。两套模型分别缓存、互不覆盖，同时参与识别；一次录入会在
 //! 同一帧上生成两套特征，因此不需要换模型后重新录入。
 
+use crate::mirrors::GITHUB_PROXIES;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use crate::mirrors::GITHUB_PROXIES;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,12 +68,8 @@ impl FaceModelKind {
 
     pub fn sha256(self) -> &'static str {
         match self {
-            Self::Sface128 => {
-                "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
-            }
-            Self::ArcFace512 => {
-                "f3a6bc281e72f88862f5748b53be3d76b3b48f8f1ab1f4a537941bdc4e1b01da"
-            }
+            Self::Sface128 => "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+            Self::ArcFace512 => "f3a6bc281e72f88862f5748b53be3d76b3b48f8f1ab1f4a537941bdc4e1b01da",
         }
     }
 
@@ -543,8 +539,7 @@ fn download_one(
         done += read as u64;
         progress(done, total);
         let elapsed = started.elapsed();
-        if elapsed >= Duration::from_secs(10)
-            && done as f64 / elapsed.as_secs_f64() < 80.0 * 1024.0
+        if elapsed >= Duration::from_secs(10) && done as f64 / elapsed.as_secs_f64() < 80.0 * 1024.0
         {
             let _ = std::fs::remove_file(&part);
             return Err("持续速度低于 80 KB/s，已切换下一渠道".to_string());
@@ -626,7 +621,9 @@ mod tests {
         let urls = builtin_urls(kind);
         assert!(urls.iter().any(|url| url.contains("hf-mirror.com")));
         assert!(urls.iter().any(|url| url.contains("huggingface.co")));
-        assert!(urls.iter().any(|url| url.contains("arcfaceresnet100-8.onnx")));
+        assert!(urls
+            .iter()
+            .any(|url| url.contains("arcfaceresnet100-8.onnx")));
     }
 
     #[test]

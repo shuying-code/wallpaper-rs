@@ -144,7 +144,7 @@ pub fn ui(ctx: &mut HwCtx, ui: &mut egui::Ui) {
     ui.label(
         RichText::new(
             "鼠标控制使用 EM915 私有 HID 协议（UsagePage FF00）；只实现本机实测确认的命令。\
-             宏 / 压枪管理 / 恢复出厂暂未接入，相关操作请在官方驱动中完成。",
+             宏 / 压枪管理 / 刷机尚未接入；恢复出厂设置在「配置 → 设备信息与维护」中提供。",
         )
         .size(9.5)
         .color(theme::faint()),
@@ -1270,11 +1270,64 @@ fn profile_tab(ctx: &mut HwCtx, ui: &mut egui::Ui) {
         );
         ui_kit::kv_row(ui, "接口", "UsagePage FF00 / MI_02", theme::subtext());
         ui.add_space(8.0);
+        ui_kit::card_title(ui, "恢复出厂设置");
+        ui.label(
+            RichText::new(
+                "与官方驱动同款：写入出厂默认回报率 / X-Y / DPI / 颜色 / 灯效 / 按键矩阵，\
+                 并把 Windows 指针、双击与滚轮恢复默认值。",
+            )
+            .size(9.5)
+            .color(theme::faint()),
+        );
+        ui.add_space(8.0);
+        let confirm_id = egui::Id::new("hardware.mouse.factory_reset_confirm");
+        let confirmed = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+        let mut next_confirmed = confirmed;
+        let mut do_reset = false;
+        ui.horizontal(|ui| {
+            let can = ready && !ctx.mouse_applying;
+            if confirmed {
+                if ui
+                    .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "确认恢复出厂", true))
+                    .inner
+                    .clicked()
+                {
+                    do_reset = true;
+                    next_confirmed = false;
+                }
+                if ui_kit::ghost_button(ui, "取消").clicked() {
+                    next_confirmed = false;
+                }
+                ui.label(
+                    RichText::new("鼠标当前配置会被出厂默认值覆盖，再次点击确认。")
+                        .size(9.5)
+                        .color(theme::amber()),
+                );
+            } else if ui
+                .add_enabled_ui(can, |ui| ui_kit::primary_button(ui, "恢复出厂设置", true))
+                .inner
+                .clicked()
+            {
+                next_confirmed = true;
+            }
+            if ctx.mouse_applying {
+                ui.spinner();
+                ui.label(RichText::new("正在写入…").size(10.0).color(theme::amber()));
+            }
+            if !ready {
+                ui.label(RichText::new("鼠标未连接").size(10.0).color(theme::faint()));
+            }
+        });
+        if do_reset {
+            ctx.actions.push(PageAction::ResetMouseFactory);
+        }
+        ui.data_mut(|d| d.insert_temp(confirm_id, next_confirmed));
+        ui.add_space(6.0);
         ui_kit::notice_card(
             ui,
             theme::amber(),
-            "固件升级 / 恢复出厂请在官方驱动中操作",
-            "本程序不调用复位、刷机或工厂重置命令，避免把鼠标置于无法恢复的状态。",
+            "固件升级请在官方驱动中操作",
+            "本程序不调用刷机与固件复位命令，避免把鼠标置于无法恢复的状态。",
             None,
         );
     });
