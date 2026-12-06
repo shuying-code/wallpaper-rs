@@ -1941,20 +1941,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 
 /// 用系统默认浏览器打开官方乐库。
 pub fn open_external(url: &str) {
-    #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-    }
+    let _ = crate::url_open::open(url);
 }
 
 #[cfg(test)]

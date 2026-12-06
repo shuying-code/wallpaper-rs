@@ -9,7 +9,7 @@ and **live wallpaper** (video). It opens on the **Online library** by default;
 
 <p>
   <img alt="build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/build.yml/badge.svg">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.75%2B-orange">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2f6fed">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
   <img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?color=blue">
@@ -38,6 +38,8 @@ Get the latest build from the [latest Release](https://github.com/shuying-code/w
 | Linux / Ubuntu (x64) | [.tar.gz](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.tar.gz) | [.deb](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.deb) · [.AppImage](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.AppImage) |
 | Android | — | [.apk](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-android-universal.apk) |
 | All versions |  | [Releases page](https://github.com/shuying-code/wallpaper-rs/releases/latest) |
+
+> **Windows compatibility:** the Windows build is x64 and requires **Windows 10 or later** (Windows 10 1803+ recommended). Current Rust toolchains no longer support Windows 7 / 8 / 8.1; automatic mpv extraction also relies on the `tar.exe` bundled with Windows 10 1803+. On older builds, install mpv manually and set `WALLPAPER_MPV`. GPUs without DirectX 12 automatically fall back to CPU face inference; presence sensing is off by default, and basic wallpaper, slideshow and local video playback do not require a discrete GPU.
 
 > Windows also ships a **single-file exe** (`wallpaper-rs-windows-x64.exe`) that **does not bundle mpv, WebView2 Runtime, ONNX Runtime, DirectML, or the VC++ runtime**. On first use of live wallpaper / lock screen the app **checks for a local mpv**, and if missing it **speed-tests several mirrors and downloads the fastest** portable mpv to `%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<version>`; an app-managed cache is checked in the background and switched atomically after a successful update. Face GPU acceleration reuses an existing `onnxruntime.dll` (next to the exe, in the app cache, or via `ORT_DYLIB_PATH`) when available; otherwise the app downloads ONNX Runtime + DirectML from the Release through multiple GitHub accelerators into `%LOCALAPPDATA%\wallpaper-rs\runtimes\onnxruntime-directml\1.22.0-dml1.15.4`, removes older versions, and falls back to CPU if that fails. mpv is a third-party GPL component. The VC++ runtime should come from Windows or another installed application; the portable ZIP and installer additionally carry `vcruntime140*.dll`, and the optional GPU runtime pack carries the MSVC runtime required by ONNX Runtime. See `THIRD-PARTY-NOTICES.md`.
 
@@ -73,10 +75,9 @@ You can also click the download links in the in-app **About** page.
 - **Keyboard shortcuts**: `←` previous, `→` next.
 - **Crash watchdog + auto-report**: a built-in monitor thread watches for hangs / crashes /
   functional errors (**network errors excluded**), writes a local log to
-  `%APPDATA%\wallpaper-rs\logs\report.log`, and auto-reports to GitHub Issues — the reporting
-  **token is built in** (obfuscated, not user-editable), so issues are created silently with zero
-  setup; override with the `WALLPAPER_REPORT_TOKEN` env var if needed. Toggleable, plus a manual
-  "report now" button.
+  `%APPDATA%\wallpaper-rs\logs\report.log`, and opens a **pre-filled GitHub Issues page** for the
+  user to submit. **No token or credential is built in by default**; silent submission happens only
+  when `WALLPAPER_REPORT_TOKEN` is explicitly provided. Toggleable, plus a manual "report now" button.
 - **Single binary, pure Rust**: no WebView or runtime; embedded CJK font, no missing-glyph boxes.
 
 ## Screens

@@ -13,12 +13,19 @@ fn blurred_path() -> PathBuf {
 
 /// 生成模糊图（缩到 1/N 再插值放大，等价于大半径方框模糊）。
 pub fn make_blurred(src: &Path, out: &Path, factor: u32) -> Result<(), String> {
-    let img = image::open(src).map_err(|e| format!("读取壁纸失败：{e}"))?;
+    let img = crate::thumbs::decode_image(src).map_err(|e| format!("读取壁纸失败：{e}"))?;
     let rgba: RgbaImage = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
+    let (iw, ih) = rgba.dimensions();
+    let (w, h) = blur_output_size(iw, ih);
     if w < 4 || h < 4 {
         return Err("壁纸尺寸过小，跳过虚化".to_string());
     }
+    let rgba = if (w, h) == (iw, ih) {
+        rgba
+    } else {
+        imageops::resize(&rgba, w, h, imageops::FilterType::Triangle)
+    };
+    let (w, h) = rgba.dimensions();
     let f = factor.clamp(2, 64);
     let (sw, sh) = ((w / f).max(1), (h / f).max(1));
     let small = imageops::resize(&rgba, sw, sh, imageops::FilterType::Triangle);
@@ -30,6 +37,21 @@ pub fn make_blurred(src: &Path, out: &Path, factor: u32) -> Result<(), String> {
     }
     big.save(out).map_err(|e| format!("写入模糊图失败：{e}"))?;
     Ok(())
+}
+
+/// 模糊图本身会被大幅降采样，输出无需维持 8K 原尺寸；限制到 2560 像素
+/// 可显著降低老机器的内存峰值与写盘/再次设为壁纸的开销。
+fn blur_output_size(w: u32, h: u32) -> (u32, u32) {
+    const MAX_SIDE: u32 = 2560;
+    let longest = w.max(h);
+    if longest <= MAX_SIDE {
+        return (w.max(1), h.max(1));
+    }
+    let scale = MAX_SIDE as f64 / longest as f64;
+    (
+        ((w as f64 * scale).round() as u32).max(1),
+        ((h as f64 * scale).round() as u32).max(1),
+    )
 }
 
 /// 后台虚化：生成 + 设为壁纸。返回 `Ok(原壁纸路径)`，用于还原。
@@ -100,5 +122,12 @@ mod tests {
         };
         assert!(contrast(&b) < contrast(&a), "模糊后对比度必须下降");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_blur_output_is_downscaled() {
+        assert_eq!(blur_output_size(64, 64), (64, 64));
+        assert_eq!(blur_output_size(7680, 4320), (2560, 1440));
+        assert_eq!(blur_output_size(4320, 7680), (1440, 2560));
     }
 }

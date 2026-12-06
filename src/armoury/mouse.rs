@@ -252,6 +252,7 @@ pub fn report_rate_label(rate: u8) -> &'static str {
 
 pub fn lighting_mode_label(effect: u8) -> &'static str {
     match effect {
+        0 => "关闭",
         1 => "常亮",
         2 => "呼吸",
         3 => "霓虹",
@@ -260,12 +261,59 @@ pub fn lighting_mode_label(effect: u8) -> &'static str {
     }
 }
 
-/// 官方 UI 五档滑杆到 `option1` 的映射。
+/// 官方 UI 五档滑杆到 `0x0D` 三元组的完整映射。
 ///
-/// `LightControl.qml` 把滑杆下标 0..4 原样传给 `hid_0DH_SetRGBLedEffect`，
-/// 固件再按当前灯效解释为亮度 / 呼吸周期 / 霓虹速度；这里不做二次换算。
-pub fn lighting_option(_effect: u8, slider: u8) -> u8 {
-    slider.min(4)
+/// 不能只按 `LightControl.qml` 的滑杆下标直发：官方 `main.qml` 的
+/// `onSetLED` 还会做一次换算。尤其是常亮 0%，会先变成 `0xFF`，再下发
+/// `0x0D [0, 0, 0]` 关闭灯光，而不是 `[1, 0, 2]`。
+///
+/// - 常亮：0% → 关闭；25 / 50 / 75 / 100% → option1 = 2 / 4 / 6 / 10；
+/// - 呼吸：4 / 5 / 6 / 7 / 8 秒 → option1 = 5 / 4 / 3 / 2 / 1；
+/// - 霓虹 / 指动：3 / 6 / 9 / 12 / 15 秒 → option1 = 6 / 12 / 18 / 24 / 30。
+pub fn lighting_packet(effect: u8, slider: u8) -> (u8, u8, u8) {
+    let slider = slider.min(4);
+    match effect {
+        1 => match slider {
+            0 => (0, 0, 0),
+            1 => (1, 2, 2),
+            2 => (1, 4, 2),
+            3 => (1, 6, 2),
+            _ => (1, 10, 2),
+        },
+        2 => (2, 5 - slider, 2),
+        3 | 4 => (effect, 6 * (slider + 1), 2),
+        _ => (0, 0, 0),
+    }
+}
+
+/// 把设备 `0x8D` 的原始读数还原为 UI 的模式与滑杆档位。
+pub fn lighting_ui_state(effect: u8, option1: u8) -> (u8, u8) {
+    match effect {
+        0 => (1, 0),
+        1 => {
+            let slider = match option1 {
+                0 | 0xFF => 0,
+                1 | 2 => 1,
+                3 | 4 => 2,
+                5 | 6 => 3,
+                _ => 4,
+            };
+            (1, slider)
+        }
+        2 => (2, 5u8.saturating_sub(option1).min(4)),
+        3 | 4 => (effect, ((option1 / 6).saturating_sub(1)).min(4)),
+        _ => (1, 4),
+    }
+}
+
+/// 五档滑杆当前档位的显示文案。
+pub fn lighting_slider_text(effect: u8, slider: u8) -> String {
+    let slider = slider.min(4);
+    match effect {
+        2 => format!("{} 秒", 4 + slider),
+        3 | 4 => format!("{} 秒", 3 + 3 * slider),
+        _ => format!("{}%", slider * 25),
+    }
 }
 
 /// 官方「按键分配」菜单可直接选择的动作，按菜单分组。
@@ -1337,13 +1385,18 @@ mod win {
     pub(super) fn apply_lighting(cfg: &ArmouryCfg) -> Result<String, String> {
         with_device(|dev| {
             let effect = cfg.mouse.lighting_mode.clamp(1, 4);
-            let option1 = lighting_option(effect, cfg.mouse.lighting_slider);
-            dev.set_feature(CMD_SET_LIGHTING, &[effect, option1, 0x02])?;
-            Ok(format!(
-                "鼠标灯效已下发：{} · 档位 {}",
-                lighting_mode_label(effect),
-                cfg.mouse.lighting_slider.min(4) + 1
-            ))
+            let slider = cfg.mouse.lighting_slider.min(4);
+            let (effect, option1, option2) = lighting_packet(effect, slider);
+            dev.set_feature(CMD_SET_LIGHTING, &[effect, option1, option2])?;
+            if effect == 0 {
+                Ok("鼠标灯光已关闭（亮度 0%）".to_string())
+            } else {
+                Ok(format!(
+                    "鼠标灯效已下发：{} · {}",
+                    lighting_mode_label(effect),
+                    lighting_slider_text(effect, slider)
+                ))
+            }
         })
     }
 
@@ -1506,13 +1559,32 @@ mod tests {
     }
 
     #[test]
-    fn lighting_option_passes_official_slider_index() {
-        // 官方 LightControl.qml 直接下发滑杆下标 0..4。
-        assert_eq!(lighting_option(1, 0), 0);
-        assert_eq!(lighting_option(1, 4), 4);
-        assert_eq!(lighting_option(2, 4), 4);
-        assert_eq!(lighting_option(3, 0), 0);
-        assert_eq!(lighting_option(4, 4), 4);
+    fn lighting_packet_matches_official_main_qml() {
+        // 常亮：0% 关闭，其余 25/50/75/100% -> 2/4/6/10。
+        assert_eq!(lighting_packet(1, 0), (0, 0, 0));
+        assert_eq!(lighting_packet(1, 1), (1, 2, 2));
+        assert_eq!(lighting_packet(1, 2), (1, 4, 2));
+        assert_eq!(lighting_packet(1, 3), (1, 6, 2));
+        assert_eq!(lighting_packet(1, 4), (1, 10, 2));
+        // 呼吸：4..8 秒 -> 5..1。
+        assert_eq!(lighting_packet(2, 0), (2, 5, 2));
+        assert_eq!(lighting_packet(2, 4), (2, 1, 2));
+        // 霓虹 / 指动：3..15 秒 -> 6..30。
+        assert_eq!(lighting_packet(3, 0), (3, 6, 2));
+        assert_eq!(lighting_packet(3, 4), (3, 30, 2));
+        assert_eq!(lighting_packet(4, 2), (4, 18, 2));
+    }
+
+    #[test]
+    fn lighting_ui_state_decodes_official_values() {
+        assert_eq!(lighting_ui_state(0, 0), (1, 0));
+        assert_eq!(lighting_ui_state(1, 0xFF), (1, 0));
+        assert_eq!(lighting_ui_state(1, 2), (1, 1));
+        assert_eq!(lighting_ui_state(1, 10), (1, 4));
+        assert_eq!(lighting_ui_state(2, 5), (2, 0));
+        assert_eq!(lighting_ui_state(2, 1), (2, 4));
+        assert_eq!(lighting_ui_state(3, 30), (3, 4));
+        assert_eq!(lighting_ui_state(4, 6), (4, 0));
     }
 
     #[test]

@@ -10,17 +10,27 @@
 
 use crate::thumbs::{self, Thumb};
 use std::collections::{HashSet, VecDeque};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
+use url::{Host, Url};
 
 pub const SRC_BING: usize = 0;
 pub const SRC_NETBIAN: usize = 1;
 pub const SRC_MOEWALLS: usize = 2;
 pub const SRC_MOTIONBGS: usize = 3;
+
+/// 单个网络下载的硬上限：阻止错误页面 / 恶意响应把磁盘写满。
+/// 512 MiB 足够容纳 4K 动态壁纸 MP4，又远小于老机器的可用磁盘。
+const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+/// 单页 HTML 上限，避免站点异常或恶意响应把整个页面读进内存。
+const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_REMOTE_URL_LEN: usize = 8192;
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 一个分类（或站点栏目）导航项；`path` 为空表示「全部/最新」。
 pub struct Category {
@@ -191,6 +201,7 @@ pub fn agent() -> ureq::Agent {
 
 /// GET 文本（带 Referer 与浏览器式请求头），失败自动重试 3 次（线性退避）。
 pub fn get_text(url: &str, referer: &str) -> Result<String, String> {
+    validate_remote_url(url)?;
     let mut last = String::new();
     for attempt in 0..3u64 {
         match agent()
@@ -201,7 +212,19 @@ pub fn get_text(url: &str, referer: &str) -> Result<String, String> {
             .call()
         {
             Ok(resp) => {
-                return resp.into_string().map_err(|e| format!("读取响应失败：{e}"));
+                let mut text = String::new();
+                let read = resp
+                    .into_reader()
+                    .take(MAX_PAGE_BYTES as u64 + 1)
+                    .read_to_string(&mut text)
+                    .map_err(|e| format!("读取响应失败：{e}"))?;
+                if read > MAX_PAGE_BYTES {
+                    return Err(format!(
+                        "页面超过 {} MiB 上限，已拒绝",
+                        MAX_PAGE_BYTES / 1024 / 1024
+                    ));
+                }
+                return Ok(text);
             }
             Err(e) => last = format!("请求失败：{e}"),
         }
@@ -212,7 +235,11 @@ pub fn get_text(url: &str, referer: &str) -> Result<String, String> {
 }
 
 /// 下载任意地址到 `dest`。
+///
+/// 边读边写临时文件，完成后原子替换目标；这样既不会把整段视频读进内存，
+/// 也不会在中断时留下看似完整、实际损坏的半截缓存。
 pub fn download_to(url: &str, dest: &Path, referer: &str) -> Result<(), String> {
+    validate_remote_url(url)?;
     let resp = agent()
         .get(url)
         .set("Referer", referer)
@@ -220,19 +247,122 @@ pub fn download_to(url: &str, dest: &Path, referer: &str) -> Result<(), String> 
         .set("Accept-Language", ACCEPT_LANG)
         .call()
         .map_err(|e| format!("下载失败：{e}"))?;
-    let mut reader = resp.into_reader();
-    let mut buf = Vec::new();
-    reader
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("下载中断：{e}"))?;
-    if buf.len() < 1024 {
-        return Err("下载内容过小，可能被拦截".to_string());
+    if let Some(length) = resp
+        .header("Content-Length")
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        if length > MAX_DOWNLOAD_BYTES {
+            return Err(format!(
+                "文件大小 {} MiB 超过上限 {} MiB，已拒绝",
+                length / 1024 / 1024,
+                MAX_DOWNLOAD_BYTES / 1024 / 1024
+            ));
+        }
     }
     if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).ok();
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建缓存目录失败：{e}"))?;
     }
-    std::fs::write(dest, &buf).map_err(|e| format!("写入缓存失败：{e}"))?;
+    let part = temporary_part_path(dest);
+    let result = (|| -> Result<(), String> {
+        let mut reader = resp.into_reader();
+        let mut file =
+            std::fs::File::create(&part).map_err(|e| format!("创建缓存临时文件失败：{e}"))?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut total: u64 = 0;
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("下载中断：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > MAX_DOWNLOAD_BYTES {
+                return Err(format!(
+                    "下载超过 {} MiB 上限，已中止",
+                    MAX_DOWNLOAD_BYTES / 1024 / 1024
+                ));
+            }
+            file.write_all(&buf[..n])
+                .map_err(|e| format!("写入缓存失败：{e}"))?;
+        }
+        file.flush()
+            .map_err(|e| format!("刷新缓存失败：{e}"))?;
+        if total < 1024 {
+            return Err("下载内容过小，可能被拦截".to_string());
+        }
+        drop(file);
+        commit_part(&part, dest)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
+}
+
+/// 把同目录临时文件替换为目标；Windows 上目标存在时先删除再改名。
+fn commit_part(part: &Path, dest: &Path) -> Result<(), String> {
+    if std::fs::rename(part, dest).is_ok() {
+        return Ok(());
+    }
+    if dest.exists() {
+        std::fs::remove_file(dest).map_err(|e| format!("替换旧缓存失败：{e}"))?;
+    }
+    std::fs::rename(part, dest).map_err(|e| format!("保存缓存失败：{e}"))
+}
+
+fn temporary_part_path(dest: &Path) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download".to_string());
+    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
+    dir.join(format!(".{name}.{}.{seq}.part", std::process::id()))
+}
+
+fn validate_remote_url(raw: &str) -> Result<(), String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > MAX_REMOTE_URL_LEN || raw.chars().any(char::is_control) {
+        return Err("下载地址为空、过长或包含控制字符".to_string());
+    }
+    let url = Url::parse(raw).map_err(|e| format!("下载地址无效：{e}"))?;
+    if url.scheme() != "https" {
+        return Err("只允许 HTTPS 下载地址".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("下载地址包含用户凭据，已拒绝".to_string());
+    }
+    let host = url
+        .host()
+        .ok_or_else(|| "下载地址缺少主机名".to_string())?;
+    if host_is_local(&host) {
+        return Err("下载地址指向本机或内网，已拒绝".to_string());
+    }
     Ok(())
+}
+
+fn host_is_local(host: &Host<&str>) -> bool {
+    match host {
+        Host::Domain(name) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Host::Ipv4(ip) => {
+            ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+        }
+        Host::Ipv6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+        }
+    }
 }
 
 /// 提取 URL 的扩展名（小写，缺省 `jpg`）。
@@ -240,7 +370,11 @@ pub fn ext_of(url: &str) -> String {
     let last = url.rsplit('/').next().unwrap_or("jpg");
     let name = last.split(['?', '&', '#']).next().unwrap_or("jpg");
     let ext = name.rsplit('.').next().unwrap_or("jpg");
-    let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let ext: String = ext
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
     if ext.is_empty() || !name.contains('.') {
         "jpg".to_string()
     } else {
@@ -690,6 +824,22 @@ mod tests {
         assert_eq!(ext_of("https://a/b/c.3840x2160.jpg?x=1&y=2"), "jpg");
         assert_eq!(ext_of("https://a/b/c.mp4"), "mp4");
         assert_eq!(ext_of("https://a/b/c"), "jpg");
+        assert_eq!(ext_of("https://a/b/c.superlongextension"), "superlon");
+    }
+
+    #[test]
+    fn remote_urls_must_be_https_and_public() {
+        assert!(super::validate_remote_url("https://pic.netbian.com/uploads/a.jpg").is_ok());
+        for raw in [
+            "http://pic.netbian.com/a.jpg",
+            "https://localhost/a.jpg",
+            "https://127.0.0.1/a.jpg",
+            "https://[::1]/a.jpg",
+            "https://user:pass@example.com/a.jpg",
+            "file:///C:/Windows/win.ini",
+        ] {
+            assert!(super::validate_remote_url(raw).is_err(), "{raw}");
+        }
     }
 
     #[test]

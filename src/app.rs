@@ -18,6 +18,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH}; // 引入依赖
 const CELL_W: f32 = 176.0; // 常量 CELL_W
 const GAP: f32 = 10.0; // 常量 GAP
 const CARD_PAD: f32 = 8.0; // 常量 CARD_PAD
+/// 页面内容底板的最大宽度。宽屏上继续拉宽只会让卡片和背景比例失衡，
+/// 超过这个宽度后改为居中留白。
+const PAGE_MAX_W: f32 = 1280.0;
+/// 页面底板与内部卡片之间的安全间距，避免卡片贴到背景边缘。
+const PAGE_PAD: f32 = 14.0;
 /// Below this content width (or on a phone/tablet) the layout switches to the
 /// compact, touch-friendly single-pane mode with a bottom navigation bar.
 // 平板（834 逻辑像素）也走底部 Dock / 单列布局：桌面双栏在 834 宽会把
@@ -34,6 +39,11 @@ const PAGE_IMAGES: usize = 48; // 常量 PAGE_IMAGES
 /// scroll far out of view are evicted (and re-requested when visible again) so
 /// a 3000-image full-disk scan can't pin ~1.4 GB of textures.
 const TEX_CAP: usize = 180; // 常量 TEX_CAP
+/// 用户手动选择的文件夹最多收录多少条媒体；避免误选 C:\ 或异常目录时
+/// 把内存和后续 UI 数据量推到老机器无法承受的程度。
+const MAX_LIBRARY_IMAGES: usize = 50_000;
+/// 递归目录深度上限：防御符号链接 / 目录联接形成的环，避免栈溢出。
+const MAX_SCAN_DEPTH: usize = 64;
 /// 依赖下载失败后的自动重试间隔。
 const SENSE_DEP_RETRY: Duration = Duration::from_secs(10 * 60);
 
@@ -7765,25 +7775,6 @@ impl App {
                             if resp.on_hover_text("切换浅色 / 深色主题").clicked() {
                                 actions.push(Action::ToggleTheme);
                             }
-                        } else if let Some(p) = self.current_path() {
-                            // 条件分支
-                            let name = p // 变量 name
-                                .file_name() // 语句
-                                .map(|s| s.to_string_lossy().to_string()) // 语句
-                                .unwrap_or_default(); // 语句
-                            egui::Frame::none() // 调用 none
-                                .fill(theme::card()) // 语句
-                                .stroke(Stroke::new(1.0_f32, theme::border())) // 语句
-                                .rounding(Rounding::same(20.0)) // 语句
-                                .inner_margin(egui::Margin::symmetric(12.0, 5.0)) // 语句
-                                .show(ui, |ui| {
-                                    // 语句
-                                    ui.label( // 语句
-                                        RichText::new(format!("🖼  {}", ellipsis(&name, 34))) // 调用 new
-                                            .size(11.5) // 语句
-                                            .color(theme::subtext()), // 语句
-                                    ); // 块结束
-                                }); // 语句
                         } // 块结束
                     }); // 语句
                 }); // 语句
@@ -8380,6 +8371,10 @@ impl App {
                     theme::glow(),
                     16.0,
                 );
+                // 桌面端给整页内容一张统一的底板。滚动区、媒体卡片和设置卡片
+                // 都缩进到这块底板内部，不再直接铺满中央背景。
+                let mut page_ui = page_body(ui, self.compact);
+                let ui = &mut page_ui;
                 if self.compact && self.nav_from_mobile {
                     // 手机端功能页：底部已有留白，让最后一项不被贴边。
                     ui.add_space(4.0);
@@ -10306,17 +10301,17 @@ impl App {
                     ui,
                     compact,
                     "GitHub Token",
-                    "内置（混淆存储、界面不可修改）；如需覆盖可设环境变量 WALLPAPER_REPORT_TOKEN",
+                    "默认不内置令牌；通过环境变量 WALLPAPER_REPORT_TOKEN 配置后才静默提交，否则打开预填页面",
                     |ui| {
-                        // 调用 setting_row
-                        if crate::report::using_builtin() {
-                            // 条件分支
-                            chip(ui, "已内置 · 不可修改", theme::accent_soft(), theme::ok());
-                        // 调用 chip
+                        if crate::report::has_token() {
+                            chip(ui, "已配置", theme::accent_soft(), theme::ok());
                         } else {
-                            // 语句
-                            chip(ui, "外部覆盖中", theme::accent_soft(), theme::accent());
-                            // 调用 chip
+                            chip(
+                                ui,
+                                "未配置 · 使用网页提交",
+                                theme::accent_soft(),
+                                theme::subtext(),
+                            );
                         } // 块结束
                     },
                 ); // 语句
@@ -10833,11 +10828,23 @@ impl App {
                 let mut remove = None;
                 for (i, d) in dirs.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(d.display().to_string())
-                                .size(10.5)
-                                .color(theme::subtext()),
-                        );
+                        let full = d.display().to_string();
+                        let path_w = (ui.available_width() - 64.0).max(48.0);
+                        let resp = ui
+                            .scope(|ui| {
+                                ui.set_max_width(path_w);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(full.as_str())
+                                            .size(10.5)
+                                            .color(theme::subtext()),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                )
+                            })
+                            .inner;
+                        let _ = resp.on_hover_text(&full);
                         if ghost_button(ui, "移除").clicked() {
                             remove = Some(i);
                         }
@@ -12684,6 +12691,52 @@ fn tab_from_index(i: usize) -> Tab {
     } // 块结束
 } // 块结束
 
+/// 中央内容区底板。
+///
+/// 桌面端把页面限制在一条居中的内容带里，并在四周留出安全间距；手机 /
+/// 平板保持原来的全宽布局，避免白白吃掉本就紧张的可视宽度。
+fn page_body(ui: &mut egui::Ui, compact: bool) -> egui::Ui {
+    let outer = ui.available_rect_before_wrap();
+    if compact {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(outer)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_width(outer.width());
+        return child;
+    }
+
+    let width = outer.width().min(PAGE_MAX_W).max(280.0);
+    let surface = egui::Rect::from_min_size(
+        egui::pos2(outer.center().x - width * 0.5, outer.top()),
+        Vec2::new(width, outer.height()),
+    );
+    let m = theme::material(theme::GlassLevel::Soft);
+    let rounding = Rounding::same(22.0);
+    let painter = ui.painter();
+    painter.rect_filled(surface, rounding, m.fill_bottom);
+    painter.rect_stroke(surface, rounding, Stroke::new(1.0_f32, m.stroke));
+    painter.line_segment(
+        [
+            egui::pos2(surface.left() + 24.0, surface.top() + 1.0),
+            egui::pos2(surface.right() - 24.0, surface.top() + 1.0),
+        ],
+        Stroke::new(1.0_f32, m.highlight),
+    );
+    theme::paint_noise(ui, surface, m.noise_alpha);
+
+    let inner = surface.shrink2(Vec2::splat(PAGE_PAD));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    child.set_width(inner.width());
+    child.set_clip_rect(inner);
+    child
+}
+
 fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     // 函数 page_title
     ui.horizontal(|ui| {
@@ -13716,6 +13769,19 @@ fn collect_images(
     out: &mut Vec<PathBuf>,    // 字段 out
     denied: &mut Vec<PathBuf>, // 字段 denied
 ) {
+    collect_images_inner(dir, recursive, out, denied, 0);
+}
+
+fn collect_images_inner(
+    dir: &Path,
+    recursive: bool,
+    out: &mut Vec<PathBuf>,
+    denied: &mut Vec<PathBuf>,
+    depth: usize,
+) {
+    if out.len() >= MAX_LIBRARY_IMAGES || depth > MAX_SCAN_DEPTH {
+        return;
+    }
     // 语句
     let rd = match std::fs::read_dir(dir) {
         // 变量 rd
@@ -13730,15 +13796,25 @@ fn collect_images(
         } // 块结束
     }; // 块结束
     for e in rd.flatten() {
+        if out.len() >= MAX_LIBRARY_IMAGES {
+            return;
+        }
         // 循环
         let p = e.path(); // 变量 p
-        if p.is_dir() {
+        let Ok(ft) = e.file_type() else {
+            continue;
+        };
+        // 不跟随符号链接 / 目录联接，防止循环目录把扫描卡死。
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
             // 条件分支
             if recursive {
                 // 条件分支
-                collect_images(&p, recursive, out, denied); // 调用 collect_images
+                collect_images_inner(&p, recursive, out, denied, depth + 1);
             } // 块结束
-        } else if is_media(&p) {
+        } else if ft.is_file() && is_media(&p) {
             // 条件分支
             out.push(p); // 语句
         } // 块结束
@@ -13819,24 +13895,7 @@ fn open_path(path: &Path) {
 
 /// Open a URL in the system default browser.
 fn open_url(url: &str) {
-    // 函数 open_url
-    #[cfg(windows)] // 语句
-    {
-        // 语句
-        let _ = std::process::Command::new("cmd") // 变量 _
-            .args(["/C", "start", "", url]) // 语句
-            .spawn(); // 语句
-    } // 块结束
-    #[cfg(target_os = "macos")] // 语句
-    {
-        // 语句
-        let _ = std::process::Command::new("open").arg(url).spawn(); // 变量 _
-    } // 块结束
-    #[cfg(all(unix, not(target_os = "macos")))] // 语句
-    {
-        // 语句
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn(); // 变量 _
-    } // 块结束
+    let _ = crate::url_open::open(url);
 } // 块结束
 
 /// Decide whether a window-close should be swallowed into the tray.

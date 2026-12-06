@@ -6,6 +6,13 @@ use std::sync::mpsc::{channel, Receiver, Sender}; // 引入依赖
 use std::thread; // 引入依赖
 
 pub const THUMB_MAX: u32 = 340; // 常量 THUMB_MAX
+/// 允许解码的最大像素数。8K（7680×4320，约 3300 万像素）仍然支持；
+/// 更大的图片通常是拼图 / 恶意解压炸弹，老机器解码时很容易 OOM。
+const MAX_DECODE_PIXELS: u64 = 64_000_000;
+/// 单张图片解码器允许的最大分配量；image crate 默认也是 512 MiB，
+/// 这里收紧到 256 MiB，给 2 GB / 4 GB 内存的老设备留出余量。
+const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
+const MAX_DECODE_SIDE: u32 = 32_768;
 
 // A "wallpaper-grade" image: at least 1280×720 and landscape-ish (aspect ≥ 1.2).
 pub const MIN_WALLPAPER_W: u32 = 1280; // 常量 MIN_WALLPAPER_W
@@ -81,8 +88,7 @@ pub struct Thumb {
 
 /// Decode an image file, downscaled so its longest side <= `max`.
 pub fn load_image(path: &Path, max: u32) -> Option<Thumb> {
-    // 函数 load_image
-    let img = image::open(path).ok()?; // 变量 img
+    let img = decode_image(path).ok()?;
     let img = img.thumbnail(max, max); // 变量 img
     let rgba = img.to_rgba8(); // 变量 rgba
     let (w, h) = rgba.dimensions(); // 调用 let
@@ -93,6 +99,25 @@ pub fn load_image(path: &Path, max: u32) -> Option<Thumb> {
         rgba: rgba.into_raw(), // 字段 rgba
     }) // 语句
 } // 块结束
+
+/// 带尺寸与分配上限的解码入口；所有大图 / 缩略图都应走这里。
+pub fn decode_image(path: &Path) -> Result<image::DynamicImage, String> {
+    let (w, h) = image_dimensions(path)
+        .ok_or_else(|| format!("无法读取图片尺寸：{}", path.display()))?;
+    if w == 0 || h == 0 || (w as u64).saturating_mul(h as u64) > MAX_DECODE_PIXELS {
+        return Err(format!("图片尺寸 {w}×{h} 超过安全上限，已跳过"));
+    }
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|e| format!("打开图片失败：{e}"))?
+        .with_guessed_format()
+        .map_err(|e| format!("识别图片格式失败：{e}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE);
+    limits.max_image_height = Some(MAX_DECODE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    reader.decode().map_err(|e| format!("解码图片失败：{e}"))
+}
 
 pub struct Thumbnailer {
     // 结构体 Thumbnailer

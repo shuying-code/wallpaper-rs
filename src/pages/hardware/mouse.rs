@@ -6,8 +6,8 @@
 
 use super::HwCtx;
 use crate::armoury::mouse::{
-    binding_label, lighting_option, report_rate_label, snap_dpi, MouseSnapshot,
-    MOUSE_ACTION_GROUPS, SINGLE_KEYS,
+    binding_label, lighting_packet, lighting_slider_text, lighting_ui_state, report_rate_label,
+    snap_dpi, MouseSnapshot, MOUSE_ACTION_GROUPS, SINGLE_KEYS,
 };
 use crate::config::{MouseCfg, MouseProfileCfg};
 use crate::pages::PageAction;
@@ -287,7 +287,8 @@ fn mouse_preview(ui: &mut egui::Ui, snap: &MouseSnapshot, cfg: &MouseCfg, height
             theme::border2(),
         );
     }
-    // 灯带：用当前灯效颜色画一条发光条。
+    // 灯带：用当前灯效颜色画一条发光条；常亮 0% 即关灯，预览保持熄灭。
+    let off = cfg.lighting_mode == 1 && cfg.lighting_slider.min(4) == 0;
     let glow = if cfg.colors.is_empty() {
         theme::accent()
     } else {
@@ -296,20 +297,22 @@ fn mouse_preview(ui: &mut egui::Ui, snap: &MouseSnapshot, cfg: &MouseCfg, height
     };
     let strip_top = body.top() + body_h * 0.44;
     let strip_bottom = body.top() + body_h * 0.78;
-    painter.line_segment(
-        [
-            egui::pos2(body.center().x, strip_top),
-            egui::pos2(body.center().x, strip_bottom),
-        ],
-        Stroke::new(10.0_f32, ui_kit::with_alpha(glow, 22)),
-    );
-    painter.line_segment(
-        [
-            egui::pos2(body.center().x, strip_top),
-            egui::pos2(body.center().x, strip_bottom),
-        ],
-        Stroke::new(3.5_f32, glow),
-    );
+    if !off {
+        painter.line_segment(
+            [
+                egui::pos2(body.center().x, strip_top),
+                egui::pos2(body.center().x, strip_bottom),
+            ],
+            Stroke::new(10.0_f32, ui_kit::with_alpha(glow, 22)),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(body.center().x, strip_top),
+                egui::pos2(body.center().x, strip_bottom),
+            ],
+            Stroke::new(3.5_f32, glow),
+        );
+    }
     // 官方 7 个可编程位置的编号。
     let labels = if snap.matrix.is_empty() {
         cfg.matrix16().into_iter().take(7).collect::<Vec<_>>()
@@ -670,17 +673,15 @@ fn lighting_controls(
             _ => ["0%", "25%", "50%", "75%", "100%"],
         };
         let mut slider = cfg.lighting_slider.min(4) as f32;
-        let value_text = match cfg.lighting_mode {
-            2 => format!("{} 秒", 4 + cfg.lighting_slider.min(4)),
-            3 | 4 => format!("{} 秒", 3 + 3 * cfg.lighting_slider.min(4)),
-            _ => format!("{}%", cfg.lighting_slider.min(4) * 25),
-        };
+        let value_text = lighting_slider_text(cfg.lighting_mode, cfg.lighting_slider);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(if cfg.lighting_mode == 1 {
-                    "亮度"
-                } else {
-                    "速度"
+                RichText::new(match cfg.lighting_mode {
+                    1 => "亮度",
+                    2 => "呼吸周期",
+                    3 => "霓虹速度",
+                    4 => "指动速度",
+                    _ => "亮度",
                 })
                 .size(10.5)
                 .color(theme::subtext()),
@@ -693,11 +694,34 @@ fn lighting_controls(
         if ui_kit::level_slider(ui, &mut slider, &labels, theme::accent()) {
             cfg.lighting_slider = slider.round().clamp(0.0, 4.0) as u8;
         }
+        if cfg.lighting_mode == 1 {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(if cfg.lighting_slider == 0 {
+                    "亮度 0% = 关闭灯光"
+                } else {
+                    "亮度拉到 0% 即关闭灯光（与官方驱动一致）"
+                })
+                .size(9.5)
+                .color(if cfg.lighting_slider == 0 {
+                    theme::amber()
+                } else {
+                    theme::faint()
+                }),
+            );
+        }
         ui.add_space(10.0);
+        let (device_mode, device_slider) =
+            lighting_ui_state(snap.lighting.effect, snap.lighting.option1);
         ui.label(
             RichText::new(format!(
-                "设备读数：{} · option1={} · option2={}",
+                "设备读数：{} · 对应{} · option1={} · option2={}",
                 snap.lighting.label(),
+                match device_mode {
+                    1 => format!("常亮 {}", device_slider * 25) + "%",
+                    2 => format!("呼吸 {} 秒", 4 + device_slider),
+                    _ => format!("霓虹/指动 {} 秒", 3 + 3 * device_slider),
+                },
                 snap.lighting.option1,
                 snap.lighting.option2
             ))
@@ -738,8 +762,10 @@ fn lighting_dirty(snap: &MouseSnapshot, cfg: &MouseCfg) -> bool {
     if !snap.health_ok() {
         return true;
     }
-    snap.lighting.effect != cfg.lighting_mode
-        || snap.lighting.option1 != lighting_option(cfg.lighting_mode, cfg.lighting_slider)
+    let (effect, option1, option2) = lighting_packet(cfg.lighting_mode, cfg.lighting_slider);
+    snap.lighting.effect != effect
+        || snap.lighting.option1 != option1
+        || snap.lighting.option2 != option2
 }
 
 // ---- performance -----------------------------------------------------------

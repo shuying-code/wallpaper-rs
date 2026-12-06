@@ -657,7 +657,7 @@ fn download_ort_gpu_pack(dir: &Path, cancel: Option<&AtomicBool>) -> Result<(), 
     if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
         return Err("已取消".to_string());
     }
-    const ASSET: &str = "https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-directml-runtime.zip";
+    let release = resolve_ort_gpu_pack();
     std::fs::create_dir_all(dir).map_err(|e| format!("创建 DirectML 缓存目录失败：{e}"))?;
     let archive = dir.join("directml-runtime.zip");
     let mut urls = Vec::new();
@@ -672,9 +672,9 @@ fn download_ort_gpu_pack(dir: &Path, cancel: Option<&AtomicBool>) -> Result<(), 
         }
     }
     for prefix in crate::mirrors::GITHUB_PROXIES {
-        urls.push(format!("{prefix}{ASSET}"));
+        urls.push(format!("{prefix}{}", release.url));
     }
-    urls.push(ASSET.to_string());
+    urls.push(release.url);
     let urls = order_zip_urls(urls);
     if urls.is_empty() {
         return Err("DirectML 运行库没有可用下载渠道，已回退 CPU".to_string());
@@ -686,7 +686,7 @@ fn download_ort_gpu_pack(dir: &Path, cancel: Option<&AtomicBool>) -> Result<(), 
             let _ = std::fs::remove_file(&archive);
             return Err("已取消".to_string());
         }
-        match download_file(&url, &archive, cancel) {
+        match download_file(&url, &archive, &release.sha256, cancel) {
             Ok(()) if is_zip(&archive) => {
                 let stage = dir.join("stage");
                 let _ = std::fs::remove_dir_all(&stage);
@@ -743,6 +743,71 @@ fn download_ort_gpu_pack(dir: &Path, cancel: Option<&AtomicBool>) -> Result<(), 
     Err(format!(
         "DirectML 运行库下载失败，已回退 CPU（最后错误：{last}）"
     ))
+}
+
+#[cfg(windows)]
+struct OrtGpuPack {
+    url: String,
+    sha256: String,
+}
+
+/// 优先从 GitHub API 直连取得运行库资产和 SHA-256；直连不可用时才并发尝试
+/// 加速代理。全部失败时回退到内置版本；下载仍强制校验固定哈希。
+#[cfg(windows)]
+fn resolve_ort_gpu_pack() -> OrtGpuPack {
+    const API: &str = "https://api.github.com/repos/shuying-code/wallpaper-rs/releases/latest";
+    const FALLBACK_URL: &str = "https://github.com/shuying-code/wallpaper-rs/releases/download/v0.15.17/wallpaper-rs-directml-runtime.zip";
+    const FALLBACK_SHA256: &str =
+        "a8fdeac99ffd0ffb138f6647186941ab5ed901ded62065b00b51aec6c67bec83";
+
+    if let Some(pack) = query_ort_gpu_pack(API) {
+        return pack;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    for prefix in crate::mirrors::GITHUB_PROXIES {
+        let url = format!("{prefix}{API}");
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(query_ort_gpu_pack(&url));
+        });
+    }
+    drop(tx);
+    rx.into_iter().flatten().next().unwrap_or_else(|| OrtGpuPack {
+        url: FALLBACK_URL.to_string(),
+        sha256: FALLBACK_SHA256.to_string(),
+    })
+}
+
+#[cfg(windows)]
+fn query_ort_gpu_pack(api: &str) -> Option<OrtGpuPack> {
+    let value = crate::mirrors::fetch_github_json(
+        api,
+        concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")),
+        Duration::from_secs(8),
+        2 * 1024 * 1024,
+    )?;
+    let asset = value.get("assets")?.as_array()?.iter().find(|asset| {
+        asset
+            .get("name")
+            .and_then(|value| value.as_str())
+            .is_some_and(|name| name == "wallpaper-rs-directml-runtime.zip")
+    })?;
+    let url = asset.get("browser_download_url")?.as_str()?;
+    if !url.starts_with("https://github.com/shuying-code/wallpaper-rs/releases/download/") {
+        return None;
+    }
+    let sha256 = asset
+        .get("digest")?
+        .as_str()?
+        .strip_prefix("sha256:")?
+        .to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(OrtGpuPack {
+        url: url.to_string(),
+        sha256,
+    })
 }
 
 #[cfg(windows)]
@@ -804,9 +869,23 @@ fn order_zip_urls(urls: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn download_file(url: &str, dest: &Path, cancel: Option<&AtomicBool>) -> Result<(), String> {
+fn download_file(
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    cancel: Option<&AtomicBool>,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
 
+    const MAX_ORT_BYTES: u64 = 64 * 1024 * 1024;
+    if expected_sha256.len() != 64
+        || !expected_sha256
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    {
+        return Err("DirectML 运行库缺少有效的 SHA-256，已拒绝下载".to_string());
+    }
     if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
         return Err("已取消".to_string());
     }
@@ -821,28 +900,51 @@ fn download_file(url: &str, dest: &Path, cancel: Option<&AtomicBool>) -> Result<
         .call()
         .map_err(|e| format!("下载 DirectML 运行库失败：{e}"))?;
     let tmp = dest.with_extension("part");
-    let mut file =
-        std::fs::File::create(&tmp).map_err(|e| format!("创建运行库临时文件失败：{e}"))?;
-    let mut reader = resp.into_reader();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
-            drop(file);
-            let _ = std::fs::remove_file(&tmp);
-            return Err("已取消".to_string());
+    let result = (|| -> Result<(), String> {
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| format!("创建运行库临时文件失败：{e}"))?;
+        let mut reader = resp.into_reader();
+        let mut hasher = Sha256::new();
+        let mut total = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                return Err("已取消".to_string());
+            }
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("下载 DirectML 运行库中断：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > MAX_ORT_BYTES {
+                return Err("DirectML 运行库超过 64 MiB 上限，已拒绝".to_string());
+            }
+            file.write_all(&buf[..n])
+                .map_err(|e| format!("写入 DirectML 运行库失败：{e}"))?;
+            hasher.update(&buf[..n]);
         }
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("下载 DirectML 运行库中断：{e}"))?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n])
+        file.flush()
             .map_err(|e| format!("写入 DirectML 运行库失败：{e}"))?;
+        drop(file);
+        let got = format!("{:x}", hasher.finalize());
+        if !got.eq_ignore_ascii_case(expected_sha256) {
+            return Err(format!(
+                "DirectML 运行库 SHA-256 校验失败（得到 {got}），可能是镜像被篡改或内容已更新"
+            ));
+        }
+        if dest.exists() {
+            std::fs::remove_file(dest)
+                .map_err(|e| format!("替换旧 DirectML 运行库失败：{e}"))?;
+        }
+        std::fs::rename(&tmp, dest).map_err(|e| format!("保存 DirectML 运行库失败：{e}"))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    file.flush().map_err(|e| format!("写入 DirectML 运行库失败：{e}"))?;
-    drop(file);
-    std::fs::rename(&tmp, dest).map_err(|e| format!("保存 DirectML 运行库失败：{e}"))
+    result
 }
 
 #[cfg(windows)]

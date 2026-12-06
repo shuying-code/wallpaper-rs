@@ -135,11 +135,23 @@ pub fn header(ctx: &mut MediaCtx, ui: &mut egui::Ui) {
             let mut remove = None;
             for (i, d) in dirs.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(media::dirs_label(std::slice::from_ref(d)))
-                            .size(10.5)
-                            .color(theme::subtext()),
-                    );
+                    let full = media::dirs_label(std::slice::from_ref(d));
+                    let path_w = (ui.available_width() - 58.0).max(48.0);
+                    let resp = ui
+                        .scope(|ui| {
+                            ui.set_max_width(path_w);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(full.as_str())
+                                        .size(10.5)
+                                        .color(theme::subtext()),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            )
+                        })
+                        .inner;
+                    let _ = resp.on_hover_text(&full);
                     if ui_kit::small_button(ui, "移除").clicked() {
                         remove = Some(i);
                     }

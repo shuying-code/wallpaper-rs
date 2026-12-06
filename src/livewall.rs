@@ -1105,7 +1105,7 @@ mod imp {
         let archive = root.join(format!("mpv-download-{}.7z", std::process::id()));
         // 先并发探测各地址的响应速度，挑最快的那个下载；其余作为兜底。
         let urls = order_by_speed(mpv_download_urls(&release.url));
-        download_from_any(&urls, &archive)?;
+        download_from_any(&urls, &archive, &release.sha256)?;
         install_mpv_release(&root, &release.tag, &archive)?;
         let _ = std::fs::remove_file(&archive);
         cached_mpv().ok_or_else(|| "下载完成但未找到 mpv.exe".to_string())
@@ -1114,61 +1114,75 @@ mod imp {
     struct MpvRelease {
         tag: String,
         url: String,
+        /// GitHub Release API 提供的 SHA-256；代理镜像无法篡改这个值。
+        sha256: String,
     }
 
-    /// 解析便携 mpv 的最新发行版：先并发尝试 GitHub API 直连与代理，失败时回退到
-    /// 内置的固定版本。只接受 x86_64 普通版 `.7z`，排除 `-v3-` 变体以保证老 CPU 兼容。
+    /// 解析便携 mpv 的最新发行版：优先使用 GitHub API 直连，失败后才并发尝试
+    /// 加速代理，全部失败时回退到内置的固定版本和哈希。只接受 x86_64 普通版
+    /// `.7z`，排除 `-v3-` 变体以保证老 CPU 兼容。
     fn resolve_mpv_release() -> MpvRelease {
         const FALLBACK_TAG: &str = "20261111";
+        const FALLBACK_SHA256: &str =
+            "f259b5fd4b5c395617c948a4fadcdf55bba1c5282fb7c13e88626b3f71072baf";
         const FALLBACK_URL: &str = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-x86_64-20261111-git-bcde6b93cc.7z";
         const API: &str =
             "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest";
 
-        let proxies = crate::mirrors::GITHUB_PROXIES;
-        let mut apis = vec![format!("{}{}", proxies[0], API), API.to_string()];
-        for prefix in proxies {
-            let url = format!("{prefix}{API}");
-            if !apis.contains(&url) {
-                apis.push(url);
-            }
+        if let Some(release) = query_mpv_release(API) {
+            return release;
         }
 
         let (tx, rx) = std::sync::mpsc::channel();
-        for url in apis {
+        for prefix in crate::mirrors::GITHUB_PROXIES {
+            let url = format!("{prefix}{API}");
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let agent = ureq::AgentBuilder::new()
-                    .user_agent(concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")))
-                    .timeout_connect(std::time::Duration::from_secs(4))
-                    .timeout_read(std::time::Duration::from_secs(8))
-                    .timeout(std::time::Duration::from_secs(10))
-                    .build();
-                let parsed = agent
-                    .get(&url)
-                    .set("Accept", "application/vnd.github+json")
-                    .call()
-                    .ok()
-                    .and_then(|resp| resp.into_json::<serde_json::Value>().ok())
-                    .and_then(|v| {
-                        let tag = v.get("tag_name")?.as_str()?.to_string();
-                        let assets = v.get("assets")?.as_array()?;
-                        let url = assets.iter().find_map(|asset| {
-                            let name = asset.get("name")?.as_str()?;
-                            (name.starts_with("mpv-x86_64-")
-                                && name.ends_with(".7z")
-                                && !name.contains("-v3-"))
-                            .then(|| asset.get("browser_download_url")?.as_str().map(str::to_string))
-                            .flatten()
-                        })?;
-                        Some(MpvRelease { tag, url })
-                    });
-                let _ = tx.send(parsed);
+                let _ = tx.send(query_mpv_release(&url));
             });
         }
         drop(tx);
         rx.into_iter().flatten().next().unwrap_or_else(|| MpvRelease {
             tag: FALLBACK_TAG.to_string(),
             url: FALLBACK_URL.to_string(),
+            sha256: FALLBACK_SHA256.to_string(),
+        })
+    }
+
+    fn query_mpv_release(api: &str) -> Option<MpvRelease> {
+        let value = crate::mirrors::fetch_github_json(
+            api,
+            concat!("wallpaper-rs/", env!("CARGO_PKG_VERSION")),
+            std::time::Duration::from_secs(8),
+            2 * 1024 * 1024,
+        )?;
+        let tag = value.get("tag_name")?.as_str()?.to_string();
+        let asset = value.get("assets")?.as_array()?.iter().find(|asset| {
+            asset
+                .get("name")
+                .and_then(|value| value.as_str())
+                .is_some_and(|name| {
+                    name.starts_with("mpv-x86_64-")
+                        && name.ends_with(".7z")
+                        && !name.contains("-v3-")
+                })
+        })?;
+        let url = asset.get("browser_download_url")?.as_str()?;
+        if !url.starts_with("https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/") {
+            return None;
+        }
+        let sha256 = asset
+            .get("digest")?
+            .as_str()?
+            .strip_prefix("sha256:")?
+            .to_ascii_lowercase();
+        if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(MpvRelease {
+            tag,
+            url: url.to_string(),
+            sha256,
         })
     }
 
@@ -1249,13 +1263,13 @@ mod imp {
     }
 
     /// 依次尝试 `urls` 中的地址下载到 `dest`，任意一个成功即返回。
-    fn download_from_any(urls: &[String], dest: &Path) -> Result<(), String> {
+    fn download_from_any(urls: &[String], dest: &Path, sha256: &str) -> Result<(), String> {
         if urls.is_empty() {
             return Err("没有可用的 mpv 下载地址".to_string());
         }
         let mut last = String::new();
         for url in urls {
-            match download_file(url, dest) {
+            match download_file(url, dest, sha256) {
                 Ok(()) => {
                     // 某些镜像在出错时会返回 HTTP 200 的错误页；只认真正是 7z 的内容。
                     if is_7z(dest) {
@@ -1363,7 +1377,7 @@ mod imp {
             }
             let archive = root.join(format!("mpv-update-{}.7z", std::process::id()));
             let urls = order_by_speed(mpv_download_urls(&release.url));
-            if download_from_any(&urls, &archive).is_ok()
+            if download_from_any(&urls, &archive, &release.sha256).is_ok()
                 && install_mpv_release(&root, &release.tag, &archive).is_ok()
             {
                 crate::report::note(&format!("mpv 已更新到 {}", release.tag));
@@ -1383,7 +1397,10 @@ mod imp {
     }
 
     /// 下载 `url` 到 `dest`（先写 `.part` 再改名，避免半截文件被误用）。
-    fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    fn download_file(url: &str, dest: &Path, expected_sha256: &str) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+
+        const MAX_MPV_BYTES: u64 = 128 * 1024 * 1024;
         // 用「单次读取超时」而非「整体超时」：慢速网络下 30 MB 可能要十几分钟，
         // 整体超时会把正常下载也掐断；只在数据停滞（单次读取超时）时才算失败。
         let agent = ureq::AgentBuilder::new()
@@ -1396,13 +1413,45 @@ mod imp {
             .get(url)
             .call()
             .map_err(|e| format!("下载 mpv 失败：{e}"))?;
-        let mut reader = resp.into_reader();
         let tmp = dest.with_extension("part");
-        let mut file = std::fs::File::create(&tmp).map_err(|e| format!("创建下载文件失败：{e}"))?;
-        std::io::copy(&mut reader, &mut file).map_err(|e| format!("写入下载文件失败：{e}"))?;
-        drop(file);
-        std::fs::rename(&tmp, dest).map_err(|e| format!("保存下载文件失败：{e}"))?;
-        Ok(())
+        let result = (|| -> Result<(), String> {
+            use std::io::Write;
+
+            let mut reader = resp.into_reader();
+            let mut file =
+                std::fs::File::create(&tmp).map_err(|e| format!("创建下载文件失败：{e}"))?;
+            let mut hasher = Sha256::new();
+            let mut total = 0u64;
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                let n = std::io::Read::read(&mut reader, &mut buf)
+                    .map_err(|e| format!("读取下载文件失败：{e}"))?;
+                if n == 0 {
+                    break;
+                }
+                total = total.saturating_add(n as u64);
+                if total > MAX_MPV_BYTES {
+                    return Err("mpv 安装包超过 128 MiB 上限，已拒绝".to_string());
+                }
+                file.write_all(&buf[..n])
+                    .map_err(|e| format!("写入下载文件失败：{e}"))?;
+                hasher.update(&buf[..n]);
+            }
+            file.flush().map_err(|e| format!("写入下载文件失败：{e}"))?;
+            drop(file);
+            let got = format!("{:x}", hasher.finalize());
+            if !got.eq_ignore_ascii_case(expected_sha256) {
+                return Err(format!(
+                    "mpv 安装包 SHA-256 校验失败（得到 {got}），可能是镜像被篡改或内容已更新"
+                ));
+            }
+            std::fs::rename(&tmp, dest).map_err(|e| format!("保存下载文件失败：{e}"))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
     }
 
     /// 用系统自带的 `tar.exe`（bsdtar / libarchive，Windows 10 1803+ 内置，支持 7z）

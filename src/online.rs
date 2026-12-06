@@ -4,7 +4,6 @@
 //! at `/HPImageArchive.aspx`, returning the image URL plus attribution text
 //! (title / copyright) — which powers the "了解有关此图片信息" info panel.
 
-use std::io::Read; // 引入依赖
 use std::path::{Path, PathBuf}; // 引入依赖
 use std::time::Duration; // 引入依赖
 
@@ -62,40 +61,26 @@ pub fn fetch(idx: u32, cache_dir: &Path) -> Result<OnlineImage, String> {
     let copyright = img["copyright"].as_str().unwrap_or("").to_string(); // 变量 copyright
     let date = img["startdate"].as_str().unwrap_or("").to_string(); // 变量 date
 
-    // Download bytes to cache.
-    std::fs::create_dir_all(cache_dir).ok(); // 调用 create_dir_all
-    let ext = full // 变量 ext
-        .rsplit('.') // 语句
-        .next() // 语句
-        .unwrap_or("jpg") // 语句
-        .split('&') // 语句
-        .next() // 语句
-        .unwrap_or("jpg") // 语句
-        .to_string(); // 语句
+    // Download bytes to cache through the bounded, atomic downloader.
+    let ext = crate::websrc::ext_of(&full);
     let stamp = if date.is_empty() {
         // 变量 stamp
         format!("idx{idx}") // 语句
     } else {
-        // 语句
-        format!("{date}-{idx}") // 语句
+        let safe: String = date
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(24)
+            .collect();
+        if safe.is_empty() {
+            format!("idx{idx}")
+        } else {
+            format!("{safe}-{idx}")
+        }
     }; // 块结束
     let path = cache_dir.join(format!("bing_{stamp}.{ext}")); // 变量 path
 
-    let resp = agent() // 变量 resp
-        .get(&full) // 语句
-        .set("Referer", "https://cn.bing.com/") // 语句
-        .call() // 语句
-        .map_err(|e| format!("下载失败：{e}"))?; // 语句
-    let mut reader = resp.into_reader(); // 变量 reader
-    let mut buf = Vec::new(); // 变量 buf
-    reader // 语句
-        .read_to_end(&mut buf) // 语句
-        .map_err(|e| format!("下载中断：{e}"))?; // 语句
-    if buf.len() < 1024 {
-        // 条件分支
-        return Err("下载内容过小，可能被拦截".to_string()); // 返回
-    } // 块结束
-    std::fs::write(&path, &buf).map_err(|e| format!("写入缓存失败：{e}"))?; // 调用 write
+    crate::websrc::download_to(&full, &path, "https://cn.bing.com/")?;
 
     Ok(OnlineImage {
         // 调用 Ok

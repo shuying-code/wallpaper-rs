@@ -34,6 +34,7 @@ pub mod theme; // 模块 theme
 pub mod thumbs; // 模块 thumbs
 pub mod tray; // 模块 tray
 pub mod ui_kit; // v2 共享控件库
+pub mod url_open; // 安全打开外部链接：不经过 cmd / shell
 pub mod wallpaper; // 模块 wallpaper
 pub mod websrc; // 模块 websrc
 pub mod window_material; // Windows DWM Mica / Acrylic 可选增强

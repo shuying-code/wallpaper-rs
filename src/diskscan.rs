@@ -10,6 +10,7 @@ use std::sync::mpsc::{channel, Receiver}; // 引入依赖
 const FILE_CAP: usize = 3000; // 常量 FILE_CAP
 const VISIT_CAP: u64 = 600_000; // 常量 VISIT_CAP
 const MIN_BYTES: u64 = 20_000; // 常量 MIN_BYTES
+const MAX_DEPTH: usize = 64;
 
 const SKIP_DIRS: &[&str] = &[
     // 常量 SKIP_DIRS
@@ -45,7 +46,7 @@ pub fn start(wallpaper_only: bool) -> Receiver<Vec<PathBuf>> {
                 // 条件分支
                 break; // 语句
             } // 块结束
-            walk(&root, &mut found, &mut visited); // 调用 walk
+            walk(&root, &mut found, &mut visited, 0); // 调用 walk
         } // 块结束
         found.sort(); // 语句
         found.dedup(); // 语句
@@ -105,9 +106,9 @@ fn roots() -> Vec<PathBuf> {
     v // 语句
 } // 块结束
 
-fn walk(dir: &Path, found: &mut Vec<PathBuf>, visited: &mut u64) {
+fn walk(dir: &Path, found: &mut Vec<PathBuf>, visited: &mut u64, depth: usize) {
     // 函数 walk
-    if found.len() >= FILE_CAP || *visited > VISIT_CAP {
+    if found.len() >= FILE_CAP || *visited > VISIT_CAP || depth > MAX_DEPTH {
         // 条件分支
         return; // 返回
     } // 块结束
@@ -124,12 +125,14 @@ fn walk(dir: &Path, found: &mut Vec<PathBuf>, visited: &mut u64) {
             return; // 返回
         } // 块结束
         let p = e.path(); // 变量 p
-        let md = match e.metadata() {
-            // 变量 md
-            Ok(m) => m,         // 匹配分支
-            Err(_) => continue, // 匹配分支
-        }; // 块结束
-        if md.is_dir() {
+        let Ok(ft) = e.file_type() else {
+            continue;
+        };
+        // 不跟随符号链接 / 目录联接：它们可能指回上层目录，造成无限递归。
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
             // 条件分支
             let name = p // 变量 name
                 .file_name() // 语句
@@ -139,8 +142,14 @@ fn walk(dir: &Path, found: &mut Vec<PathBuf>, visited: &mut u64) {
                 // 条件分支
                 continue; // 语句
             } // 块结束
-            walk(&p, found, visited); // 调用 walk
-        } else if md.is_file() && md.len() >= MIN_BYTES && is_media(&p) {
+            walk(&p, found, visited, depth + 1); // 调用 walk
+        } else if ft.is_file() {
+            let Ok(md) = e.metadata() else {
+                continue;
+            };
+            if md.len() < MIN_BYTES || !is_media(&p) {
+                continue;
+            }
             // 条件分支
             found.push(p); // 语句
         } // 块结束
@@ -193,7 +202,7 @@ mod tests {
 
         let mut found = Vec::new(); // 变量 found
         let mut visited = 0u64; // 变量 visited
-        walk(&root, &mut found, &mut visited); // 调用 walk
+        walk(&root, &mut found, &mut visited, 0); // 调用 walk
         found.sort(); // 语句
 
         let names: Vec<String> = found // 变量 names
