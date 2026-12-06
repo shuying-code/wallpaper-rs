@@ -261,14 +261,11 @@ pub fn lighting_mode_label(effect: u8) -> &'static str {
 }
 
 /// 官方 UI 五档滑杆到 `option1` 的映射。
-pub fn lighting_option(effect: u8, slider: u8) -> u8 {
-    let s = slider.min(4) as usize;
-    match effect {
-        1 => [0xFF, 2, 4, 6, 10][s],
-        2 => 5 - s as u8,
-        3 | 4 => [6, 12, 18, 24, 30][s],
-        _ => 2,
-    }
+///
+/// `LightControl.qml` 把滑杆下标 0..4 原样传给 `hid_0DH_SetRGBLedEffect`，
+/// 固件再按当前灯效解释为亮度 / 呼吸周期 / 霓虹速度；这里不做二次换算。
+pub fn lighting_option(_effect: u8, slider: u8) -> u8 {
+    slider.min(4)
 }
 
 /// 官方「按键分配」菜单可直接选择的动作，按菜单分组。
@@ -1509,12 +1506,13 @@ mod tests {
     }
 
     #[test]
-    fn lighting_option_mapping_matches_probe() {
-        assert_eq!(lighting_option(2, 4), 1);
-        assert_eq!(lighting_option(1, 0), 0xFF);
-        assert_eq!(lighting_option(1, 4), 10);
-        assert_eq!(lighting_option(3, 0), 6);
-        assert_eq!(lighting_option(4, 4), 30);
+    fn lighting_option_passes_official_slider_index() {
+        // 官方 LightControl.qml 直接下发滑杆下标 0..4。
+        assert_eq!(lighting_option(1, 0), 0);
+        assert_eq!(lighting_option(1, 4), 4);
+        assert_eq!(lighting_option(2, 4), 4);
+        assert_eq!(lighting_option(3, 0), 0);
+        assert_eq!(lighting_option(4, 4), 4);
     }
 
     #[test]

@@ -869,23 +869,105 @@ pub fn coarse_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, color: Co
     }
     let f = ((*value - min) / (max - min)).clamp(0.0, 1.0);
     let cy = rect.center().y;
-    ui.painter().line_segment(
-        [Pos2::new(rect.left(), cy), Pos2::new(rect.right(), cy)],
-        Stroke::new(4.0_f32, theme::extreme()),
+    let rail = Rect::from_min_max(
+        Pos2::new(rect.left(), cy - 3.0),
+        Pos2::new(rect.right(), cy + 3.0),
     );
-    ui.painter().line_segment(
-        [
-            Pos2::new(rect.left(), cy),
-            Pos2::new(rect.left() + rect.width() * f, cy),
-        ],
-        Stroke::new(4.0_f32, color),
-    );
+    ui.painter()
+        .rect_filled(rail, Rounding::same(3.0), theme::slider_track());
+    if f > 0.0 {
+        let fill = Rect::from_min_max(
+            Pos2::new(rect.left(), cy - 3.0),
+            Pos2::new(rect.left() + rect.width() * f, cy + 3.0),
+        );
+        ui.painter().rect_filled(fill, Rounding::same(3.0), color);
+    }
     let cx = rect.left() + rect.width() * f;
+    ui.painter()
+        .circle_filled(Pos2::new(cx, cy), 10.0, with_alpha(color, 26));
     ui.painter()
         .circle_filled(Pos2::new(cx, cy), 7.0, theme::card());
     ui.painter()
         .circle_stroke(Pos2::new(cx, cy), 7.0, Stroke::new(2.0_f32, color));
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     resp.hovered() || resp.dragged()
+}
+
+/// 五档滑杆：可见凹槽 + 刻度点 + 当前档位高亮标签。
+///
+/// `labels` 从左到右对应等距档位，`value` 使用 0..=labels.len()-1 的下标。
+pub fn level_slider(ui: &mut Ui, value: &mut f32, labels: &[&str], color: Color32) -> bool {
+    let count = labels.len().max(2);
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 38.0),
+        Sense::click_and_drag(),
+    );
+    let mut changed = false;
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let left = rect.left() + 14.0;
+            let right = rect.right() - 14.0;
+            let f = ((pos.x - left) / (right - left)).clamp(0.0, 1.0);
+            let next = (f * (count - 1) as f32).round();
+            if (*value - next).abs() > 0.01 {
+                *value = next;
+                changed = true;
+            }
+        }
+    }
+    let value_idx = value.round().clamp(0.0, (count - 1) as f32);
+    let left = rect.left() + 14.0;
+    let right = rect.right() - 14.0;
+    let cy = rect.top() + 11.0;
+    let rail = Rect::from_min_max(Pos2::new(left, cy - 3.0), Pos2::new(right, cy + 3.0));
+    ui.painter()
+        .rect_filled(rail, Rounding::same(3.0), theme::slider_track());
+    let f = value_idx / (count - 1) as f32;
+    let cx = left + (right - left) * f;
+    if f > 0.0 {
+        let fill = Rect::from_min_max(
+            Pos2::new(left, cy - 3.0),
+            Pos2::new(left + (right - left) * f, cy + 3.0),
+        );
+        ui.painter().rect_filled(fill, Rounding::same(3.0), color);
+    }
+    // 刻度点：走过的档位用强调色，未到的用低饱和描边色。
+    for i in 0..count {
+        let x = left + (right - left) * i as f32 / (count - 1) as f32;
+        let active = i as f32 <= value_idx + 0.01;
+        ui.painter().circle_filled(
+            Pos2::new(x, cy),
+            if active { 2.4 } else { 2.0 },
+            if active {
+                with_alpha(color, 220)
+            } else {
+                theme::border2()
+            },
+        );
+    }
+    ui.painter()
+        .circle_filled(Pos2::new(cx, cy), 10.5, with_alpha(color, 24));
+    ui.painter()
+        .circle_filled(Pos2::new(cx, cy), 7.0, theme::card());
+    ui.painter()
+        .circle_stroke(Pos2::new(cx, cy), 7.0, Stroke::new(2.0_f32, color));
+    for (i, label) in labels.iter().enumerate() {
+        let x = left + (right - left) * i as f32 / (count - 1) as f32;
+        let selected = i as f32 == value_idx;
+        ui.painter().text(
+            Pos2::new(x, rect.top() + 21.0),
+            Align2::CENTER_TOP,
+            *label,
+            FontId::proportional(9.0),
+            if selected { color } else { theme::faint() },
+        );
+    }
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    changed
 }
 
 /// 风扇曲线编辑器：节点可拖动。`points` 为 (温度, 占空比)，返回是否被修改。

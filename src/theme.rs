@@ -235,6 +235,22 @@ pub fn extreme() -> Color32 {
     }
 }
 
+/// 滑杆凹槽：比卡片底深一档，保证浅色 / 深色主题下都能看清轨道。
+pub fn slider_track() -> Color32 {
+    if is_classic() || glass_quality() >= 2 {
+        return if is_dark() {
+            Color32::from_rgb(0x32, 0x3B, 0x47)
+        } else {
+            Color32::from_rgb(0xDD, 0xE2, 0xEA)
+        };
+    }
+    if is_dark() {
+        Color32::from_rgb(0x2E, 0x3C, 0x52)
+    } else {
+        Color32::from_rgb(0xD8, 0xE3, 0xEF)
+    }
+}
+
 /// 主强调色（电子蓝）。用于可点击文字、选中态与主按钮。
 pub fn accent() -> Color32 {
     if is_classic() {
@@ -1000,18 +1016,16 @@ pub fn paint_hud_divider(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color
     }
 }
 
-/// 主品牌方块：深色底 + 青蓝描边 + 外发光。
+/// 主品牌方块：强调色底 + 白色线条 + 外发光。
+///
+/// 与侧栏品牌标保持一致；浅色主题下不再使用突兀的近黑底块。
 pub fn paint_brand_plate(painter: &egui::Painter, rect: Rect, radius: f32) {
-    paint_rect_glow(painter, rect, Rounding::same(radius), glow(), 64);
-    painter.rect_filled(
-        rect,
-        Rounding::same(radius),
-        Color32::from_rgb(0x0E, 0x18, 0x2C),
-    );
+    paint_rect_glow(painter, rect, Rounding::same(radius), glow(), 46);
+    painter.rect_filled(rect, Rounding::same(radius), accent());
     painter.rect_stroke(
         rect,
         Rounding::same(radius),
-        Stroke::new(1.0_f32, with_alpha(glow(), 170)),
+        Stroke::new(1.0_f32, with_alpha(Color32::WHITE, 64)),
     );
     paint_top_highlight(painter, rect, radius);
 }

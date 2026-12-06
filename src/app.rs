@@ -4046,6 +4046,30 @@ impl App {
         }
     }
 
+    /// 只有检测到对应的官方硬件时才在侧栏放出键盘 / 鼠标页；
+    /// 采样尚未完成（health 为 None）或接口被官方驱动占用（Error）时仍保留入口，
+    /// 避免首帧闪没或把「硬件在但读不到」误判成「没有硬件」。
+    fn hardware_tab_visible(&self, tab: Tab) -> bool {
+        let Some(worker) = self.armoury.as_ref() else {
+            return true;
+        };
+        match tab {
+            Tab::Keyboard => !matches!(
+                worker.snap_keyboard.health.as_ref(),
+                Some(crate::armoury::keyboard::KeyboardHealth::Missing(_))
+                    | Some(crate::armoury::keyboard::KeyboardHealth::Unsupported(_))
+                    | Some(crate::armoury::keyboard::KeyboardHealth::Disabled)
+            ),
+            Tab::Mouse => !matches!(
+                worker.snap_mouse.health.as_ref(),
+                Some(crate::armoury::mouse::MouseHealth::Missing(_))
+                    | Some(crate::armoury::mouse::MouseHealth::Unsupported(_))
+                    | Some(crate::armoury::mouse::MouseHealth::Disabled)
+            ),
+            _ => true,
+        }
+    }
+
     fn ui_sense(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let view = self.sense_view();
         let mut page_actions = Vec::new();
@@ -8072,6 +8096,12 @@ impl App {
                     );
                     ui.add_space(10.0);
                     for t in section.children() {
+                        if matches!(*t, Tab::Keyboard | Tab::Mouse)
+                            && self.tab != *t
+                            && !self.hardware_tab_visible(*t)
+                        {
+                            continue;
+                        }
                         if subpage_button(ui, *t, self.tab == *t) {
                             goto = Some(*t);
                         }

@@ -670,24 +670,29 @@ fn lighting_controls(
             _ => ["0%", "25%", "50%", "75%", "100%"],
         };
         let mut slider = cfg.lighting_slider.min(4) as f32;
-        if ui
-            .add_sized(
-                [ui.available_width().min(420.0), 20.0],
-                egui::Slider::new(&mut slider, 0.0..=4.0).show_value(false),
-            )
-            .changed()
-        {
+        let value_text = match cfg.lighting_mode {
+            2 => format!("{} 秒", 4 + cfg.lighting_slider.min(4)),
+            3 | 4 => format!("{} 秒", 3 + 3 * cfg.lighting_slider.min(4)),
+            _ => format!("{}%", cfg.lighting_slider.min(4) * 25),
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(if cfg.lighting_mode == 1 {
+                    "亮度"
+                } else {
+                    "速度"
+                })
+                .size(10.5)
+                .color(theme::subtext()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui_kit::mono(ui, &value_text, 10.5, theme::accent());
+            });
+        });
+        ui.add_space(2.0);
+        if ui_kit::level_slider(ui, &mut slider, &labels, theme::accent()) {
             cfg.lighting_slider = slider.round().clamp(0.0, 4.0) as u8;
         }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let w = ui.available_width().min(420.0) / 5.0;
-            for label in labels {
-                ui.allocate_ui(Vec2::new(w, 16.0), |ui| {
-                    ui.label(RichText::new(label).size(9.0).color(theme::faint()));
-                });
-            }
-        });
         ui.add_space(10.0);
         ui.label(
             RichText::new(format!(
