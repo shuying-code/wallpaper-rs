@@ -447,6 +447,8 @@ fn categories(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
             ui_kit::badge(ui, "只显示免费", theme::mint_soft(), theme::mint());
             if ctx.lib.loading_categories || ctx.lib.loading_songs {
                 ui_kit::badge(ui, "加载中…", theme::amber_soft(), theme::amber());
+            } else if ctx.lib.refining {
+                ui_kit::badge(ui, "聚合中…", theme::amber_soft(), theme::amber());
             } else {
                 ui_kit::badge(
                     ui,
@@ -530,6 +532,8 @@ fn songs(ctx: &mut LibraryCtx, ui: &mut egui::Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ctx.lib.loading_songs {
                     ui_kit::badge(ui, "正在加载…", theme::amber_soft(), theme::amber());
+                } else if ctx.lib.refining {
+                    ui_kit::badge(ui, "补充详情中…", theme::amber_soft(), theme::amber());
                 } else {
                     ui.label(
                         RichText::new(format!("{} 首", ctx.lib.songs.len()))

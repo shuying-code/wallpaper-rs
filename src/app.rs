@@ -90,7 +90,7 @@ impl Section {
                 Tab::Online,
                 Tab::WallpaperSettings,
             ],
-            Section::Music => &[Tab::Music, Tab::MusicLibrary, Tab::MusicSettings],
+            Section::Music => &[Tab::MusicLibrary, Tab::Music, Tab::MusicSettings],
             Section::Video => &[Tab::Video, Tab::Live, Tab::VideoSettings],
             Section::Hardware => &[
                 Tab::Dashboard,
@@ -4401,6 +4401,7 @@ impl App {
         }
         if self.music_library.loading_categories
             || self.music_library.loading_songs
+            || self.music_library.refining
             || self.music_library.pending_play.is_some()
             || self.library_start_rx.is_some()
             || self.library_pending.is_some()

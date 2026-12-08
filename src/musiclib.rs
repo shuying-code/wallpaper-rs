@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -273,6 +273,8 @@ pub struct MusicLibrary {
     pub current: Option<Song>,
     pub loading_categories: bool,
     pub loading_songs: bool,
+    /// 首屏歌曲已经可见，仍在后台聚合其余渠道或补全歌曲宝详情。
+    pub refining: bool,
     /// 分类加载错误（显示在分类区域）。
     pub error: Option<String>,
     /// 最近一次加载说明（候选数 / 免费数）。
@@ -288,6 +290,7 @@ pub struct MusicLibrary {
     categories_rx: Option<Receiver<Result<Vec<TagGroup>, String>>>,
     songs_rx: Option<Receiver<Result<(String, CategorySongs), String>>>,
     play_rx: Option<Receiver<Result<(Song, String), (Song, String)>>>,
+    last_loaded: Option<CategorySongs>,
 }
 
 impl Default for MusicLibrary {
@@ -308,6 +311,7 @@ impl MusicLibrary {
             current: None,
             loading_categories: false,
             loading_songs: false,
+            refining: false,
             error: None,
             info: String::new(),
             play_error: None,
@@ -319,6 +323,7 @@ impl MusicLibrary {
             categories_rx: None,
             songs_rx: None,
             play_rx: None,
+            last_loaded: None,
         }
     }
 
@@ -536,26 +541,40 @@ impl MusicLibrary {
         }
 
         if let Some(rx) = self.songs_rx.take() {
+            let mut keep = true;
             match rx.try_recv() {
                 Ok(Ok((tag, data))) => {
                     if tag == self.tag {
+                        self.loading_songs = false;
                         self.songs = data.songs.clone();
                         self.info = category_info(&tag, &data);
-                        self.cache.insert(tag, data);
-                        self.loading_songs = false;
                         self.error = None;
-                        events.push(Event::SongsLoaded);
+                        self.last_loaded = Some(data);
                     }
                 }
                 Ok(Err(error)) => {
+                    keep = false;
                     self.loading_songs = false;
+                    self.refining = false;
                     self.error = Some(error);
                 }
-                Err(TryRecvError::Empty) => self.songs_rx = Some(rx),
+                Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
+                    keep = false;
                     self.loading_songs = false;
-                    self.error = Some("分类歌曲加载线程已退出".to_string());
+                    self.refining = false;
+                    if self.songs_attempted_tag.as_deref() == Some(self.tag.as_str()) {
+                        if let Some(data) = self.last_loaded.take() {
+                            self.cache.insert(self.tag.clone(), data);
+                        } else if self.songs.is_empty() {
+                            self.error = Some("音乐库歌曲加载线程已退出".to_string());
+                        }
+                        events.push(Event::SongsLoaded);
+                    }
                 }
+            }
+            if keep {
+                self.songs_rx = Some(rx);
             }
         }
 
@@ -627,16 +646,24 @@ impl MusicLibrary {
             self.songs = cached.songs.clone();
             self.info = category_info(&tag, &cached);
             self.loading_songs = false;
+            self.refining = false;
             self.songs_rx = None;
             return;
         }
         self.loading_songs = true;
+        self.refining = true;
+        self.last_loaded = None;
         self.songs.clear();
         let (tx, rx) = mpsc::channel();
         let worker_tag = tag.clone();
-        std::thread::spawn(move || {
-            let result = fetch_category_songs(&worker_tag).map(|data| (worker_tag.clone(), data));
-            let _ = tx.send(result);
+        std::thread::spawn(move || match worker_tag.as_str() {
+            ALL_RECOMMEND_TAG => stream_all_sources(&worker_tag, TagFlavor::Recommend, &tx),
+            ALL_NEW_TAG => stream_all_sources(&worker_tag, TagFlavor::New, &tx),
+            _ => {
+                let result =
+                    fetch_migu_category_songs(&worker_tag).map(|data| (worker_tag.clone(), data));
+                let _ = tx.send(result);
+            }
         });
         self.songs_rx = Some(rx);
     }
@@ -718,23 +745,19 @@ fn fetch_categories() -> Result<Vec<TagGroup>, String> {
     Ok(groups)
 }
 
-fn fetch_category_songs(tag: &str) -> Result<CategorySongs, String> {
-    match tag {
-        ALL_RECOMMEND_TAG => fetch_all_sources(TagFlavor::Recommend),
-        ALL_NEW_TAG => fetch_all_sources(TagFlavor::New),
-        _ => fetch_migu_category_songs(tag),
-    }
-}
-
 #[derive(Clone, Copy)]
 enum TagFlavor {
     Recommend,
     New,
 }
 
-/// 同时请求三个渠道，把结果合并成一个列表并按「歌名 + 首位歌手」去重。
-/// 任一渠道失败不影响其它渠道的结果；全部失败才报错。
-fn fetch_all_sources(flavor: TagFlavor) -> Result<CategorySongs, String> {
+type SongsSender = Sender<Result<(String, CategorySongs), String>>;
+type BatchSender = Sender<(Provider, Result<CategorySongs, String>)>;
+
+/// 同时请求三个渠道，并把结果增量推送给 UI：每个渠道一完成就先把当前的合并
+/// 列表发出去，界面不用等最慢的渠道。歌曲宝详情页较慢，先发列表页曲目、
+/// 后台补全封面与时长后再发一次。任一渠道失败不影响其它渠道；全部失败才报错。
+fn stream_all_sources(tag: &str, flavor: TagFlavor, tx: &SongsSender) {
     let meto_tag = match flavor {
         TagFlavor::Recommend => METO_HOT_TAG,
         TagFlavor::New => METO_NEW_TAG,
@@ -743,44 +766,89 @@ fn fetch_all_sources(flavor: TagFlavor) -> Result<CategorySongs, String> {
         TagFlavor::Recommend => GEQUBAO_HOT_TAG,
         TagFlavor::New => GEQUBAO_NEW_TAG,
     };
-    let mut results: Vec<CategorySongs> = Vec::new();
+    let mut batches: Vec<(Provider, CategorySongs)> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     std::thread::scope(|scope| {
-        let migu = scope.spawn(|| fetch_migu_category_songs(NEW_SONGS_TAG));
-        let meto = scope.spawn(|| fetch_meto_songs(meto_tag));
-        let gequbao = scope.spawn(|| fetch_gequbao_songs(gequbao_tag));
-        for handle in [migu, meto, gequbao] {
-            match handle.join() {
-                Ok(Ok(data)) => results.push(data),
-                Ok(Err(error)) => errors.push(error),
-                Err(_) => errors.push("渠道加载线程异常退出".to_string()),
+        let (batch_tx, batch_rx) = mpsc::channel();
+        {
+            let batch_tx = batch_tx.clone();
+            scope.spawn(move || {
+                send_batch(
+                    batch_tx,
+                    Provider::Migu,
+                    fetch_migu_category_songs(NEW_SONGS_TAG),
+                );
+            });
+        }
+        {
+            let batch_tx = batch_tx.clone();
+            scope.spawn(move || {
+                send_batch(batch_tx, Provider::Meto, fetch_meto_songs(meto_tag));
+            });
+        }
+        {
+            let batch_tx = batch_tx.clone();
+            scope.spawn(move || match fetch_gequbao_songs_raw(gequbao_tag) {
+                Ok(raw) => {
+                    let _ = batch_tx.send((Provider::Gequbao, Ok(raw.clone())));
+                    let mut enriched = raw;
+                    hydrate_gequbao_details(&mut enriched.songs);
+                    let _ = batch_tx.send((Provider::Gequbao, Ok(enriched)));
+                }
+                Err(error) => {
+                    let _ = batch_tx.send((Provider::Gequbao, Err(error)));
+                }
+            });
+        }
+        drop(batch_tx);
+        while let Ok((provider, result)) = batch_rx.recv() {
+            match result {
+                Ok(data) => {
+                    batches.retain(|(existing, _)| *existing != provider);
+                    batches.push((provider, data));
+                    let merged = merge_source_batches(&batches);
+                    let _ = tx.send(Ok((tag.to_string(), merged)));
+                }
+                Err(error) => errors.push(format!("{}：{error}", provider.label())),
             }
         }
     });
-    if results.is_empty() {
-        return Err(if errors.is_empty() {
+    if batches.is_empty() {
+        let message = if errors.is_empty() {
             "所有音乐渠道都没有返回歌曲".to_string()
         } else {
             errors.join("；")
-        });
+        };
+        let _ = tx.send(Err(message));
     }
-    let candidates = results.iter().map(|data| data.candidates).sum();
-    let playlists = results.iter().map(|data| data.playlists).sum();
+}
+
+fn send_batch(tx: BatchSender, provider: Provider, result: Result<CategorySongs, String>) {
+    let _ = tx.send((provider, result));
+}
+
+/// 按稳定渠道顺序合并已完成渠道的歌曲：同歌名 + 同歌手的跨渠道版本只保留
+/// 先到的，随后按歌名排序；候选数与已检查歌单数累加。
+fn merge_source_batches(batches: &[(Provider, CategorySongs)]) -> CategorySongs {
+    let candidates = batches.iter().map(|(_, data)| data.candidates).sum();
+    let playlists = batches.iter().map(|(_, data)| data.playlists).sum();
     let mut songs = Vec::new();
     let mut seen = HashSet::new();
-    for data in results {
-        for song in data.songs {
-            if seen.insert(dedupe_key(&song)) {
-                songs.push(song);
+    for provider in PROVIDERS {
+        if let Some((_, data)) = batches.iter().find(|(p, _)| *p == provider) {
+            for song in &data.songs {
+                if seen.insert(dedupe_key(song)) {
+                    songs.push(song.clone());
+                }
             }
         }
     }
     songs.sort_by(|a, b| a.title.cmp(&b.title));
-    Ok(CategorySongs {
+    CategorySongs {
         songs,
         candidates,
         playlists,
-    })
+    }
 }
 
 /// 跨渠道去重键：忽略大小写、空白、标点以及括号里的版本说明。
@@ -1121,7 +1189,16 @@ fn gequbao_get(url: &str, referer: &str) -> Result<String, String> {
         .map_err(|error| format!("读取歌曲宝响应失败：{error}"))
 }
 
+#[cfg(test)]
 fn fetch_gequbao_songs(tag: &str) -> Result<CategorySongs, String> {
+    let mut data = fetch_gequbao_songs_raw(tag)?;
+    hydrate_gequbao_details(&mut data.songs);
+    Ok(data)
+}
+
+/// 只抓歌曲宝列表页、不逐个请求详情页：聚合推荐 / 新歌先用它尽快展示歌曲，
+/// 封面与时长随后由详情补全批次跟进。
+fn fetch_gequbao_songs_raw(tag: &str) -> Result<CategorySongs, String> {
     let path = if tag == GEQUBAO_NEW_TAG {
         "/"
     } else {
@@ -1133,7 +1210,6 @@ fn fetch_gequbao_songs(tag: &str) -> Result<CategorySongs, String> {
         return Err("歌曲宝暂时没有可用歌曲".to_string());
     }
     songs.truncate(40);
-    hydrate_gequbao_details(&mut songs);
     let candidates = songs.len();
     Ok(CategorySongs {
         songs,
@@ -1197,7 +1273,7 @@ fn hydrate_gequbao_details(songs: &mut Vec<Song>) {
     if total == 0 {
         return;
     }
-    let workers = total.min(4).max(1);
+    let workers = total.min(6).max(1);
     let chunk_size = (total + workers - 1) / workers;
     let mut handles = Vec::new();
     for chunk in songs.chunks(chunk_size) {
@@ -2134,11 +2210,11 @@ mod tests {
         let groups = fetch_categories().expect("分类接口");
         assert!(!groups.is_empty());
         assert!(groups.iter().any(|g| g.name == "热门"));
-        let new_songs = fetch_category_songs(NEW_SONGS_TAG).expect("新歌速递");
+        let new_songs = fetch_migu_category_songs(NEW_SONGS_TAG).expect("新歌速递");
         assert!(!new_songs.songs.is_empty(), "新歌速递应有免费歌曲");
         let url = resolve_play_url(&new_songs.songs[0]).expect("免费曲目播放地址");
         assert!(url.starts_with("https://"));
-        let pop = fetch_category_songs("1000001672").expect("流行分类");
+        let pop = fetch_migu_category_songs("1000001672").expect("流行分类");
         assert!(!pop.songs.is_empty(), "流行分类应有免费歌曲");
         eprintln!(
             "musiclib live: groups={} new_free={}/{} pop_free={}/{}",
@@ -2157,7 +2233,7 @@ mod tests {
             eprintln!("skipping: mpv not available");
             return;
         }
-        let data = fetch_category_songs(NEW_SONGS_TAG).expect("新歌速递");
+        let data = fetch_migu_category_songs(NEW_SONGS_TAG).expect("新歌速递");
         let song = data.songs.first().expect("至少一首免费歌曲").clone();
         let url = resolve_play_url(&song).expect("播放地址");
         let mut player = crate::media::Mpv::start(false).expect("start mpv");
@@ -2196,7 +2272,7 @@ mod tests {
     #[test]
     #[ignore = "访问米兔音乐线上接口，手动运行"]
     fn live_meto_smoke() {
-        let data = fetch_category_songs(METO_HOT_TAG).expect("米兔热门");
+        let data = fetch_meto_songs(METO_HOT_TAG).expect("米兔热门");
         assert!(!data.songs.is_empty());
         assert!(data.songs.iter().any(|song| !song.cover.is_empty()));
         let url = resolve_play_url(&data.songs[0]).expect("米兔播放地址");
@@ -2212,7 +2288,7 @@ mod tests {
     #[test]
     #[ignore = "访问歌曲宝线上接口，手动运行"]
     fn live_gequbao_smoke() {
-        let data = fetch_category_songs(GEQUBAO_HOT_TAG).expect("歌曲宝热门");
+        let data = fetch_gequbao_songs(GEQUBAO_HOT_TAG).expect("歌曲宝热门");
         assert!(!data.songs.is_empty());
         assert!(data.songs.iter().any(|song| !song.cover.is_empty()));
         let url = resolve_play_url(&data.songs[0]).expect("歌曲宝播放地址");
@@ -2228,7 +2304,34 @@ mod tests {
     #[test]
     #[ignore = "访问三个线上渠道，手动运行"]
     fn live_merged_and_search_smoke() {
-        let merged = fetch_category_songs(ALL_RECOMMEND_TAG).expect("综合推荐");
+        let (tx, rx) = mpsc::channel();
+        let thread_tx = tx.clone();
+        let handle = std::thread::spawn(move || {
+            stream_all_sources(ALL_RECOMMEND_TAG, TagFlavor::Recommend, &thread_tx);
+        });
+        drop(tx);
+        let started = std::time::Instant::now();
+        let mut merged = None;
+        let mut error = None;
+        while let Ok(result) = rx.recv() {
+            match result {
+                Ok((_, data)) => {
+                    if merged.is_none() {
+                        eprintln!(
+                            "musiclib merged: first batch after {:?} ({} songs)",
+                            started.elapsed(),
+                            data.songs.len()
+                        );
+                    }
+                    merged = Some(data);
+                }
+                Err(message) => error = Some(message),
+            }
+        }
+        handle.join().ok();
+        let merged = merged
+            .ok_or_else(|| error.unwrap_or_else(|| "所有音乐渠道都没有返回歌曲".to_string()))
+            .expect("综合推荐");
         assert!(!merged.songs.is_empty());
         let providers: HashSet<Provider> = merged.songs.iter().map(|song| song.provider).collect();
         assert!(providers.len() >= 2, "综合推荐应合并至少两个渠道");
