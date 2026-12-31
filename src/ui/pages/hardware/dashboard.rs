@@ -514,6 +514,33 @@ fn services_card(ctx: &mut HwCtx, ui: &mut egui::Ui) {
                 theme::subtext()
             },
         );
+        let adu_cfg = &ctx.cfg.adu_guard;
+        let adu = &view.adu_guard;
+        let adu_th = crate::service::hardware::adu_guard::effective_threshold(adu_cfg.handle_threshold);
+        let (adu_text, adu_color) = if !adu_cfg.enabled {
+            ("已关闭".to_string(), theme::faint())
+        } else if adu.current_handles >= adu_th {
+            (
+                format!(
+                    "泄漏告警 · {} 句柄",
+                    crate::service::hardware::adu_guard::format_handles(adu.current_handles)
+                ),
+                theme::danger(),
+            )
+        } else if adu.total_kills > 0 {
+            (format!("守护中 · 已结束 {} 次", adu.total_kills), theme::mint())
+        } else if !adu.processes.is_empty() {
+            (
+                format!(
+                    "守护中 · {} 句柄",
+                    crate::service::hardware::adu_guard::format_handles(adu.current_handles)
+                ),
+                theme::mint(),
+            )
+        } else {
+            ("守护中 · ADU 未运行".to_string(), theme::mint())
+        };
+        ui_kit::kv_row(ui, "ADU 守护", &adu_text, adu_color);
         ui_kit::kv_row(
             ui,
             "采样间隔",

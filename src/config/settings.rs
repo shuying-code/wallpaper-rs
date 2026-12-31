@@ -876,6 +876,44 @@ pub struct ArmouryCfg {
     pub keyboard: KeyboardCfg,
     #[serde(default)]
     pub mouse: MouseCfg,
+    #[serde(default)]
+    pub adu_guard: AduGuardCfg,
+}
+
+/// 华硕 `ADU.exe`（ASUS DriverHub）句柄泄漏监控与自动清理配置。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AduGuardCfg {
+    /// 是否开启后台监控（托盘隐藏时仍低开销巡检）。
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 触发自动强制结束的句柄阈值（默认 5000）。
+    #[serde(default = "default_adu_handle_threshold")]
+    pub handle_threshold: u32,
+    /// 后台巡检间隔（秒，范围 3..=300，默认 10 秒）。
+    #[serde(default = "default_adu_poll_secs")]
+    pub poll_secs: u64,
+    /// 检测到句柄泄漏时是否自动强制结束 `ADU.exe`。
+    #[serde(default = "default_true")]
+    pub auto_kill: bool,
+}
+
+fn default_adu_handle_threshold() -> u32 {
+    5000
+}
+
+fn default_adu_poll_secs() -> u64 {
+    10
+}
+
+impl Default for AduGuardCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            handle_threshold: default_adu_handle_threshold(),
+            poll_secs: default_adu_poll_secs(),
+            auto_kill: true,
+        }
+    }
 }
 
 impl Default for ArmouryCfg {
@@ -887,6 +925,7 @@ impl Default for ArmouryCfg {
             fans: FansCfg::default(),
             keyboard: KeyboardCfg::default(),
             mouse: MouseCfg::default(),
+            adu_guard: AduGuardCfg::default(),
         }
     }
 }
@@ -2053,4 +2092,23 @@ mod tests {
         } // 块结束
         let _ = std::fs::remove_dir_all(&dir); // 变量 _
     } // 块结束
+
+    #[test]
+    fn legacy_armoury_config_gets_adu_guard_defaults() {
+        let mut value = serde_json::to_value(ArmouryCfg::default()).unwrap();
+        value.as_object_mut().unwrap().remove("adu_guard");
+        let parsed: ArmouryCfg = serde_json::from_value(value).unwrap();
+        assert!(parsed.adu_guard.enabled);
+        assert!(parsed.adu_guard.auto_kill);
+        assert_eq!(parsed.adu_guard.handle_threshold, 5000);
+        assert_eq!(parsed.adu_guard.poll_secs, 10);
+
+        let mut updated = parsed;
+        updated.adu_guard.handle_threshold = 10000;
+        updated.adu_guard.poll_secs = 30;
+        updated.adu_guard.auto_kill = false;
+        let encoded = serde_json::to_string(&updated).unwrap();
+        let reloaded: ArmouryCfg = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(reloaded.adu_guard, updated.adu_guard);
+    }
 } // 块结束

@@ -99,6 +99,7 @@ impl Section {
                 Tab::Mouse,
                 Tab::Lighting,
                 Tab::Fan,
+                Tab::AduGuard,
                 Tab::HardwareSettings,
             ],
             Section::Sense => &[Tab::Sense, Tab::Policy, Tab::SenseSettings],
@@ -131,6 +132,7 @@ pub enum Tab {
     Mouse,        // 达尔优鼠标
     Lighting,     // 灯效 & Aura Sync
     Fan,          // 散热 Fan Xpert
+    AduGuard,     // ADU.exe 句柄泄漏守护
     Web4k,        // 语句
     Library,      // 语句
     Slideshow,    // 语句
@@ -163,6 +165,7 @@ impl Tab {
             | Tab::Mouse
             | Tab::Lighting
             | Tab::Fan
+            | Tab::AduGuard
             | Tab::HardwareSettings => Section::Hardware,
             Tab::Sense | Tab::Policy | Tab::SenseSettings => Section::Sense,
             // 通用设置 / 关于是全局工具页，挂在「壁纸」下只为让面包屑有落点；
@@ -199,6 +202,7 @@ impl Tab {
             Tab::Mouse => "鼠标",
             Tab::Lighting => "灯效 & Aura Sync",
             Tab::Fan => "散热 Fan Xpert",
+            Tab::AduGuard => "ADU 守护",
             Tab::Web4k => "网上壁纸库",
             Tab::Library => "本地壁纸库",
             Tab::Slideshow => "轮播",
@@ -227,6 +231,7 @@ impl Tab {
                 | Tab::Mouse
                 | Tab::Lighting
                 | Tab::Fan
+                | Tab::AduGuard
                 | Tab::HardwareSettings
         )
     }
@@ -242,6 +247,7 @@ impl Tab {
             Tab::Mouse => "鼠标",
             Tab::Lighting => "灯效 & Aura",
             Tab::Fan => "散热 Fan Xpert",
+            Tab::AduGuard => "ADU 守护",
             Tab::Web4k => "在线壁纸库",
             Tab::Library => "本地壁纸库",
             Tab::Slideshow => "轮播播放",
@@ -875,6 +881,8 @@ pub struct App {
     // ---- v2：华硕硬件 ----
     /// 后台采样线程（Aura / 风扇 / 系统概览）。
     armoury: Option<crate::service::hardware::ArmouryWorker>,
+    /// 华硕 `ADU.exe` 句柄泄漏守护线程（后台常驻）。
+    adu_guard: crate::service::hardware::adu_guard::AduGuardWorker,
     /// 灯效下发中的接收端（Aura 提交约 10 秒）。
     aura_apply_rx: Option<Receiver<Result<(), String>>>,
     /// 下发期间又有新改动：完成后自动用最新配置再下发一次。
@@ -994,6 +1002,10 @@ impl App {
         crate::platform::power::install(cc.egui_ctx.clone());
         // 清理旧版本 Aura 采样留下的临时文件；只是读目录，不启动 PowerShell。
         crate::service::hardware::aura::cleanup_stale_files();
+        let adu_guard = crate::service::hardware::adu_guard::AduGuardWorker::start(
+            cfg.armoury.adu_guard.clone(),
+            config_dir().join("adu-guard-history.json"),
+        );
         crate::service::report::note("应用启动"); // 语句
         #[cfg(windows)] // 语句
         let window_hwnd = {
@@ -1149,6 +1161,7 @@ impl App {
             sense_blur_restore: None,
             sense_blur_rx: None,
             armoury: None,
+            adu_guard,
             aura_apply_rx: None,
             aura_apply_pending: false,
             aura_apply_msg: None,
@@ -1199,6 +1212,7 @@ impl App {
                     "mouse" | "em915" => Tab::Mouse,           // 达尔优 EM915 鼠标
                     "lighting" | "aura" => Tab::Lighting,      // 灯效
                     "fan" | "fanxpert" => Tab::Fan,            // 风扇
+                    "adu" | "aduguard" | "adu_guard" => Tab::AduGuard, // ADU 句柄守护
                     "web" | "netbian" | "web4k" => Tab::Web4k, // 匹配分支
                     "slideshow" => Tab::Slideshow,             // 匹配分支
                     "online" => Tab::Online,                   // 匹配分支
@@ -2233,6 +2247,7 @@ impl App {
         self.cfg.save(); // 语句
                          // 停掉动态壁纸宿主：结束 mpv 子进程并销毁桌面层窗口，避免残留。
         let _ = crate::service::wallpaper::livewall::stop(); // 变量 _
+        self.adu_guard.stop();
         self.media_mpv = None;
         self.library_mpv = None;
         // Dropping the tray icon sends Shell_NotifyIcon(NIM_DELETE).
@@ -2250,6 +2265,7 @@ impl App {
         self.force_quit = true;
         self.quit_prompt = false;
         self.shutdown_sense();
+        self.adu_guard.stop();
         self.cfg.save();
         let _ = crate::service::wallpaper::livewall::stop();
         self.live.stop();
@@ -4102,9 +4118,11 @@ impl App {
                 keyboard: w.snap_keyboard.clone(),
                 mouse: w.snap_mouse.clone(),
                 system: w.snap_system.clone(),
+                adu_guard: self.adu_guard.snapshot(),
                 elevated: crate::platform::elevate::is_elevated(),
             },
             None => HardwareView {
+                adu_guard: self.adu_guard.snapshot(),
                 elevated: crate::platform::elevate::is_elevated(),
                 ..HardwareView::default()
             },
@@ -4179,6 +4197,7 @@ impl App {
                 Tab::Mouse => crate::ui::pages::hardware::mouse::ui(&mut ctx, ui),
                 Tab::Lighting => crate::ui::pages::hardware::lighting::ui(&mut ctx, ui),
                 Tab::Fan => crate::ui::pages::hardware::fan::ui(&mut ctx, ui),
+                Tab::AduGuard => crate::ui::pages::hardware::adu_guard::ui(&mut ctx, ui),
                 _ => {}
             }
         }
@@ -5045,6 +5064,7 @@ impl App {
                 }
                 PageAction::Save => {
                     self.cfg.save();
+                    self.adu_guard.update_cfg(self.cfg.armoury.adu_guard.clone());
                     self.status = "配置已保存".to_string();
                 }
                 PageAction::ApplyAura => {
@@ -5063,6 +5083,7 @@ impl App {
                     if let Some(w) = self.armoury.as_ref() {
                         w.request_refresh();
                     }
+                    self.adu_guard.request_check();
                 }
                 PageAction::ApplyKeyboardLighting => {
                     if self.keyboard_apply_rx.is_none() {
@@ -5355,6 +5376,21 @@ impl App {
                     }
                     Err(error) => self.status = error,
                 },
+                PageAction::AduGuardCheckNow => {
+                    self.adu_guard.request_check();
+                    self.status = "正在检测 ADU.exe 句柄状态…".to_string();
+                }
+                PageAction::AduGuardKillNow(pid) => {
+                    self.adu_guard.request_kill(pid);
+                    self.status = match pid {
+                        Some(p) => format!("正在强制结束 ADU.exe (PID {p})…"),
+                        None => "正在强制结束 ADU.exe…".to_string(),
+                    };
+                }
+                PageAction::AduGuardClearHistory => {
+                    self.adu_guard.clear_history();
+                    self.status = "已清空 ADU 强制结束记录".to_string();
+                }
             }
         }
         let _ = actions;
@@ -6527,7 +6563,11 @@ impl App {
     /// 释放线程，避免在后台持续唤醒、读取注册表并跨进程调用 Aura COM。
     fn tick_hardware(&mut self, ctx: &egui::Context) {
         // 托盘隐藏或最小化时硬件页不可见，同样不启动采样线程。
+        self.adu_guard.update_cfg(self.cfg.armoury.adu_guard.clone());
         let minimized = self.window_minimized(ctx);
+        if self.tab == Tab::AduGuard && !self.window_hidden && !minimized {
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
         let want =
             self.cfg.armoury.enabled && self.tab.is_hardware() && !self.window_hidden && !minimized;
         if want {
@@ -8723,6 +8763,7 @@ impl App {
                     | Tab::Mouse
                     | Tab::Lighting
                     | Tab::Fan
+                    | Tab::AduGuard
                         if crate::platform::is_mobile() =>
                     {
                         vscroll().show(ui, |ui| {
@@ -8755,6 +8796,7 @@ impl App {
                                         Tab::Mouse => self.ui_hardware(ui, actions), // 鼠标
                                         Tab::Lighting => self.ui_hardware(ui, actions), // 灯效
                                         Tab::Fan => self.ui_hardware(ui, actions), // Fan Xpert
+                                        Tab::AduGuard => self.ui_hardware(ui, actions), // ADU 句柄守护
                                         Tab::Library => self.ui_library(ui, actions), // 匹配分支
                                         Tab::Slideshow => self.ui_slideshow(ui, actions), // 匹配分支
                                         Tab::Online => self.ui_online(ui), // 匹配分支
@@ -13042,6 +13084,7 @@ fn tab_from_index(i: usize) -> Tab {
         21 => Tab::MusicLibrary,
         22 => Tab::Keyboard,
         23 => Tab::Mouse,
+        24 => Tab::AduGuard,
         _ => Tab::Web4k, // 匹配分支
     } // 块结束
 } // 块结束
@@ -13204,6 +13247,7 @@ fn tab_subtitle(tab: Tab) -> &'static str {
         Tab::Mouse => "达尔优 EM915 · DPI · 灯效 · 按键 · 性能",
         Tab::Lighting => "官方 Aura COM · 分区开关与实时预览",
         Tab::Fan => "曲线编辑 · 实时转速需管理员",
+        Tab::AduGuard => "监控 ADU.exe 句柄泄漏 · 超阈值自动强制结束",
         Tab::Web4k => "多站点在线壁纸库",
         Tab::Library => "本地图库 · 一键设为壁纸",
         Tab::Slideshow => "定时轮播 · 播放清单",
@@ -13362,6 +13406,26 @@ fn paint_tab_icon(p: &egui::Painter, rect: egui::Rect, tab: Tab, color: Color32)
                 }
                 p.add(egui::Shape::line(pts, Stroke::new(1.4_f32, color)));
             }
+        }
+        // 盾牌 + 脉冲线：ADU 句柄守护。
+        Tab::AduGuard => {
+            let pts = vec![
+                egui::pos2(c.x - r * 0.6, c.y - r * 0.72),
+                egui::pos2(c.x + r * 0.6, c.y - r * 0.72),
+                egui::pos2(c.x + r * 0.54, c.y + r * 0.14),
+                egui::pos2(c.x, c.y + r * 0.88),
+                egui::pos2(c.x - r * 0.54, c.y + r * 0.14),
+            ];
+            p.add(egui::Shape::closed_line(pts, s));
+            let pulse = vec![
+                egui::pos2(c.x - r * 0.36, c.y + r * 0.04),
+                egui::pos2(c.x - r * 0.16, c.y + r * 0.04),
+                egui::pos2(c.x - r * 0.04, c.y - r * 0.24),
+                egui::pos2(c.x + r * 0.10, c.y + r * 0.28),
+                egui::pos2(c.x + r * 0.20, c.y + r * 0.04),
+                egui::pos2(c.x + r * 0.36, c.y + r * 0.04),
+            ];
+            p.add(egui::Shape::line(pulse, Stroke::new(1.3_f32, color)));
         }
         // 地球：网上壁纸库。
         Tab::Web4k => {

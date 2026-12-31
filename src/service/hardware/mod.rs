@@ -7,6 +7,7 @@
 //!   所以**首版只读**——读标定表与曲线，改配置只写本地，不假装能下发；
 //! - 任何设备 IO 都不允许跑在 `update()` 里，统一走后台线程按 `poll_ms` 采样。
 
+pub mod adu_guard;
 pub mod aura;
 pub mod fan;
 pub mod keyboard;
