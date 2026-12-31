@@ -1,7 +1,7 @@
 # ---- build stage ----
 FROM rust:1-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config \
+    pkg-config clang libclang-dev libv4l-dev \
     libxkbcommon-dev libgtk-3-dev libgl1-mesa-dev \
     libayatana-appindicator3-dev \
     libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev \
