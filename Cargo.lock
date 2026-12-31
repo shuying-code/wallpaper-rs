@@ -5471,6 +5471,8 @@ dependencies = [
  "tray-icon",
  "ureq",
  "url",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "winit",
  "winreg",

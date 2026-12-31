@@ -16,8 +16,17 @@
 
 #[cfg(windows)]
 pub use imp::{
-    active_video, ensure_mpv, mpv_available, poster_frame, set_live_wallpaper, stop, supported,
+    active_video, create_host_window_ex, destroy_host_window, ensure_mpv, mpv_available,
+    poster_frame, set_live_wallpaper, set_windows_options, stop, supported,
 };
+
+#[cfg(not(windows))]
+pub fn set_windows_options(
+    _backend: crate::config::LiveBackend,
+    _gpu: crate::config::LiveGpuMode,
+    _pause_on_occluded: bool,
+) {
+}
 
 #[cfg(target_os = "macos")]
 pub use macos::{
@@ -122,6 +131,7 @@ pub fn mpv_probe_report() -> String {
     }
     #[cfg(windows)]
     {
+        s.push_str(&imp::backend_probe_report());
         s.push_str(&format!(
             "mpv 路径  : {}\n",
             if imp::mpv_available() {
@@ -653,7 +663,61 @@ mod imp {
         video: PathBuf,
     }
 
+    #[derive(Clone, Copy)]
+    struct WindowsLiveOpts {
+        backend: crate::config::LiveBackend,
+        gpu: crate::config::LiveGpuMode,
+        pause_on_occluded: bool,
+    }
+
+    impl Default for WindowsLiveOpts {
+        fn default() -> Self {
+            Self {
+                backend: crate::config::LiveBackend::default(),
+                gpu: crate::config::LiveGpuMode::default(),
+                pause_on_occluded: true,
+            }
+        }
+    }
+
     static HOST: Mutex<Option<Host>> = Mutex::new(None);
+    static LIVE_OPTS: Mutex<WindowsLiveOpts> = Mutex::new(WindowsLiveOpts {
+        backend: crate::config::LiveBackend::MediaFoundation,
+        gpu: crate::config::LiveGpuMode::HighPerformance,
+        pause_on_occluded: true,
+    });
+
+    pub fn set_windows_options(
+        backend: crate::config::LiveBackend,
+        gpu: crate::config::LiveGpuMode,
+        pause_on_occluded: bool,
+    ) {
+        if let Ok(mut opts) = LIVE_OPTS.lock() {
+            opts.backend = backend;
+            opts.gpu = gpu;
+            opts.pause_on_occluded = pause_on_occluded;
+        }
+        crate::service::wallpaper::mf_live::update_runtime_options(pause_on_occluded);
+    }
+
+    fn windows_options() -> WindowsLiveOpts {
+        LIVE_OPTS.lock().map(|g| *g).unwrap_or_default()
+    }
+
+    pub(super) fn backend_probe_report() -> String {
+        let opts = windows_options();
+        let mut s = format!(
+            "动态壁纸后端: {:?}（显卡偏好={:?}，遮挡暂停={}）\n",
+            opts.backend, opts.gpu, opts.pause_on_occluded
+        );
+        if let Some(info) = crate::service::wallpaper::mf_live::runtime_info() {
+            s.push_str(&format!(
+                "MF 运行状态 : gpu={:?}, adapter={}, format={}, paused={}\n",
+                info.gpu_mode, info.adapter_name, info.pixel_format, info.paused_by_occlusion
+            ));
+        }
+        s
+    }
 
     const SM_CXVIRTUALSCREEN: i32 = 78;
     const SM_CYVIRTUALSCREEN: i32 = 79;
@@ -675,8 +739,15 @@ mod imp {
         true
     }
 
-    /// 当前正在播放的动态壁纸（mpv 若已自行退出则清空并返回 `None`）。
+    /// 当前正在播放的动态壁纸（优先检查 Media Foundation 后端，再检查 mpv）。
     pub fn active_video() -> Option<PathBuf> {
+        if let Some(v) = crate::service::wallpaper::mf_live::active_video() {
+            return Some(v);
+        }
+        mpv_active_video()
+    }
+
+    fn mpv_active_video() -> Option<PathBuf> {
         let mut guard = HOST.lock().ok()?;
         if let Some(h) = guard.as_mut() {
             match h.child.try_wait() {
@@ -690,8 +761,7 @@ mod imp {
         None
     }
 
-    /// 停止动态壁纸：结束 mpv 并销毁桌面层窗口。
-    pub fn stop() -> Result<(), String> {
+    fn stop_mpv() -> Result<(), String> {
         let mut guard = HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
         let host = guard.take();
         drop(guard);
@@ -713,17 +783,50 @@ mod imp {
         Ok(())
     }
 
-    /// 设为动态壁纸：准备宿主窗口并用 mpv 播放 `video`。
+    /// 停止动态壁纸：同时停掉 Media Foundation 后端与 mpv 宿主。
+    pub fn stop() -> Result<(), String> {
+        let r1 = crate::service::wallpaper::mf_live::stop();
+        let r2 = stop_mpv();
+        r1.and(r2)
+    }
+
+    /// 设为动态壁纸：默认先尝试 Windows 原生 Media Foundation + DirectComposition，
+    /// 失败且本机有 mpv 时自动回退 mpv。
     pub fn set_live_wallpaper(video: &Path) -> Result<(), String> {
         if !video.is_file() {
             return Err(format!("视频文件不存在：{}", video.display()));
         }
+        let opts = windows_options();
+        if opts.backend == crate::config::LiveBackend::MediaFoundation {
+            stop_mpv()?;
+            match crate::service::wallpaper::mf_live::set_live_wallpaper(
+                video,
+                opts.gpu,
+                opts.pause_on_occluded,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    crate::service::report::note(&format!(
+                        "Media Foundation 动态壁纸失败，准备尝试 mpv 回退：{e}"
+                    ));
+                    if find_mpv().is_none() {
+                        return Err(format!("Media Foundation 动态壁纸失败：{e}"));
+                    }
+                }
+            }
+        } else {
+            let _ = crate::service::wallpaper::mf_live::stop();
+        }
+        set_live_wallpaper_mpv(video)
+    }
+
+    fn set_live_wallpaper_mpv(video: &Path) -> Result<(), String> {
         let mpv = find_mpv().ok_or_else(|| {
             "未找到 mpv 播放器：请安装 mpv，或用环境变量 WALLPAPER_MPV 指定 mpv.exe 路径"
                 .to_string()
         })?;
         // 先清理上一个宿主（含旧窗口与旧 mpv）。
-        stop()?;
+        stop_mpv()?;
         let window = unsafe { create_host_window() }?;
         let child = spawn_mpv(&mpv, window, video)?;
         let mut guard = HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
@@ -809,6 +912,10 @@ mod imp {
     /// 不能写死为 `WorkerW`。创建成功后把窗口压到同级最底部——位于桌面图标之下，
     /// 只在壁纸上显示，不遮挡图标。
     unsafe fn create_host_window() -> Result<Hwnd, String> {
+        create_host_window_ex(0)
+    }
+
+    pub unsafe fn create_host_window_ex(extra_ex_style: u32) -> Result<Hwnd, String> {
         spawn_worker();
         let inst = GetModuleHandleW(std::ptr::null());
         ensure_class(inst);
@@ -829,7 +936,7 @@ mod imp {
             // size (mixed-DPI / multi-monitor layouts).
             let (w, h) = parent_client_size(parent);
             let hwnd = CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | extra_ex_style,
                 class.as_ptr(),
                 class.as_ptr(),
                 WS_CHILD | WS_VISIBLE,
@@ -891,6 +998,10 @@ mod imp {
             GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
             GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
         )
+    }
+
+    pub unsafe fn destroy_host_window(hwnd: Hwnd) {
+        destroy_window(hwnd);
     }
 
     unsafe fn destroy_window(hwnd: Hwnd) {

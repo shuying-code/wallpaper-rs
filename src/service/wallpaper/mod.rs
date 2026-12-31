@@ -4,6 +4,8 @@ pub mod albums;
 pub mod diskscan;
 pub mod engine;
 pub mod livewall;
+#[cfg(windows)]
+pub(crate) mod mf_live;
 pub mod thumbs;
 
 pub(crate) use engine::for_each_running_process;

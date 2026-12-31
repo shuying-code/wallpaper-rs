@@ -1022,7 +1022,57 @@ pub struct Config {
     /// Windows 11：尝试启用 DWM Mica / Acrylic 系统材质；失败自动回退。
     #[serde(default)]
     pub window_material: bool,
+    /// Windows 动态壁纸播放后端（默认 Media Foundation + DirectComposition，失败自动回退 mpv）。
+    #[serde(default)]
+    pub live_backend: LiveBackend,
+    /// Windows 动态壁纸显卡偏好（仅 Media Foundation 后端生效）。
+    #[serde(default)]
+    pub live_gpu: LiveGpuMode,
+    /// Windows 动态壁纸在桌面被窗口完全遮挡时自动暂停播放。
+    #[serde(default = "default_true")]
+    pub live_pause_on_occluded: bool,
 } // 块结束
+
+/// Windows 动态壁纸播放后端。
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LiveBackend {
+    /// Windows 原生 Media Foundation (`IMFMediaEngineEx`) + DirectComposition（低占用，推荐）。
+    #[default]
+    MediaFoundation,
+    /// 外部 `mpv.exe --wid` 播放器（格式兼容性更广）。
+    Mpv,
+}
+
+impl LiveBackend {
+    pub fn label(self) -> &'static str {
+        match self {
+            LiveBackend::MediaFoundation => "Media Foundation（推荐）",
+            LiveBackend::Mpv => "mpv",
+        }
+    }
+}
+
+/// Windows 动态壁纸 GPU 选择模式（Media Foundation 后端）。
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LiveGpuMode {
+    /// 优先选择高性能独立显卡（`DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE`）。
+    #[default]
+    HighPerformance,
+    /// 优先选择节能核显（`DXGI_GPU_PREFERENCE_MINIMUM_POWER`）。
+    PowerSaving,
+    /// 交给系统默认选择（`DXGI_GPU_PREFERENCE_UNSPECIFIED`）。
+    Auto,
+}
+
+impl LiveGpuMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            LiveGpuMode::HighPerformance => "独显 (高性能)",
+            LiveGpuMode::PowerSaving => "核显 (节能)",
+            LiveGpuMode::Auto => "系统自动",
+        }
+    }
+}
 
 fn default_ui_style() -> String {
     "aurora".to_string()
@@ -1208,6 +1258,9 @@ impl Default for Config {
             glass_quality: default_glass_quality(),
             reduce_motion: false,
             window_material: false,
+            live_backend: LiveBackend::default(),
+            live_gpu: LiveGpuMode::default(),
+            live_pause_on_occluded: true,
         } // 块结束
     } // 块结束
 } // 块结束
@@ -1798,6 +1851,30 @@ mod tests {
         assert_eq!(back.media.volume_for(crate::service::media::Kind::Video), 95.0);
         assert!(back.media.repeat_for(crate::service::media::Kind::Audio));
         assert!(!back.media.repeat_for(crate::service::media::Kind::Video));
+    }
+
+    #[test]
+    fn legacy_config_gets_live_wallpaper_defaults() {
+        let legacy = r#"{"folder":null,"recursive":true,"mode":"Fixed",
+            "interval_secs":60,"shuffle":false,"fit":"Fill","theme":0,
+            "last_path":null,"running":false,"search":""}"#;
+        let c: Config = serde_json::from_str(legacy).expect("legacy config should parse");
+        assert_eq!(c.live_backend, LiveBackend::MediaFoundation);
+        assert_eq!(c.live_gpu, LiveGpuMode::HighPerformance);
+        assert!(c.live_pause_on_occluded);
+    }
+
+    #[test]
+    fn live_wallpaper_settings_roundtrip() {
+        let mut c = Config::default();
+        c.live_backend = LiveBackend::Mpv;
+        c.live_gpu = LiveGpuMode::PowerSaving;
+        c.live_pause_on_occluded = false;
+        let s = serde_json::to_string(&c).expect("serialize");
+        let back: Config = serde_json::from_str(&s).expect("deserialize");
+        assert_eq!(back.live_backend, LiveBackend::Mpv);
+        assert_eq!(back.live_gpu, LiveGpuMode::PowerSaving);
+        assert!(!back.live_pause_on_occluded);
     }
 
     /// Atomic save writes config.json; reloading it preserves values; a second

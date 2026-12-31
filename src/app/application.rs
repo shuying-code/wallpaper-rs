@@ -957,6 +957,11 @@ impl App {
         theme::set_ui_style(&cfg.ui_style);
         theme::set_glass_quality(&cfg.glass_quality);
         theme::set_reduce_motion(cfg.reduce_motion);
+        crate::service::wallpaper::livewall::set_windows_options(
+            cfg.live_backend,
+            cfg.live_gpu,
+            cfg.live_pause_on_occluded,
+        );
         theme::apply(&cc.egui_ctx, cfg.theme == 1); // 调用 apply
         let window_material_active =
             cfg.window_material && crate::platform::window_material::apply(cc, cfg.theme == 1);
@@ -3089,6 +3094,14 @@ impl App {
             self.status = format!("正在设置动态壁纸：{}", path.display());
             let _ = self.wall_tx.send(WallJob::SetDynamic(path));
             return;
+        }
+        #[cfg(windows)]
+        if let AfterMpv::LiveWallpaper(path) = &after {
+            if self.cfg.live_backend == crate::config::LiveBackend::MediaFoundation {
+                let p = path.clone();
+                self.apply_live_wallpaper(&p);
+                return;
+            }
         }
         if crate::service::wallpaper::livewall::mpv_available() || !crate::service::wallpaper::livewall::supported() {
             self.run_after_mpv(after);
@@ -10248,6 +10261,95 @@ impl App {
                             let mut value = self.cfg.window_material;
                             if ui_kit::switch(ui, &mut value).changed() {
                                 self.cfg.window_material = value;
+                            }
+                        },
+                    );
+                    ui.add_space(2.0);
+                    let _ = setting_row(
+                        ui,
+                        compact,
+                        "动态壁纸引擎",
+                        "Media Foundation 原生低占用（失败自动回退 mpv）",
+                        |ui| {
+                            let mut changed = false;
+                            if segment(
+                                ui,
+                                self.cfg.live_backend == crate::config::LiveBackend::MediaFoundation,
+                                "Media Foundation",
+                            ) {
+                                self.cfg.live_backend = crate::config::LiveBackend::MediaFoundation;
+                                changed = true;
+                            }
+                            if segment(
+                                ui,
+                                self.cfg.live_backend == crate::config::LiveBackend::Mpv,
+                                "mpv",
+                            ) {
+                                self.cfg.live_backend = crate::config::LiveBackend::Mpv;
+                                changed = true;
+                            }
+                            if changed {
+                                crate::service::wallpaper::livewall::set_windows_options(
+                                    self.cfg.live_backend,
+                                    self.cfg.live_gpu,
+                                    self.cfg.live_pause_on_occluded,
+                                );
+                                self.cfg.save();
+                                if let Some(active) = self.live_video_active.clone() {
+                                    self.dispatch_live(LiveCmd::Set(active));
+                                }
+                            }
+                        },
+                    );
+                    ui.add_space(2.0);
+                    let _ = setting_row(
+                        ui,
+                        compact,
+                        "动态壁纸显卡",
+                        "仅 Media Foundation 生效；换卡后立即重建播放器",
+                        |ui| {
+                            let mut changed = false;
+                            for (mode, label) in [
+                                (crate::config::LiveGpuMode::HighPerformance, "独显"),
+                                (crate::config::LiveGpuMode::PowerSaving, "核显"),
+                                (crate::config::LiveGpuMode::Auto, "自动"),
+                            ] {
+                                if segment(ui, self.cfg.live_gpu == mode, label) {
+                                    self.cfg.live_gpu = mode;
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                crate::service::wallpaper::livewall::set_windows_options(
+                                    self.cfg.live_backend,
+                                    self.cfg.live_gpu,
+                                    self.cfg.live_pause_on_occluded,
+                                );
+                                self.cfg.save();
+                                if self.cfg.live_backend == crate::config::LiveBackend::MediaFoundation {
+                                    if let Some(active) = self.live_video_active.clone() {
+                                        self.dispatch_live(LiveCmd::Set(active));
+                                    }
+                                }
+                            }
+                        },
+                    );
+                    ui.add_space(2.0);
+                    let _ = setting_row(
+                        ui,
+                        compact,
+                        "窗口遮挡自动暂停",
+                        "桌面被最大化/全屏窗口覆盖时自动暂停动态壁纸以省显卡",
+                        |ui| {
+                            let mut value = self.cfg.live_pause_on_occluded;
+                            if ui_kit::switch(ui, &mut value).changed() {
+                                self.cfg.live_pause_on_occluded = value;
+                                crate::service::wallpaper::livewall::set_windows_options(
+                                    self.cfg.live_backend,
+                                    self.cfg.live_gpu,
+                                    self.cfg.live_pause_on_occluded,
+                                );
+                                self.cfg.save();
                             }
                         },
                     );
