@@ -1,0 +1,23 @@
+[package]
+name = "wp-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_domain"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }

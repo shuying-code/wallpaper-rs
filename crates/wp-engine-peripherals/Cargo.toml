@@ -1,0 +1,45 @@
+[package]
+name = "wp-engine-peripherals"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_engine_peripherals"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+wp-domain.workspace = true
+wp-infra-platform.workspace = true
+wp-engine-wallpaper.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,32 @@
+[package]
+name = "wp-engine-live"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_engine_live"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+wp-domain.workspace = true
+wp-engine-peripherals.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }
+
+[target.'cfg(windows)'.dependencies]
+wry.workspace = true
+tao.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }

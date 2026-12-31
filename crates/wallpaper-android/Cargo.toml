@@ -1,0 +1,64 @@
+[package]
+name = "wallpaper-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wallpaper_rs"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+wallpaper-rs.workspace = true
+wp-domain.workspace = true
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit.workspace = true
+android_logger.workspace = true
+log.workspace = true
+jni.workspace = true
+
+[package.metadata.android]
+package = "com.shuying.wallpaperrs"
+apk_name = "wallpaper-rs"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+resources = "../../assets/res"
+
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Wallpaper Studio"
+icon = "@mipmap/ic_launcher"
+has_code = true
+
+# 关键：接管所有常见配置变化，避免系统在配置变化时销毁并重建 Activity。
+# NativeActivity 重建时会在 `unloadNativeCode` 里 `dlclose` 本库，而原生事件循环
+# 线程仍在运行 → dlclose 阻塞 → 主线程卡死 → 输入超时 ANR（界面「无响应」）。
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|layoutDirection|locale|touchscreen|colorMode"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.SET_WALLPAPER"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_IMAGES"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_MEDIA_VIDEO"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.RECEIVE_BOOT_COMPLETED"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"

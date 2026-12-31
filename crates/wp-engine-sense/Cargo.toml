@@ -1,0 +1,36 @@
+[package]
+name = "wp-engine-sense"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_engine_sense"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+wp-domain.workspace = true
+wp-infra-platform.workspace = true
+wp-engine-wallpaper.workspace = true
+image.workspace = true
+nokhwa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tract-onnx.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }
+
+[target.'cfg(windows)'.dependencies]
+ort.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }

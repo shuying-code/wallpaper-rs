@@ -1,0 +1,23 @@
+[package]
+name = "wp-ui-pages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_ui_pages"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[features]
+default = ["sense", "peripherals", "live"]
+sense = []
+peripherals = []
+live = []
+
+[dependencies]
+wp-domain.workspace = true
+wp-ui-kit.workspace = true
+eframe.workspace = true
+egui.workspace = true

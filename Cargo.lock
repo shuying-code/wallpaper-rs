@@ -5446,37 +5446,38 @@ dependencies = [
 ]
 
 [[package]]
-name = "wallpaper-rs"
+name = "wallpaper-android"
 version = "0.15.4"
 dependencies = [
  "android_logger",
  "eframe",
- "egui",
- "global-hotkey",
- "gtk",
- "image",
  "jni 0.22.4",
  "log",
- "nokhwa",
- "objc",
- "ort",
+ "wallpaper-rs",
+ "winit",
+ "wp-domain",
+]
+
+[[package]]
+name = "wallpaper-rs"
+version = "0.15.4"
+dependencies = [
+ "eframe",
+ "egui",
+ "image",
  "raw-window-handle",
  "rfd",
  "semver",
- "serde",
  "serde_json",
- "sha2",
- "tao",
- "tract-onnx",
- "tray-icon",
- "ureq",
- "url",
  "windows",
- "windows-core",
- "windows-sys 0.61.2",
- "winit",
- "winreg",
- "wry",
+ "wp-domain",
+ "wp-engine-live",
+ "wp-engine-peripherals",
+ "wp-engine-sense",
+ "wp-engine-wallpaper",
+ "wp-infra-platform",
+ "wp-ui-kit",
+ "wp-ui-pages",
 ]
 
 [[package]]
@@ -6304,6 +6305,122 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "wp-domain"
+version = "0.15.4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "wp-engine-live"
+version = "0.15.4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tao",
+ "ureq",
+ "url",
+ "windows",
+ "wp-domain",
+ "wp-engine-peripherals",
+ "wry",
+]
+
+[[package]]
+name = "wp-engine-peripherals"
+version = "0.15.4"
+dependencies = [
+ "egui",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+ "windows",
+ "windows-sys 0.61.2",
+ "winreg",
+ "wp-domain",
+ "wp-engine-wallpaper",
+ "wp-infra-platform",
+]
+
+[[package]]
+name = "wp-engine-sense"
+version = "0.15.4"
+dependencies = [
+ "image",
+ "nokhwa",
+ "ort",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tract-onnx",
+ "ureq",
+ "windows",
+ "wp-domain",
+ "wp-engine-wallpaper",
+ "wp-infra-platform",
+]
+
+[[package]]
+name = "wp-engine-wallpaper"
+version = "0.15.4"
+dependencies = [
+ "image",
+ "objc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "url",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "wp-domain",
+ "wp-infra-platform",
+]
+
+[[package]]
+name = "wp-infra-platform"
+version = "0.15.4"
+dependencies = [
+ "eframe",
+ "egui",
+ "global-hotkey",
+ "gtk",
+ "raw-window-handle",
+ "rfd",
+ "tray-icon",
+ "url",
+ "windows",
+ "windows-sys 0.61.2",
+ "winreg",
+ "wp-domain",
+]
+
+[[package]]
+name = "wp-ui-kit"
+version = "0.15.4"
+dependencies = [
+ "eframe",
+ "egui",
+ "image",
+]
+
+[[package]]
+name = "wp-ui-pages"
+version = "0.15.4"
+dependencies = [
+ "eframe",
+ "egui",
+ "wp-domain",
+ "wp-ui-kit",
+]
 
 [[package]]
 name = "writeable"

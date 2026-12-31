@@ -1,176 +1,87 @@
-[package]
-name = "wallpaper-rs"
+[workspace]
+resolver = "2"
+members = [
+    "crates/wp-domain",
+    "crates/wp-ui-kit",
+    "crates/wp-infra-platform",
+    "crates/wp-engine-wallpaper",
+    "crates/wp-engine-sense",
+    "crates/wp-engine-peripherals",
+    "crates/wp-engine-live",
+    "crates/wp-ui-pages",
+    "crates/wallpaper-app",
+    "crates/wallpaper-android",
+]
+default-members = ["crates/wallpaper-app"]
+
+[workspace.package]
 version = "0.15.4"
 edition = "2021"
-description = "Cross-platform desktop wallpaper app (Windows/macOS/Linux): fixed wallpaper or slideshow/rotation, built with Rust + egui."
 license = "MIT"
-readme = "README.md"
 repository = "https://github.com/shuying-code/wallpaper-rs"
-keywords = ["wallpaper", "desktop", "slideshow", "egui", "gui"]
-categories = ["gui", "multimedia"]
 
-[[bin]]
-name = "wallpaper-rs"
-path = "src/main.rs"
+[workspace.dependencies]
+wp-domain = { path = "crates/wp-domain" }
+wp-ui-kit = { path = "crates/wp-ui-kit" }
+wp-infra-platform = { path = "crates/wp-infra-platform" }
+wp-engine-wallpaper = { path = "crates/wp-engine-wallpaper" }
+wp-engine-sense = { path = "crates/wp-engine-sense" }
+wp-engine-peripherals = { path = "crates/wp-engine-peripherals" }
+wp-engine-live = { path = "crates/wp-engine-live" }
+wp-ui-pages = { path = "crates/wp-ui-pages" }
+wallpaper-rs = { path = "crates/wallpaper-app" }
 
-[lib]
-name = "wallpaper_rs"
-path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]
-
-[features]
-default = []
-
-[dependencies]
-eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.29"
-# CPU 回退使用纯 Rust 推理。
-tract-onnx = "0.23"
-sha2 = "0.10"
-nokhwa = { version = "0.10", features = ["input-native"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
 url = "2"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
-# `cookies`：在同一个 agent 内持久化站点下发的 Cookie。彼岸图网（pic.netbian.com）
-# 位于百度 WAF 之后，会下发 abymg_id 等令牌；缺少 Cookie 时后续请求会被拦截，
-# 表现为「接口访问不通」。共享带 Cookie 罐的 agent 后可稳定长期浏览。
+sha2 = "0.10"
 raw-window-handle = "0.6"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-# 桌面端 ureq 使用「系统证书存储」（native-certs）：部分环境（企业 / 运营商 TLS
-# 中间代理）下 GitHub 等站点的证书链不在内置根列表里，用系统存储才能正常校验
-# （否则 mpv 按需下载会报 UnknownIssuer）。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif", "tiff"] }
+tract-onnx = "0.23"
+nokhwa = { version = "0.10", features = ["input-native"] }
 ureq = { version = "2", default-features = false, features = ["tls", "native-certs", "json", "cookies"] }
 rfd = "0.14"
 tray-icon = "0.26"
-
-[target.'cfg(windows)'.dependencies]
-winreg = "0.52"
-# 后台线程降权（缩略图/预览解码、截帧、虚化等）：把 CPU 避让给 UI 线程，
-# 让老机器在滚动图库、切换壁纸时也不容易被后台解码抢满核心。
-windows-sys = { version = "0.61", default-features = false, features = [
-    "Win32_Devices_DeviceAndDriverInstallation",
-    "Win32_Devices_HumanInterfaceDevice",
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_IO",
-    "Win32_System_JobObjects",
-    "Win32_System_Pipes",
-    "Win32_System_Threading",
-    "Win32_UI_Controls",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
-# 人脸检测 / 特征提取优先走 ONNX Runtime DirectML：同一 EP 覆盖 NVIDIA、
-# AMD、Intel 的 DirectX 12 显卡，无需分别接入 CUDA / ROCm / OpenVINO。
-# `load-dynamic` 不把 ONNX Runtime 链接进 exe，也不需要构建机下载 DLL；GPU
-# 运行库作为可选包按需下载，初始化或建会话失败时由 `sense::infer` 自动回退到
-# tract CPU。
-ort = { version = "=2.0.0-rc.10", default-features = false, features = [
-    "std",
-    "load-dynamic",
-    "directml",
-] }
-# 电视直播：隐藏的 WebView2 鉴权宿主运行在独立进程，避免阻塞 eframe 主循环。
 wry = "0.57.3"
 tao = "0.37.3"
-# 动态壁纸原生播放后端（Media Foundation IMFMediaEngineEx + DirectComposition）。
-windows = { version = "0.62", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_DirectComposition",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_Graphics_Dwm",
-    "Win32_Graphics_Gdi",
-    "Win32_Media_MediaFoundation",
-    "Win32_System_Com",
-    "Win32_UI_WindowsAndMessaging",
-] }
+windows = "0.62"
 windows-core = "0.62"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# macOS 动态壁纸宿主用 Cocoa 建桌面层无边框窗口（objc 提供 msg_send! 宏）。
+windows-sys = { version = "0.61", default-features = false }
+winreg = "0.52"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "directml"] }
 objc = "0.2"
-
-[target.'cfg(all(not(windows), not(target_os = "android")))'.dependencies]
 global-hotkey = "0.6"
-
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
-# Linux 托盘（tray-icon）用 `muda` 的 GTK3 后端创建菜单：GTK 必须先初始化，否则
-# 创建菜单时会在 gtk 内部 panic（“GTK has not been initialized. Call `gtk::init`
-# first.”）。这里直接依赖 gtk（与 tray-icon 用的版本一致）以便显式初始化。
 gtk = "0.18"
-
-[target.'cfg(target_os = "android")'.dependencies]
-# Android 系统根证书不是 PEM 文件，`native-certs` 会加载到空的根证书库，导致所有
-# HTTPS 请求以 UnknownIssuer 失败（网上壁纸库「请求失败 / 挑战请求失败」即由此而来）。
-# 因此 Android 只用内置的 webpki-roots：仅启用 `tls`（默认即携带内置根证书），
-# 不使用 `native-certs`。
-ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }
 winit = { version = "0.30", features = ["android-native-activity"] }
 android_logger = "0.13"
 log = "0.4"
-# JNI 桥接：读取系统栏安全区（Insets）并经 WallpaperManager 设置壁纸。
 jni = "0.22"
 
-[package.metadata.android]
-package = "com.shuying.wallpaperrs"
-apk_name = "wallpaper-rs"
-build_targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
-resources = "assets/res"
+[profile.dev]
+debug = "line-tables-only"
 
-[package.metadata.android.sdk]
-min_sdk_version = 24
-target_sdk_version = 34
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
 
-[package.metadata.android.application]
-label = "Wallpaper Studio"
-icon = "@mipmap/ic_launcher"
-has_code = true
-
-# 关键：接管所有常见配置变化，避免系统在配置变化时销毁并重建 Activity。
-# NativeActivity 重建时会在 `unloadNativeCode` 里 `dlclose` 本库，而原生事件循环
-# 线程仍在运行 → dlclose 阻塞 → 主线程卡死 → 输入超时 ANR（界面「无响应」）。
-[package.metadata.android.application.activity]
-config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|layoutDirection|locale|touchscreen|colorMode"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.SET_WALLPAPER"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.INTERNET"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.READ_EXTERNAL_STORAGE"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.READ_MEDIA_IMAGES"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.READ_MEDIA_VIDEO"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.RECEIVE_BOOT_COMPLETED"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.POST_NOTIFICATIONS"
+[profile.release-fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
 
 [profile.release]
 # 老机器优先：全局用 opt-level=2（体积更小、编译/分页友好），仅对纯 CPU
-# 热点依赖固定 3，兼顾「流畅度」与「包体积」。fat LTO + codegen-units=1
+# 热点依赖固定 3，兼顾「流畅度」与「包体积」。thin LTO + codegen-units=1
 # 跨 crate 内联；panic=abort 去掉 unwind 表；strip 去掉符号表。
 opt-level = 2
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
-incremental = false
 
 # 图像解码 + 压缩/色彩转换 + ONNX CPU 推理是纯 CPU 热点（缩略图、预览、人脸、
 # gzip 解压、ICC 色彩管理）。全局已降为 opt-level=2；这里显式固定热点依赖到 3，

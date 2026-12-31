@@ -1,0 +1,16 @@
+[package]
+name = "wp-ui-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_ui_kit"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true

@@ -1,0 +1,50 @@
+[package]
+name = "wallpaper-rs"
+version.workspace = true
+edition.workspace = true
+description = "Cross-platform desktop wallpaper app (Windows/macOS/Linux): fixed wallpaper or slideshow/rotation, built with Rust + egui."
+license.workspace = true
+repository.workspace = true
+keywords = ["wallpaper", "desktop", "slideshow", "egui", "gui"]
+categories = ["gui", "multimedia"]
+
+[[bin]]
+name = "wallpaper-rs"
+path = "src/main.rs"
+
+[lib]
+name = "wallpaper_app"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[features]
+default = ["sense", "peripherals", "live"]
+sense = ["dep:wp-engine-sense", "wp-ui-pages/sense"]
+peripherals = ["dep:wp-engine-peripherals", "wp-ui-pages/peripherals"]
+live = ["dep:wp-engine-live", "wp-ui-pages/live"]
+
+[dependencies]
+wp-domain.workspace = true
+wp-ui-kit.workspace = true
+wp-infra-platform.workspace = true
+wp-engine-wallpaper.workspace = true
+wp-ui-pages.workspace = true
+wp-engine-sense = { workspace = true, optional = true }
+wp-engine-peripherals = { workspace = true, optional = true }
+wp-engine-live = { workspace = true, optional = true }
+
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+raw-window-handle.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }

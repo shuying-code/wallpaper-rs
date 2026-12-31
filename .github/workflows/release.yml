@@ -391,7 +391,7 @@ jobs:
           export CARGO_APK_RELEASE_KEYSTORE="$PWD/release.jks"
           export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
           export CARGO_APK_RELEASE_KEYSTORE_KEY_PASSWORD=android
-          cargo apk build --release --lib
+          cargo apk build --release --lib -p wallpaper-android
       - name: Bundle video live-wallpaper service into APK
         env:
           CARGO_APK_RELEASE_KEYSTORE: ${{ github.workspace }}/release.jks
