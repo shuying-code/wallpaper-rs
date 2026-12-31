@@ -168,6 +168,7 @@ fn poster_frame_shared(video: &Path, out: &Path) -> Result<(), String> {
         .arg("--no-input-default-bindings")
         .arg("--keep-open=no")
         .arg("--idle=no")
+        .arg("--hwdec=no")
         .arg(format!("--o={}", out.display()))
         .arg("--frames=1")
         .arg("--start=1.0")
@@ -200,7 +201,13 @@ fn poster_frame_shared(video: &Path, out: &Path) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let _ = child.kill();
-    let _ = child.wait();
+    let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < wait_deadline {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
     if out.is_file() {
         Ok(())
     } else {
@@ -210,6 +217,101 @@ fn poster_frame_shared(video: &Path, out: &Path) -> Result<(), String> {
 
 #[cfg(all(not(windows), not(target_os = "android")))]
 use std::path::{Path, PathBuf};
+
+/// 构造一行以 `\n` 结尾的 mpv JSON IPC 命令，正确转义 Windows 路径反斜杠、引号与 Unicode。
+#[cfg(any(windows, test))]
+fn build_ipc_command(args: &[&str], request_id: u64) -> String {
+    let mut line = serde_json::json!({
+        "command": args,
+        "request_id": request_id,
+    })
+    .to_string();
+    line.push('\n');
+    line
+}
+
+/// 解析一行 mpv JSON IPC 返回：忽略异步 `event` 或不匹配的 `request_id`。
+#[cfg(any(windows, test))]
+fn parse_ipc_reply(line: &str, expected_id: u64) -> Option<Result<(), String>> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let id = value.get("request_id")?.as_u64()?;
+    if id != expected_id {
+        return None;
+    }
+    match value.get("error").and_then(|v| v.as_str()) {
+        Some("success") => Some(Ok(())),
+        Some(err) => Some(Err(format!("mpv IPC 返回错误：{err}"))),
+        None => Some(Err("mpv IPC 返回缺少 error 字段".to_string())),
+    }
+}
+
+#[cfg(any(windows, test))]
+const MAX_STUCK_MPV_TRACKED: usize = 8;
+
+#[cfg(any(windows, test))]
+trait Reapable {
+    fn pid(&self) -> u32;
+    fn is_exited(&mut self) -> bool;
+}
+
+#[cfg(any(windows, test))]
+impl Reapable for std::process::Child {
+    fn pid(&self) -> u32 {
+        self.id()
+    }
+
+    fn is_exited(&mut self) -> bool {
+        !matches!(self.try_wait(), Ok(None))
+    }
+}
+
+/// 跟踪退出卡死（例如卡在显卡驱动/内核态）的 `mpv` 子进程，防止轮播不断派生僵尸进程。
+#[cfg(any(windows, test))]
+struct StuckProcessTracker<T> {
+    entries: Vec<T>,
+}
+
+#[cfg(any(windows, test))]
+impl<T: Reapable> StuckProcessTracker<T> {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn reap(&mut self) {
+        self.entries.retain_mut(|item| !item.is_exited());
+    }
+
+    fn record(&mut self, child: T) {
+        self.reap();
+        if self.entries.len() >= MAX_STUCK_MPV_TRACKED {
+            self.entries.remove(0);
+        }
+        self.entries.push(child);
+    }
+
+    fn active_pids(&mut self) -> Vec<u32> {
+        self.reap();
+        self.entries.iter().map(Reapable::pid).collect()
+    }
+
+    fn check_can_spawn(&mut self) -> Result<(), String> {
+        let pids = self.active_pids();
+        if pids.is_empty() {
+            return Ok(());
+        }
+        let pid_list = pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(format!(
+            "检测到上一任 mpv.exe（PID: {pid_list}）未能正常退出（可能卡在显卡驱动或内核态）；\
+             已暂停新建 mpv 进程以防僵尸进程堆积，建议重启系统或切换为 Media Foundation 后端"
+        ))
+    }
+}
 
 /// Linux（X11）动态壁纸宿主：创建 `_NET_WM_WINDOW_TYPE_DESKTOP` 类型的全屏窗口并
 /// 压到最底层，再用 mpv 渲染进去。Wayland 会话（没有 `DISPLAY`）不支持。
@@ -656,11 +758,12 @@ mod imp {
 
     type Hwnd = isize;
 
-    /// 当前宿主：桌面层窗口 + 播放它的 mpv 子进程。
+    /// 当前宿主：桌面层窗口 + 播放它的 mpv 子进程 + IPC 管道名。
     struct Host {
         window: Hwnd,
         child: Child,
         video: PathBuf,
+        ipc_pipe: String,
     }
 
     #[derive(Clone, Copy)]
@@ -681,6 +784,8 @@ mod imp {
     }
 
     static HOST: Mutex<Option<Host>> = Mutex::new(None);
+    static STUCK_MPV: Mutex<super::StuckProcessTracker<Child>> =
+        Mutex::new(super::StuckProcessTracker::new());
     static LIVE_OPTS: Mutex<WindowsLiveOpts> = Mutex::new(WindowsLiveOpts {
         backend: crate::config::LiveBackend::MediaFoundation,
         gpu: crate::config::LiveGpuMode::HighPerformance,
@@ -716,6 +821,17 @@ mod imp {
                 info.gpu_mode, info.adapter_name, info.pixel_format, info.paused_by_occlusion
             ));
         }
+        if let Ok(mut stuck) = STUCK_MPV.lock() {
+            let pids = stuck.active_pids();
+            if !pids.is_empty() {
+                let list = pids
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                s.push_str(&format!("卡死 mpv    : PID {list}\n"));
+            }
+        }
         s
     }
 
@@ -726,7 +842,9 @@ mod imp {
     const WS_VISIBLE: u32 = 0x1000_0000;
     const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
     const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
+    const WM_CLOSE: u32 = 0x0010;
     const HWND_BOTTOM: isize = 1;
     /// 目标线程若「未响应」立即返回，别把调用线程（动态壁纸宿主线程）拖住。
     const SMTO_ABORTIFHUNG: u32 = 0x0002;
@@ -761,24 +879,192 @@ mod imp {
         None
     }
 
+    fn mpv_ipc_pipe_name() -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        format!(r"\\.\pipe\wallpaper-rs-live-{}-{seq}", std::process::id())
+    }
+
+    fn assign_to_kill_on_close_job(child: &Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        static JOB: OnceLock<Option<isize>> = OnceLock::new();
+        let job_handle = JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return None;
+            }
+            Some(job as isize)
+        });
+        if let Some(job) = *job_handle {
+            unsafe {
+                let _ = AssignProcessToJobObject(job as _, child.as_raw_handle() as _);
+            }
+        }
+    }
+
+    fn send_ipc_command(
+        pipe: &str,
+        args: &[&str],
+        wait_reply: bool,
+        timeout: std::time::Duration,
+    ) -> Result<(), String> {
+        use std::io::{ErrorKind, Read, Write};
+        use std::os::windows::io::AsRawHandle;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        const ERROR_PIPE_BUSY: i32 = 231;
+
+        let pipe = pipe.to_string();
+        let payload = super::build_ipc_command(args, 1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let deadline = Instant::now() + timeout;
+
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(), String> {
+                let mut file = loop {
+                    match std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&pipe)
+                    {
+                        Ok(f) => break f,
+                        Err(e)
+                            if Instant::now() < deadline
+                                && (e.kind() == ErrorKind::NotFound
+                                    || e.raw_os_error() == Some(ERROR_PIPE_BUSY)) =>
+                        {
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                        Err(e) => return Err(format!("连接 mpv IPC 管道失败：{e}")),
+                    }
+                };
+                file.write_all(payload.as_bytes())
+                    .and_then(|()| file.flush())
+                    .map_err(|e| format!("写入 mpv IPC 命令失败：{e}"))?;
+                if !wait_reply {
+                    return Ok(());
+                }
+                let mut pending = Vec::new();
+                let mut buf = [0u8; 4096];
+                while Instant::now() < deadline {
+                    let mut available = 0u32;
+                    let ok = unsafe {
+                        PeekNamedPipe(
+                            file.as_raw_handle() as _,
+                            std::ptr::null_mut(),
+                            0,
+                            std::ptr::null_mut(),
+                            &mut available,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if ok == 0 {
+                        return Err("mpv IPC 管道已断开".to_string());
+                    }
+                    if available == 0 {
+                        std::thread::sleep(Duration::from_millis(15));
+                        continue;
+                    }
+                    let want = (available as usize).min(buf.len());
+                    let n = file
+                        .read(&mut buf[..want])
+                        .map_err(|e| format!("读取 mpv IPC 回复失败：{e}"))?;
+                    if n == 0 {
+                        return Err("mpv IPC 管道提前结束".to_string());
+                    }
+                    pending.extend_from_slice(&buf[..n]);
+                    while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                        let line_bytes: Vec<u8> = pending.drain(..=pos).collect();
+                        if let Ok(line) = std::str::from_utf8(&line_bytes) {
+                            if let Some(reply) = super::parse_ipc_reply(line.trim_end(), 1) {
+                                return reply;
+                            }
+                        }
+                    }
+                }
+                Err("等待 mpv IPC 回复超时".to_string())
+            })();
+            let _ = tx.send(result);
+        });
+
+        while Instant::now() < deadline {
+            crate::platform::power::pump_thread_messages();
+            match rx.try_recv() {
+                Ok(res) => return res,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err("mpv IPC 通信线程意外退出".to_string());
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        Err("mpv IPC 操作超时".to_string())
+    }
+
+    fn wait_child_pumping(child: &mut Child, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            crate::platform::power::pump_thread_messages();
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => return true,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        }
+        !matches!(child.try_wait(), Ok(None))
+    }
+
+    fn shutdown_host(mut h: Host) {
+        use std::time::Duration;
+        let pid = h.child.id();
+        // 先在宿主窗口仍存活时通过 IPC 发送 `quit`，让 mpv 正常释放 DXGI / GPU 资源；
+        // 直接强杀或提前销毁父窗口容易触发显卡驱动退出锁死。
+        if matches!(h.child.try_wait(), Ok(None)) {
+            let _ = send_ipc_command(&h.ipc_pipe, &["quit"], false, Duration::from_millis(400));
+            let _ = wait_child_pumping(&mut h.child, Duration::from_millis(1800));
+        }
+        if matches!(h.child.try_wait(), Ok(None)) {
+            crate::service::report::note(&format!(
+                "mpv.exe（PID {pid}）未在限时内响应 IPC quit，尝试强制结束"
+            ));
+            let _ = h.child.kill();
+            let _ = wait_child_pumping(&mut h.child, Duration::from_secs(2));
+        }
+        unsafe { destroy_window(h.window) };
+        if matches!(h.child.try_wait(), Ok(None)) {
+            crate::service::report::note(&format!(
+                "警告：mpv.exe（PID {pid}）强制结束后仍未退出（疑似卡在显卡驱动/内核态）"
+            ));
+            if let Ok(mut stuck) = STUCK_MPV.lock() {
+                stuck.record(h.child);
+            }
+        }
+    }
+
     fn stop_mpv() -> Result<(), String> {
         let mut guard = HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
         let host = guard.take();
         drop(guard);
-        if let Some(mut h) = host {
-            // 先销毁宿主窗口再等 mpv：wait 最多 3 秒，期间不能让一个「无人泵
-            // 消息」的窗口继续存在，否则 Explorer / DWM 的同步消息会一起卡住。
-            unsafe { destroy_window(h.window) };
-            let _ = h.child.kill();
-            // 有界等待：kill 已发 TerminateProcess，正常瞬时退出；万一 mpv 挂死，
-            // 也不能无限 `wait()` 把调用线程（可能是 UI 线程）拖住。
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-            while std::time::Instant::now() < deadline {
-                match h.child.try_wait() {
-                    Ok(Some(_)) | Err(_) => break,
-                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-                }
-            }
+        if let Some(h) = host {
+            shutdown_host(h);
         }
         Ok(())
     }
@@ -791,20 +1077,22 @@ mod imp {
     }
 
     /// 设为动态壁纸：默认先尝试 Windows 原生 Media Foundation + DirectComposition，
-    /// 失败且本机有 mpv 时自动回退 mpv。
+    /// 失败且本机有 mpv 时自动回退 mpv。回退期间保留存活的 mpv 宿主以便通过 IPC 复用。
     pub fn set_live_wallpaper(video: &Path) -> Result<(), String> {
         if !video.is_file() {
             return Err(format!("视频文件不存在：{}", video.display()));
         }
         let opts = windows_options();
         if opts.backend == crate::config::LiveBackend::MediaFoundation {
-            stop_mpv()?;
             match crate::service::wallpaper::mf_live::set_live_wallpaper(
                 video,
                 opts.gpu,
                 opts.pause_on_occluded,
             ) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    let _ = stop_mpv();
+                    return Ok(());
+                }
                 Err(e) => {
                     crate::service::report::note(&format!(
                         "Media Foundation 动态壁纸失败，准备尝试 mpv 回退：{e}"
@@ -821,19 +1109,66 @@ mod imp {
     }
 
     fn set_live_wallpaper_mpv(video: &Path) -> Result<(), String> {
+        let existing = {
+            let mut guard = HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
+            guard.take()
+        };
+        if let Some(mut h) = existing {
+            let alive = matches!(h.child.try_wait(), Ok(None));
+            let win_ok = unsafe { IsWindow(h.window) != 0 };
+            if alive && win_ok {
+                unsafe { sync_mpv_host_size(h.window) };
+                let video_str = video.to_string_lossy();
+                match send_ipc_command(
+                    &h.ipc_pipe,
+                    &["loadfile", &video_str, "replace"],
+                    true,
+                    std::time::Duration::from_secs(2),
+                ) {
+                    Ok(()) => {
+                        h.video = video.to_path_buf();
+                        let mut guard =
+                            HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
+                        *guard = Some(h);
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        crate::service::report::note(&format!(
+                            "复用 mpv（PID {}）切换视频失败，将重建宿主：{e}",
+                            h.child.id()
+                        ));
+                    }
+                }
+            }
+            shutdown_host(h);
+        }
+
+        if let Ok(mut stuck) = STUCK_MPV.lock() {
+            if let Err(msg) = stuck.check_can_spawn() {
+                crate::service::report::note(&msg);
+                return Err(msg);
+            }
+        }
+
         let mpv = find_mpv().ok_or_else(|| {
             "未找到 mpv 播放器：请安装 mpv，或用环境变量 WALLPAPER_MPV 指定 mpv.exe 路径"
                 .to_string()
         })?;
-        // 先清理上一个宿主（含旧窗口与旧 mpv）。
-        stop_mpv()?;
         let window = unsafe { create_host_window() }?;
-        let child = spawn_mpv(&mpv, window, video)?;
+        let ipc_pipe = mpv_ipc_pipe_name();
+        let child = match spawn_mpv(&mpv, window, video, &ipc_pipe) {
+            Ok(c) => c,
+            Err(e) => {
+                unsafe { destroy_window(window) };
+                return Err(e);
+            }
+        };
         let mut guard = HOST.lock().map_err(|_| "动态壁纸状态锁失效".to_string())?;
         *guard = Some(Host {
             window,
             child,
             video: video.to_path_buf(),
+            ipc_pipe,
         });
         Ok(())
     }
@@ -862,6 +1197,7 @@ mod imp {
             .arg("--no-input-default-bindings")
             .arg("--keep-open=no")
             .arg("--idle=no")
+            .arg("--hwdec=no")
             .arg(format!("--o={}", out.display()))
             .arg("--frames=1")
             .arg("--start=1.0")
@@ -896,7 +1232,13 @@ mod imp {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
         let _ = child.kill();
-        let _ = child.wait();
+        let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < wait_deadline {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
         if out.is_file() {
             Ok(())
         } else {
@@ -1000,13 +1342,38 @@ mod imp {
         )
     }
 
+    unsafe fn sync_mpv_host_size(hwnd: Hwnd) {
+        let parent = GetParent(hwnd);
+        if parent == 0 {
+            return;
+        }
+        let (w, h) = parent_client_size(parent);
+        let mut cur = Rect::default();
+        if GetClientRect(hwnd, &mut cur) != 0
+            && (cur.right - cur.left) == w
+            && (cur.bottom - cur.top) == h
+        {
+            return;
+        }
+        SetWindowPos(
+            hwnd as *mut c_void,
+            std::ptr::null_mut(),
+            0,
+            0,
+            w,
+            h,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+
     pub unsafe fn destroy_host_window(hwnd: Hwnd) {
         destroy_window(hwnd);
     }
 
     unsafe fn destroy_window(hwnd: Hwnd) {
-        if hwnd != 0 && IsWindow(hwnd) != 0 {
-            DestroyWindow(hwnd);
+        if hwnd != 0 && IsWindow(hwnd) != 0 && DestroyWindow(hwnd) == 0 {
+            // 跨线程销毁（如 `hard_exit`）会失败，改发 WM_CLOSE 给所属线程处理。
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
     }
 
@@ -1253,11 +1620,14 @@ mod imp {
             });
         }
         drop(tx);
-        rx.into_iter().flatten().next().unwrap_or_else(|| MpvRelease {
-            tag: FALLBACK_TAG.to_string(),
-            url: FALLBACK_URL.to_string(),
-            sha256: FALLBACK_SHA256.to_string(),
-        })
+        rx.into_iter()
+            .flatten()
+            .next()
+            .unwrap_or_else(|| MpvRelease {
+                tag: FALLBACK_TAG.to_string(),
+                url: FALLBACK_URL.to_string(),
+                sha256: FALLBACK_SHA256.to_string(),
+            })
     }
 
     fn query_mpv_release(api: &str) -> Option<MpvRelease> {
@@ -1430,8 +1800,7 @@ mod imp {
                 std::fs::remove_dir_all(&final_dir)
                     .map_err(|e| format!("清理损坏的 mpv 版本目录失败：{e}"))?;
             }
-            std::fs::rename(&stage, &final_dir)
-                .map_err(|e| format!("启用新 mpv 版本失败：{e}"))?;
+            std::fs::rename(&stage, &final_dir).map_err(|e| format!("启用新 mpv 版本失败：{e}"))?;
         }
         set_current_tag(root, tag)?;
         cleanup_old_mpv(root, tag);
@@ -1589,12 +1958,13 @@ mod imp {
             .find(|p| p.is_file())
     }
 
-    /// 用 mpv 把 `video` 循环渲染进 `window`。
-    fn spawn_mpv(mpv: &Path, window: Hwnd, video: &Path) -> Result<Child, String> {
+    /// 用 mpv 把 `video` 循环渲染进 `window`，并启用命名管道 IPC 以便切换视频时复用进程。
+    fn spawn_mpv(mpv: &Path, window: Hwnd, video: &Path, ipc_pipe: &str) -> Result<Child, String> {
         use std::os::windows::process::CommandExt;
         let mut cmd = Command::new(mpv);
         cmd.arg("--no-config")
             .arg(format!("--wid={window}"))
+            .arg(format!("--input-ipc-server={ipc_pipe}"))
             .arg("--loop-file=inf")
             .arg("--no-audio")
             .arg("--no-osc")
@@ -1621,7 +1991,9 @@ mod imp {
         if let Ok(log) = std::env::var("WALLPAPER_MPV_LOG") {
             cmd.arg(format!("--log-file={log}"));
         }
-        cmd.spawn().map_err(|e| format!("启动 mpv 失败：{e}"))
+        let child = cmd.spawn().map_err(|e| format!("启动 mpv 失败：{e}"))?;
+        assign_to_kill_on_close_job(&child);
+        Ok(child)
     }
 
     /// 生成以 NUL 结尾的 UTF-16 字符串。
@@ -1691,6 +2063,8 @@ mod imp {
             param: *mut c_void,
         ) -> Hwnd;
         fn DestroyWindow(hwnd: Hwnd) -> i32;
+        fn PostMessageW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetParent(hwnd: Hwnd) -> Hwnd;
         fn SetWindowPos(
             hwnd: *mut c_void,
             insert_after: *mut c_void,
@@ -1789,5 +2163,106 @@ mod imp {
                 eprintln!("{}: {}", i + 1, u);
             }
         }
+
+        #[test]
+        fn mpv_ipc_pipe_name_is_unique_and_well_formed() {
+            let a = mpv_ipc_pipe_name();
+            let b = mpv_ipc_pipe_name();
+            assert_ne!(a, b);
+            assert!(a.starts_with(r"\\.\pipe\wallpaper-rs-live-"));
+            assert!(b.starts_with(r"\\.\pipe\wallpaper-rs-live-"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod livewall_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct FakeProc {
+        pid: u32,
+        exited: Arc<Mutex<bool>>,
+    }
+
+    impl Reapable for FakeProc {
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        fn is_exited(&mut self) -> bool {
+            *self.exited.lock().unwrap()
+        }
+    }
+
+    #[test]
+    fn ipc_command_escapes_windows_path_and_unicode() {
+        let cmd = build_ipc_command(
+            &[
+                "loadfile",
+                r#"C:\Users\z\Pictures\网上壁纸库\a "b".mp4"#,
+                "replace",
+            ],
+            7,
+        );
+        assert!(cmd.ends_with('\n'));
+        let parsed: serde_json::Value = serde_json::from_str(cmd.trim_end()).unwrap();
+        assert_eq!(parsed["request_id"], 7);
+        assert_eq!(
+            parsed["command"],
+            serde_json::json!([
+                "loadfile",
+                r#"C:\Users\z\Pictures\网上壁纸库\a "b".mp4"#,
+                "replace"
+            ])
+        );
+    }
+
+    #[test]
+    fn parse_ipc_reply_handles_events_success_and_error() {
+        assert_eq!(parse_ipc_reply(r#"{"event":"file-loaded"}"#, 1), None);
+        assert_eq!(
+            parse_ipc_reply(r#"{"error":"success","request_id":2}"#, 1),
+            None
+        );
+        assert_eq!(
+            parse_ipc_reply(r#"{"error":"success","request_id":1}"#, 1),
+            Some(Ok(()))
+        );
+        let err = parse_ipc_reply(r#"{"error":"invalid parameter","request_id":1}"#, 1)
+            .unwrap()
+            .unwrap_err();
+        assert!(err.contains("invalid parameter"), "got: {err}");
+        assert!(parse_ipc_reply("not json", 1).is_none());
+    }
+
+    #[test]
+    fn stuck_tracker_blocks_spawn_until_reaped_and_caps_entries() {
+        let mut tracker = StuckProcessTracker::new();
+        assert!(tracker.check_can_spawn().is_ok());
+
+        let exited_flag = Arc::new(Mutex::new(false));
+        tracker.record(FakeProc {
+            pid: 1001,
+            exited: Arc::clone(&exited_flag),
+        });
+        let err = tracker.check_can_spawn().unwrap_err();
+        assert!(err.contains("1001"), "got: {err}");
+
+        *exited_flag.lock().unwrap() = true;
+        assert!(tracker.check_can_spawn().is_ok());
+        assert!(tracker.active_pids().is_empty());
+
+        let live = Arc::new(Mutex::new(false));
+        for pid in 1..=(MAX_STUCK_MPV_TRACKED as u32 + 3) {
+            tracker.record(FakeProc {
+                pid,
+                exited: Arc::clone(&live),
+            });
+        }
+        let pids = tracker.active_pids();
+        assert_eq!(pids.len(), MAX_STUCK_MPV_TRACKED);
+        assert_eq!(pids[0], 4);
+        assert_eq!(*pids.last().unwrap(), MAX_STUCK_MPV_TRACKED as u32 + 3);
     }
 }
