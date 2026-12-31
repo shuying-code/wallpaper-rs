@@ -1,25 +1,25 @@
-//! Folder read-permission probing and platform-specific authorization guidance.
+//! Folder read-permission probing and platform-specific authorization guidance.（中文说明）
 //!
-//! When a scan hits a folder it cannot read we don't silently drop it: the UI
-//! shows a banner that lets the operator either retry (which, on macOS, triggers
-//! the system privacy prompt for protected folders) or jump to the platform's
-//! authorization page / reveal the folder so they can grant access.
+//! When a scan hits a folder it cannot read we don't silently drop it: the UI（中文说明：读取）
+//! shows a banner that lets the operator either retry (which, on macOS, triggers（中文说明：重试）
+//! the system privacy prompt for protected folders) or jump to the platform's（中文说明）
+//! authorization page / reveal the folder so they can grant access.（中文说明）
 
 use std::path::Path; // 引入依赖
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] // 语句
-pub enum PermissionState {
+pub enum PermissionState { // 定义枚举 PermissionState
     // 枚举 PermissionState
     Granted,  // 语句
     Denied,   // 语句
     NotFound, // 语句
 } // 块结束
 
-/// Probe whether we can list a directory. This is a cheap `read_dir` (it does
-/// not read file contents) and maps errors to a coarse state for the UI.
-pub fn probe_dir(dir: &Path) -> PermissionState {
+/// Probe whether we can list a directory. This is a cheap `read_dir` (it does（中文说明：列出、目录）
+/// not read file contents) and maps errors to a coarse state for the UI.（中文说明：读取、映射）
+pub fn probe_dir(dir: &Path) -> PermissionState { // 定义公开函数 probe_dir
     // 函数 probe_dir
-    match std::fs::read_dir(dir) {
+    match std::fs::read_dir(dir) { // 模式匹配分支
         // 分支匹配
         Ok(_) => PermissionState::Granted, // 匹配分支
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => PermissionState::NotFound, // 匹配分支
@@ -27,19 +27,19 @@ pub fn probe_dir(dir: &Path) -> PermissionState {
     } // 块结束
 } // 块结束
 
-/// Human-facing guidance for resolving a permission problem on this platform.
+/// Human-facing guidance for resolving a permission problem on this platform.（中文说明）
 #[derive(Debug, Clone, Copy)] // 语句
-pub struct Guidance {
+pub struct Guidance { // 定义结构体 Guidance
     // 结构体 Guidance
     pub title: &'static str,  // 字段 title
     pub detail: &'static str, // 字段 detail
     pub action: &'static str, // 字段 action
 } // 块结束
 
-pub fn guidance() -> Guidance {
+pub fn guidance() -> Guidance { // 定义公开函数 guidance
     // 函数 guidance
     #[cfg(target_os = "macos")] // 语句
-    {
+    { // 开始代码块
         // 语句
         Guidance { // 语句
             title: "需要「完全磁盘访问」权限", // 字段 title
@@ -48,7 +48,7 @@ pub fn guidance() -> Guidance {
         } // 块结束
     } // 块结束
     #[cfg(windows)] // 语句
-    {
+    { // 开始代码块
         // 语句
         Guidance { // 语句
             title: "需要文件夹读取权限", // 字段 title
@@ -57,7 +57,7 @@ pub fn guidance() -> Guidance {
         } // 块结束
     } // 块结束
     #[cfg(all(unix, not(target_os = "macos")))] // 语句
-    {
+    { // 开始代码块
         // 语句
         Guidance { // 语句
             title: "需要文件夹读取权限", // 字段 title
@@ -67,11 +67,11 @@ pub fn guidance() -> Guidance {
     } // 块结束
 } // 块结束
 
-/// Open the OS authorization page (macOS) or reveal the problematic folder.
-pub fn open_authorization(dir: Option<&Path>) {
+/// Open the OS authorization page (macOS) or reveal the problematic folder.（中文说明：打开）
+pub fn open_authorization(dir: Option<&Path>) { // 定义公开函数 open_authorization
     // 函数 open_authorization
     #[cfg(target_os = "macos")] // 语句
-    {
+    { // 开始代码块
         // 语句
         let _ = std::process::Command::new("open") // 变量 _
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") // 语句
@@ -79,59 +79,59 @@ pub fn open_authorization(dir: Option<&Path>) {
         let _ = dir; // 变量 _
     } // 块结束
     #[cfg(windows)] // 语句
-    {
+    { // 开始代码块
         // 语句
-        if let Some(d) = dir {
+        if let Some(d) = dir { // 模式匹配条件分支
             // 条件分支
             let _ = std::process::Command::new("explorer").arg(d).spawn(); // 变量 _
         } // 块结束
     } // 块结束
     #[cfg(all(unix, not(target_os = "macos")))] // 语句
-    {
+    { // 开始代码块
         // 语句
-        if let Some(d) = dir {
+        if let Some(d) = dir { // 模式匹配条件分支
             // 条件分支
             let _ = std::process::Command::new("xdg-open").arg(d).spawn(); // 变量 _
         } // 块结束
     } // 块结束
 } // 块结束
 
-/// Open the operating system's camera privacy page. Desktop systems do not let
-/// an app force a camera consent dialog; the system settings page is the
-/// supported place to grant it. Returns whether a page was opened.
-pub fn open_camera_privacy() -> bool {
+/// Open the operating system's camera privacy page. Desktop systems do not let（中文说明：打开、摄像头）
+/// an app force a camera consent dialog; the system settings page is the（中文说明：摄像头）
+/// supported place to grant it. Returns whether a page was opened.（中文说明：返回、端口）
+pub fn open_camera_privacy() -> bool { // 定义公开函数 open_camera_privacy
     #[cfg(target_os = "macos")] // 语句
-    {
+    { // 开始代码块
         return std::process::Command::new("open") // 返回
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") // 语句
             .spawn() // 语句
             .is_ok(); // 返回
     } // 块结束
     #[cfg(windows)] // 语句
-    {
+    { // 开始代码块
         return std::process::Command::new("explorer") // 返回
             .arg("ms-settings:privacy-webcam") // 语句
             .spawn() // 语句
             .is_ok(); // 返回
     } // 块结束
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))] // 语句
-    {
+    { // 开始代码块
         return false; // 返回
     } // 块结束
     #[cfg(target_os = "android")] // 语句
-    {
-        return wp_domain::android_bridge::request_media_permissions().is_ok();
+    { // 开始代码块
+        return wp_domain::android_bridge::request_media_permissions().is_ok(); // 返回结果
         // 返回
     } // 块结束
 } // 块结束
 
 #[cfg(test)] // 语句
-mod tests {
+mod tests { // 声明子模块 tests
     // 模块 tests
     use super::*; // 引入依赖
 
     #[test] // 语句
-    fn probe_detects_granted_and_not_found() {
+    fn probe_detects_granted_and_not_found() { // 定义函数 probe_detects_granted_and_not_found
         // 函数 probe_detects_granted_and_not_found
         let dir = std::env::temp_dir(); // 变量 dir
         assert_eq!(probe_dir(&dir), PermissionState::Granted); // 语句

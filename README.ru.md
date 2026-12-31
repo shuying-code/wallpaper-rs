@@ -1,67 +1,231 @@
 # wallpaper-rs
 
-<p align="center">🌐 <b>Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
+<p align="center">🌐 <b>语言 / Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
 
-**Кроссплатформенное приложение для обоев рабочего стола** на **Rust + egui/eframe**
-(Windows / macOS / Linux). В одном интерфейсе — **фиксированные обои**, **слайд-шоу
-по таймеру** и **живые обои** (видео). По умолчанию открывается **«Онлайн-библиотека»**;
-**без входа, подписок и телеметрии.**
+**Кроссплатформенное приложение для обоев и единый рабочий стол** на **Rust + egui/eframe** (Windows / macOS / Linux / Android). В одном интерфейсе: **статичные обои**, **слайд-шоу**, **живые видеообои**, **локальная и онлайн-музыка**, **локальное видео и ТВ-эфир**, **управление подсветкой и HID-периферией**, а также **локальное распознавание лиц**. По умолчанию открывается **Онлайн-библиотека**; **без аккаунтов, подписок и телеметрии.** ТВ-трансляции загружают официальные страницы и могут требовать вход.
 
 <p>
-  <img alt="build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/build.yml/badge.svg">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.75%2B-orange">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2f6fed">
+  <img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
+  <img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?display_name=tag">
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/shuying-code/wallpaper-rs/total?color=green">
 </p>
 
-![Онлайн-библиотека](assets/screenshot-online.png)
-![Библиотека](assets/screenshot-library.png)
+<p align="center"><img src="assets/screenshot-online.png" width="100%" alt="Онлайн-библиотека"></p>
+<p align="center"><img src="assets/screenshot-library.png" width="49%" alt="Библиотека"> <img src="assets/screenshot-slideshow.png" width="49%" alt="Слайд-шоу"></p>
+
+---
+
+## Почему wallpaper-rs
+
+- **Нативный и лёгкий, без Electron**: Rust + egui/eframe со встроенными CJK-шрифтами; WebView2/mpv нужны на Windows только по требованию для ТВ-эфира и видео.
+- **5 разделов в одном окне**: Обои, Музыка, Видео, Оборудование и Распознавание лиц с адаптивной вёрсткой.
+- **Приватность прежде всего**: без аккаунтов и телеметрии; векторы лиц хранятся только локально; без камеры блокировка по простою не включается.
+- **10-crate параллельный Cargo Workspace**: опциональные features (`sense`, `peripherals`, `live`).
 
 ---
 
 ## Возможности
 
-- **Онлайн-библиотека (мультисайт, стартовый экран)**: Bing «обои дня» 4K · Netbian · MoeWalls · MotionBGs — четыре сайта. Поиск / категории / постранично / избранное; скачивание оригинала, установка на рабочий стол или экран блокировки. На «живых» сайтах также доступны скачивание MP4 и **установка живых обоев**.
-- **Живые обои (Windows / macOS / Linux-X11)**: собственный хост-слой **позади значков рабочего стола**, mpv крутит MP4 по кругу. **Живые обои участвуют и в слайд-шоу.** mpv не входит в поставку — в Windows при первом запуске он **замеряет скорость зеркал и скачивает с самого быстрого**; в macOS / Linux нужен установленный mpv.
-- **Библиотека**: сканирует локальную папку (с подпапками) и показывает **изображения и видео** сеткой миниатюр с поиском по имени. Видео можно сделать живыми обоями / экраном блокировки или добавить в слайд-шоу.
-- **Фиксированные обои**: клик по миниатюре или «Сделать обоями» — мгновенно применяется.
-- **Слайд-шоу**: автосмена по интервалу, по порядку или случайно, с индикатором до следующей смены. **В режиме слайд-шоу оно стартует при запуске и сразу меняет одно изображение.**
-- **Режим отображения**: Заполнение / Вписать / Растянуть / По центру / Мозаика (в Windows — через реестр).
-- **Тема**: светлая / тёмная, переключение на лету.
-- **Сохранение настроек**: папка, режим, интервал, отображение, тема, последние обои.
-- **Горячие клавиши**: `←` предыдущие, `→` следующие.
-- **Один бинарник, чистый Rust**: без WebView и рантайма, встроенный CJK-шрифт.
-- **Автозапуск при входе**: один переключатель — реестр Run (Windows), LaunchAgent (macOS), autostart (Linux).
+- **Aurora Glass v3**: тёмная и светлая темы, сила стекла, уменьшение анимаций и Mica на Windows 11 22H2+.
+- **Онлайн-библиотека**: Bing 4K (`bing.ioliu.cn`), Netbian, MoeWalls и MotionBGs — поиск, избранное, загрузка оригиналов/MP4, установка на рабочий стол/экран блокировки/живые обои.
+- **Живые обои (Windows / macOS / Linux-X11 / Android)**: окно-хост под иконками + `mpv` (на Android — `VideoWallpaperService` + OpenGL). Пересоздание после сна и кэш постера первого кадра. **mpv не входит в поставку** (на Windows скачивается автоматически).
+- **Локальная библиотека и слайд-шоу**: альбомы по папкам, постраничная загрузка по 48, видео в слайд-шоу, режимы Fill/Fit/Stretch/Center/Tile.
+- **Музыка, видео и ТВ-эфир**: локальная музыка (до 4000 треков) + независимый онлайн-плеер (Migu/QQMP3/Gequbao); локальное видео; ТВ-каталог 64 каналов (51 бесплатный) на Windows без обхода DRM.
+- **Оборудование (Windows)**: ASUS Aura COM, Fan Xpert (только чтение + UAC перезапуск), ATK YOGO75 PRO HID (`373B:119B`, резервная копия до записи), Dareu EM915 HID (`260D:1010`).
+- **Распознавание лиц**: встроенный YuNet + загружаемые SFace 128D / ArcFace 512D; ONNX Runtime DirectML на DX12 GPU с откатом на `tract-onnx` CPU; 5 ракурсов, слияние кадров и общий выключатель.
+- **Интеграция и watchdog**: автозапуск, трей (Win11 `IsPromoted`), `Ctrl+Alt+W`, `←`/`→`, Bing дня, экран блокировки, watchdog без встроенного токена.
 
-## Экраны
+---
+
+## Стек и архитектура
+
+| Слой | Технологии |
+| --- | --- |
+| GUI / графика | `eframe 0.29` / `egui 0.29`, `image 0.25`, `zune-jpeg`, `moxcms` |
+| ML / сенсинг | YuNet + SFace/ArcFace, `ort 2.0.0-rc.10` (DirectML), `tract-onnx 0.23`, `nokhwa 0.10` |
+| Медиа / ТВ / сеть | внешний `mpv`, `wry 0.57.3` + `tao 0.37.3` (WebView2), `ureq 2`, `serde`, `sha2` |
+| ОС / мобильные | `tray-icon 0.26`, `global-hotkey 0.6`, `rfd 0.14`, `windows 0.62`, `winit 0.30`, `jni 0.22` |
+
+```mermaid
+flowchart TB
+    DOM["wp-domain"] --> KIT["wp-ui-kit"]
+    DOM --> INF["wp-infra-platform"]
+    DOM --> EW["wp-engine-wallpaper"]
+    DOM --> ES["wp-engine-sense (opt)"]
+    DOM --> EP["wp-engine-peripherals (opt)"]
+    DOM --> EL["wp-engine-live (opt)"]
+    KIT --> PAGES["wp-ui-pages"]
+    EW --> PAGES
+    ES -.-> PAGES
+    EP -.-> PAGES
+    EL -.-> PAGES
+    PAGES --> APP["wallpaper-app (wallpaper-rs)"]
+    INF --> APP
+    PAGES --> AND["wallpaper-android (cdylib)"]
+    INF --> AND
+```
+
+---
+
+## Интерфейс (GUI)
+
+Двухуровневая боковая панель (Обои/Музыка/Видео/Оборудование/Лицо + Общие настройки/О программе); при ширине `< 900pt` переключается в нижнюю панель.
 
 | Библиотека | Слайд-шоу |
-|---|---|
+| --- | --- |
 | ![Библиотека](assets/screenshot-library.png) | ![Слайд-шоу](assets/screenshot-slideshow.png) |
 
-## Платформы
+| Музыка | Видео |
+| --- | --- |
+| ![Музыка](assets/screenshot-music.png) | ![Видео](assets/screenshot-video.png) |
 
-| Платформа | Статус | Установка обоев |
-|---|---|---|
-| Windows x64 | ✅ Собрано и проверено | `SystemParametersInfoW` + реестр; **живые обои**: хост-слой позади значков + mpv |
-| macOS | ✅ Поддержка в коде | `osascript` (System Events); **живые обои**: окно на уровне рабочего стола + mpv |
-| Linux | ✅ Поддержка в коде | GNOME `gsettings` или `feh`; **живые обои**: X11 `_NET_WM_WINDOW_TYPE_DESKTOP` + mpv (Wayland не поддерживается) |
+| Сенсинг | Подсветка Aura Sync |
+| --- | --- |
+| ![Сенсинг](assets/screenshot-sense.png) | ![Подсветка](assets/screenshot-lighting.png) |
 
-## Файл настроек
+| Общие настройки | Настройки обоев |
+| --- | --- |
+| ![Настройки](assets/screenshot-settings.png) | ![Настройки обоев](assets/screenshot-settings-wallpaper.png) |
 
-| Платформа | Путь |
-|---|---|
-| Windows | `%APPDATA%\wallpaper-rs\config.json` |
-| macOS | `~/Library/Application Support/wallpaper-rs/config.json` |
-| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json` (по умолчанию `~/.config/wallpaper-rs/config.json`) |
+---
+
+## Поддерживаемые платформы
+
+| Платформа | Статус | Реализация |
+| --- | --- | --- |
+| Windows x64 | ✅ Проверено | `SystemParametersInfoW` + реестр; окно-хост + `mpv` по требованию |
+| macOS (Universal) | ✅ Код и CI | `osascript`; `kCGDesktopWindowLevel` + системный `mpv` |
+| Linux / Ubuntu (x64) | ✅ Код и CI | `gsettings` / `feh`; X11 + `mpv` (без Wayland) |
+| Android | ✅ Проверено | `WallpaperManager` + `VideoWallpaperService` + `BootReceiver` |
+| iOS / iPadOS | 🧩 Неподписанный IPA | `WallpaperStudio-unsigned.ipa` (нужна подпись) |
+
+> Однофайловый exe для Windows не включает mpv, WebView2, ONNX Runtime, DirectML и VC++. См. `THIRD-PARTY-NOTICES.md`.
+
+---
 
 ## Сборка
 
-Требуется Rust 1.75+ (рекомендуется stable).
+Требуется Rust **1.85+** (`edition = "2021"`).
 
 ```bash
-cargo build --release
+cargo build --release                        # Полная сборка
+cargo build --release --no-default-features  # Минимальная сборка
 ```
+
+Android: [MOBILE.md](MOBILE.md), iOS: [ios/README.md](ios/README.md) и [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md).
+
+---
+
+## Готовые сборки / Кроссплатформенные артефакты
+
+[Последний Release](https://github.com/shuying-code/wallpaper-rs/releases/latest): Windows (`.zip`/`.exe`/`setup.exe`/модели/DirectML), macOS (`.tar.gz`/`.dmg`), Linux (`.tar.gz`/`.deb`/`.AppImage`), Android `.apk`, iOS неподписанный IPA.
+
+Единый workflow: [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`).
+
+```bash
+docker pull ghcr.io/shuying-code/wallpaper-rs:latest
+docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
+```
+
+---
+
+## Использование
+
+1. Онлайн-библиотека: поиск, загрузка оригиналов/MP4, применение.
+2. Локальная библиотека: выберите папку и кликните по миниатюре.
+3. Слайд-шоу: поддерживает видео. Клавиши `←`/`→`, `Ctrl+Alt+W`, выход из ТВ `Esc`/`Ctrl+Q`. См. [docs/用户操作手册.en.md](docs/用户操作手册.en.md).
+
+---
+
+## Конфигурация
+
+Переменные: `WALLPAPER_MPV`, `WALLPAPER_MPV_LOG` / `WP_MPV_LOG`, `ORT_DYLIB_PATH`, `WALLPAPER_WEBVIEW_DATA_DIR`, `WALLPAPER_UI_STYLE`, `WALLPAPER_REPORT_TOKEN`, `WALLPAPER_REPORT_NO_SUBMIT`, `WALLPAPER_RS_AUTOSTART`, `WP_SHOT_*`, `WP_FACE_TEST_IMAGE`.
+
+---
+
+## Рабочие и служебные каталоги
+
+| Платформа | Путь к конфигурации |
+| --- | --- |
+| Windows | `%APPDATA%\wallpaper-rs\config.json` |
+| macOS | `~/Library/Application Support/wallpaper-rs/config.json` |
+| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json` |
+
+Дополнительно на Windows: `%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<версия>`, `runtimes\onnxruntime-directml\1.22.0-dml1.15.4`, `webview2`, `%APPDATA%\wallpaper-rs\faces\`, `armoury\keyboard\*.json`, `live_posters\`, `lock_posters\`, `logs\report.log`.
+
+---
+
+## Обзор API (CLI и источники данных)
+
+CLI: `--selftest`, `--version`/`-V`, `--getwp`, `--managers`, `--apply <PATH>`, `--shots <DIR>`.
+Источники: Bing 4K, Netbian, MoeWalls, MotionBGs, Migu/QQMP3/Gequbao, ТВ-каталог (64 канала, 51 бесплатный), Aura COM / Fan Xpert, ATK YOGO75 PRO HID, Dareu EM915 HID.
+
+---
+
+## Структура проекта
+
+```text
+wallpaper-rs/
+├─ Cargo.toml                     # 10-crate Workspace
+├─ README.md                      # + 9 переводов README
+├─ crates/                        # wp-domain / ui-kit / infra-platform / engine-wallpaper / sense / peripherals / live / ui-pages / wallpaper-app / wallpaper-android
+├─ ios/  packaging/  assets/  tests/  docs/
+├─ Dockerfile  .github/workflows/release.yml
+└─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
+```
+
+---
+
+## Проверка
+
+- `wallpaper-rs --selftest` проверяет конфигурацию и декодер изображений (код выхода `0`).
+- Docker-образ по умолчанию запускает `--selftest`.
+- `--shots ./shots` проверяет адаптивность для разных экранов.
+
+---
+
+## FAQ
+
+- **Нет `mpv` или `onnxruntime.dll`?** Windows загрузит их автоматически при первом использовании (при сбое GPU используется CPU).
+- **Нет веб-камеры?** Распознавание не запускается, блокировки по простою нет.
+- **Как полностью выйти?** Правый клик по значку в трее → Выход.
+
+---
+
+## Обратная связь (Issues)
+
+<https://github.com/shuying-code/wallpaper-rs/issues/new/choose> (см. [docs/FEEDBACK.md](docs/FEEDBACK.md)).
+
+---
+
+## Сводка обновлений
+
+- **10-crate параллельный Cargo Workspace** с опциональными features.
+- **Единый workflow** [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`) и `SHA256SUMS.txt`.
+- **Китайские комментарии** в исходном коде Rust и тема Aurora Glass v3. См. [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## Документация
+
+| Файл | Описание |
+| --- | --- |
+| [docs/用户操作手册.md](docs/用户操作手册.md) | Руководство (ZH) |
+| [docs/用户操作手册.en.md](docs/用户操作手册.en.md) | Руководство (EN) |
+| [docs/FEEDBACK.md](docs/FEEDBACK.md) | Обратная связь |
+| [docs/README.md](docs/README.md) | Индекс |
+| [MOBILE.md](MOBILE.md) | Сборка Android |
+| [ios/README.md](ios/README.md) | Проект iOS |
+| [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) | Sideload на Windows |
+| [CHANGELOG.md](CHANGELOG.md) | История изменений |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Участие |
+| [SECURITY.md](SECURITY.md) | Безопасность |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Кодекс поведения |
+
+---
 
 ## Лицензия
 

@@ -3,796 +3,796 @@
 //! 会话层不把播放地址写入配置、日志或界面快照。地址只存在于桥事件和
 //! mpv 子进程命令行中；失败提示只包含频道与原因，不包含 token / query。
 
-use super::bridge::{formats_high_to_low, BridgeEvent, LiveInfo, StreamFormat};
-use super::host::{HostCommand, HostEvent, LiveHost};
-use wp_engine_peripherals::media::Mpv;
-use wp_domain::domain::live::model::{Channel, ChannelCatalog, OverlayState, QualityOption};
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use super::bridge::{formats_high_to_low, BridgeEvent, LiveInfo, StreamFormat}; // 引入模块 super::bridge::
+use super::host::{HostCommand, HostEvent, LiveHost}; // 引入模块 super::host::
+use wp_engine_peripherals::media::Mpv; // 引入模块 wp_engine_peripherals::media::Mpv
+use wp_domain::domain::live::model::{Channel, ChannelCatalog, OverlayState, QualityOption}; // 引入模块 wp_domain::domain::live::model::
+use std::sync::mpsc::{self, Receiver}; // 引入模块 std::sync::mpsc::
+use std::time::{Duration, Instant}; // 引入模块 std::time::
 
-const VOLUME_DEFAULT: f64 = 80.0;
-const QUALITY_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+const VOLUME_DEFAULT: f64 = 80.0; // 定义常量 VOLUME_DEFAULT
+const QUALITY_WAIT_TIMEOUT: Duration = Duration::from_secs(15); // 定义常量 QUALITY_WAIT_TIMEOUT
 
-pub use wp_domain::contracts::live::{LivePhase, LiveSnapshot};
+pub use wp_domain::contracts::live::{LivePhase, LiveSnapshot}; // 引入模块 wp_domain::contracts::live::
 
-pub struct LiveController {
-    catalog: ChannelCatalog,
-    catalog_error: Option<String>,
-    selected: Option<Channel>,
-    phase: LivePhase,
-    host: Option<LiveHost>,
-    host_ready: bool,
-    mpv: Option<Mpv>,
-    mpv_start: Option<Receiver<Result<Mpv, String>>>,
-    definition: Option<String>,
-    qualities: Vec<StreamFormat>,
-    current_quality: Option<String>,
-    pending_quality: Option<String>,
-    quality_started_at: Option<Instant>,
-    volume: f64,
-    muted: bool,
-    native_fullscreen: bool,
-    official_fullscreen: bool,
-    started_at: Option<Instant>,
-    error: Option<String>,
-    route_note: Option<String>,
-    last_overlay: OverlayState,
-    transition_pending: bool,
-}
+pub struct LiveController { // 定义结构体 LiveController
+    catalog: ChannelCatalog, // 字段/参数 catalog
+    catalog_error: Option<String>, // 字段/参数 catalog_error
+    selected: Option<Channel>, // 字段/参数 selected
+    phase: LivePhase, // 字段/参数 phase
+    host: Option<LiveHost>, // 字段/参数 host
+    host_ready: bool, // 字段/参数 host_ready
+    mpv: Option<Mpv>, // 字段/参数 mpv
+    mpv_start: Option<Receiver<Result<Mpv, String>>>, // 字段/参数 mpv_start
+    definition: Option<String>, // 字段/参数 definition
+    qualities: Vec<StreamFormat>, // 字段/参数 qualities
+    current_quality: Option<String>, // 字段/参数 current_quality
+    pending_quality: Option<String>, // 字段/参数 pending_quality
+    quality_started_at: Option<Instant>, // 字段/参数 quality_started_at
+    volume: f64, // 字段/参数 volume
+    muted: bool, // 字段/参数 muted
+    native_fullscreen: bool, // 字段/参数 native_fullscreen
+    official_fullscreen: bool, // 字段/参数 official_fullscreen
+    started_at: Option<Instant>, // 字段/参数 started_at
+    error: Option<String>, // 字段/参数 error
+    route_note: Option<String>, // 字段/参数 route_note
+    last_overlay: OverlayState, // 字段/参数 last_overlay
+    transition_pending: bool, // 字段/参数 transition_pending
+} // 结束代码块
 
-impl Default for LiveController {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+impl Default for LiveController { // 实现方法或特征
+    fn default() -> Self { // 定义函数 default
+        Self::new() // 执行语句
+    } // 结束代码块
+} // 结束代码块
 
-impl LiveController {
-    pub fn new() -> Self {
-        let (catalog, catalog_error) = match ChannelCatalog::bundled() {
-            Ok(catalog) => (catalog, None),
-            Err(error) => (ChannelCatalog::default(), Some(error.to_string())),
-        };
-        Self {
-            catalog,
-            catalog_error,
-            selected: None,
-            phase: LivePhase::Idle,
-            host: None,
-            host_ready: false,
-            mpv: None,
-            mpv_start: None,
-            definition: None,
-            qualities: Vec::new(),
-            current_quality: None,
-            pending_quality: None,
-            quality_started_at: None,
-            volume: VOLUME_DEFAULT,
-            muted: false,
-            native_fullscreen: false,
-            official_fullscreen: true,
-            started_at: None,
-            error: None,
-            route_note: None,
-            last_overlay: OverlayState::default(),
-            transition_pending: false,
-        }
-    }
+impl LiveController { // 实现方法或特征
+    pub fn new() -> Self { // 定义公开函数 new
+        let (catalog, catalog_error) = match ChannelCatalog::bundled() { // 解构绑定变量
+            Ok(catalog) => (catalog, None), // 返回成功结果
+            Err(error) => (ChannelCatalog::default(), Some(error.to_string())), // 返回错误结果
+        }; // 结束代码块
+        Self { // 构造或分支 Self
+            catalog, // 传入或列举 catalog
+            catalog_error, // 传入或列举 catalog_error
+            selected: None, // 字段/参数 selected
+            phase: LivePhase::Idle, // 字段/参数 phase
+            host: None, // 字段/参数 host
+            host_ready: false, // 字段/参数 host_ready
+            mpv: None, // 字段/参数 mpv
+            mpv_start: None, // 字段/参数 mpv_start
+            definition: None, // 字段/参数 definition
+            qualities: Vec::new(), // 字段/参数 qualities
+            current_quality: None, // 字段/参数 current_quality
+            pending_quality: None, // 字段/参数 pending_quality
+            quality_started_at: None, // 字段/参数 quality_started_at
+            volume: VOLUME_DEFAULT, // 字段/参数 volume
+            muted: false, // 字段/参数 muted
+            native_fullscreen: false, // 字段/参数 native_fullscreen
+            official_fullscreen: true, // 字段/参数 official_fullscreen
+            started_at: None, // 字段/参数 started_at
+            error: None, // 字段/参数 error
+            route_note: None, // 字段/参数 route_note
+            last_overlay: OverlayState::default(), // 字段/参数 last_overlay
+            transition_pending: false, // 字段/参数 transition_pending
+        } // 结束代码块
+    } // 结束代码块
 
-    pub fn channels(&self) -> &[Channel] {
-        &self.catalog.channels
-    }
+    pub fn channels(&self) -> &[Channel] { // 定义公开函数 channels
+        &self.catalog.channels // 执行语句
+    } // 结束代码块
 
-    pub fn channel(&self, pid: &str) -> Option<&Channel> {
-        self.catalog.find_pid(pid)
-    }
+    pub fn channel(&self, pid: &str) -> Option<&Channel> { // 定义公开函数 channel
+        self.catalog.find_pid(pid) // 执行语句
+    } // 结束代码块
 
-    pub fn snapshot(&self) -> LiveSnapshot {
-        LiveSnapshot {
-            phase: self.phase,
-            channel: self.selected.clone(),
-            definition: self.definition.clone(),
-            qualities: self.quality_options(),
-            current_quality: self.current_quality.clone(),
-            busy: self.pending_quality.is_some(),
-            volume: self.volume,
-            muted: self.muted,
-            fullscreen: match self.phase {
-                LivePhase::Playing => self.native_fullscreen,
-                LivePhase::Official => self.official_fullscreen,
-                _ => false,
-            },
-            host_ready: self.host_ready,
-            supported: super::supported(),
-            elapsed: self.started_at.map(|started| started.elapsed()),
-            error: self.error.clone(),
-            route_note: self.route_note.clone(),
-            catalog_error: self.catalog_error.clone(),
-        }
-    }
+    pub fn snapshot(&self) -> LiveSnapshot { // 定义公开函数 snapshot
+        LiveSnapshot { // 构造或分支 LiveSnapshot
+            phase: self.phase, // 字段/参数 phase
+            channel: self.selected.clone(), // 字段/参数 channel
+            definition: self.definition.clone(), // 字段/参数 definition
+            qualities: self.quality_options(), // 字段/参数 qualities
+            current_quality: self.current_quality.clone(), // 字段/参数 current_quality
+            busy: self.pending_quality.is_some(), // 字段/参数 busy
+            volume: self.volume, // 字段/参数 volume
+            muted: self.muted, // 字段/参数 muted
+            fullscreen: match self.phase { // 字段/参数 fullscreen
+                LivePhase::Playing => self.native_fullscreen, // 匹配分支处理
+                LivePhase::Official => self.official_fullscreen, // 匹配分支处理
+                _ => false, // 匹配分支处理
+            }, // 结束代码块
+            host_ready: self.host_ready, // 字段/参数 host_ready
+            supported: super::supported(), // 字段/参数 supported
+            elapsed: self.started_at.map(|started| started.elapsed()), // 字段/参数 elapsed
+            error: self.error.clone(), // 字段/参数 error
+            route_note: self.route_note.clone(), // 字段/参数 route_note
+            catalog_error: self.catalog_error.clone(), // 字段/参数 catalog_error
+        } // 结束代码块
+    } // 结束代码块
 
-    fn quality_options(&self) -> Vec<QualityOption> {
-        self.qualities
-            .iter()
-            .filter_map(|format| {
-                Some(QualityOption {
-                    definition: format.fn_name.clone()?,
-                    label: format.label(),
-                })
-            })
-            .collect()
-    }
+    fn quality_options(&self) -> Vec<QualityOption> { // 定义函数 quality_options
+        self.qualities // 执行语句
+            .iter() // 调用方法 iter
+            .filter_map(|format| { // 调用方法 filter_map
+                Some(QualityOption { // 构造有值选项
+                    definition: format.fn_name.clone()?, // 字段/参数 definition
+                    label: format.label(), // 字段/参数 label
+                }) // 结束代码块
+            }) // 结束代码块
+            .collect() // 收集为集合
+    } // 结束代码块
 
-    fn overlay_state(&self) -> OverlayState {
-        let (mode, fullscreen) = match self.phase {
-            LivePhase::Playing => ("native", self.native_fullscreen),
-            LivePhase::StartingPlayer => ("native", self.native_fullscreen),
-            LivePhase::Official => ("official", self.official_fullscreen),
-            _ => ("", false),
-        };
-        OverlayState {
-            channel: self.selected.as_ref().map(|channel| channel.pid.clone()),
-            mode: (!mode.is_empty()).then(|| mode.to_string()),
-            fullscreen,
-            busy: self.pending_quality.is_some() || self.phase == LivePhase::Authenticating,
-            qualities: self.quality_options(),
-            current_quality: self.current_quality.clone(),
-            player_pid: if matches!(self.phase, LivePhase::Playing | LivePhase::StartingPlayer) {
-                self.mpv.as_ref().and_then(Mpv::process_id)
-            } else {
-                None
-            },
-        }
-    }
+    fn overlay_state(&self) -> OverlayState { // 定义函数 overlay_state
+        let (mode, fullscreen) = match self.phase { // 解构绑定变量
+            LivePhase::Playing => ("native", self.native_fullscreen), // 匹配分支处理
+            LivePhase::StartingPlayer => ("native", self.native_fullscreen), // 匹配分支处理
+            LivePhase::Official => ("official", self.official_fullscreen), // 匹配分支处理
+            _ => ("", false), // 匹配分支处理
+        }; // 结束代码块
+        OverlayState { // 构造或分支 OverlayState
+            channel: self.selected.as_ref().map(|channel| channel.pid.clone()), // 字段/参数 channel
+            mode: (!mode.is_empty()).then(|| mode.to_string()), // 字段/参数 mode
+            fullscreen, // 传入或列举 fullscreen
+            busy: self.pending_quality.is_some() || self.phase == LivePhase::Authenticating, // 字段/参数 busy
+            qualities: self.quality_options(), // 字段/参数 qualities
+            current_quality: self.current_quality.clone(), // 字段/参数 current_quality
+            player_pid: if matches!(self.phase, LivePhase::Playing | LivePhase::StartingPlayer) { // 字段/参数 player_pid
+                self.mpv.as_ref().and_then(Mpv::process_id) // 执行语句
+            } else { // 否则分支
+                None // 空选项值
+            }, // 结束代码块
+        } // 结束代码块
+    } // 结束代码块
 
-    fn sync_overlay(&mut self) {
-        let state = self.overlay_state();
-        if state == self.last_overlay {
-            return;
-        }
-        if let Some(host) = self.host.as_mut() {
-            if host.send(HostCommand::Overlay(state.clone())).is_ok() {
-                self.last_overlay = state;
-            }
-        }
-    }
+    fn sync_overlay(&mut self) { // 定义函数 sync_overlay
+        let state = self.overlay_state(); // 绑定变量 state
+        if state == self.last_overlay { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        if let Some(host) = self.host.as_mut() { // 模式匹配条件分支
+            if host.send(HostCommand::Overlay(state.clone())).is_ok() { // 条件判断
+                self.last_overlay = state; // 赋值 self.last_overlay
+            } // 结束代码块
+        } // 结束代码块
+    } // 结束代码块
 
     /// 开始频道。会先结束上一路直播，确保同一时间只有一个鉴权宿主和一个
     /// 直播 mpv，避免两个声音源重叠。
-    pub fn play(&mut self, pid: &str) {
-        if !super::supported() {
-            self.fail_with("电视直播目前仅支持 Windows（需要 WebView2）".to_string());
-            return;
-        }
-        let Some(channel) = self.catalog.find_pid(pid).cloned() else {
-            self.fail_with("频道不存在或目录已损坏".to_string());
-            return;
-        };
-        if channel.requires_membership() {
-            self.fail_with("该频道需要会员，应用不绕过付费限制".to_string());
-            return;
-        }
+    pub fn play(&mut self, pid: &str) { // 定义公开函数 play
+        if !super::supported() { // 条件判断
+            self.fail_with("电视直播目前仅支持 Windows（需要 WebView2）".to_string()); // 调用 fail_with
+            return; // 返回结果
+        } // 结束代码块
+        let Some(channel) = self.catalog.find_pid(pid).cloned() else { // 绑定变量 Some
+            self.fail_with("频道不存在或目录已损坏".to_string()); // 调用 fail_with
+            return; // 返回结果
+        }; // 结束代码块
+        if channel.requires_membership() { // 条件判断
+            self.fail_with("该频道需要会员，应用不绕过付费限制".to_string()); // 调用 fail_with
+            return; // 返回结果
+        } // 结束代码块
 
-        self.end_session(false);
-        self.selected = Some(channel.clone());
-        self.phase = LivePhase::Authenticating;
-        self.host_ready = false;
-        self.definition = None;
-        self.qualities.clear();
-        self.current_quality = None;
-        self.pending_quality = None;
-        self.quality_started_at = None;
-        self.started_at = None;
-        self.error = None;
-        self.route_note = Some("正在由官方页面完成鉴权，请稍候".to_string());
-        self.last_overlay = OverlayState::default();
-        self.transition_pending = false;
+        self.end_session(false); // 调用 end_session
+        self.selected = Some(channel.clone()); // 赋值 self.selected
+        self.phase = LivePhase::Authenticating; // 赋值 self.phase
+        self.host_ready = false; // 赋值 self.host_ready
+        self.definition = None; // 赋值 self.definition
+        self.qualities.clear(); // 执行语句
+        self.current_quality = None; // 赋值 self.current_quality
+        self.pending_quality = None; // 赋值 self.pending_quality
+        self.quality_started_at = None; // 赋值 self.quality_started_at
+        self.started_at = None; // 赋值 self.started_at
+        self.error = None; // 赋值 self.error
+        self.route_note = Some("正在由官方页面完成鉴权，请稍候".to_string()); // 赋值 self.route_note
+        self.last_overlay = OverlayState::default(); // 赋值 self.last_overlay
+        self.transition_pending = false; // 赋值 self.transition_pending
 
-        match LiveHost::spawn(&channel.pid) {
-            Ok(host) => self.host = Some(host),
-            Err(error) => {
-                self.fail_with(format!("无法启动直播宿主：{error}"));
-            }
-        }
-        self.sync_overlay();
-    }
+        match LiveHost::spawn(&channel.pid) { // 模式匹配分支
+            Ok(host) => self.host = Some(host), // 返回成功结果
+            Err(error) => { // 返回错误结果
+                self.fail_with(format!("无法启动直播宿主：{error}")); // 调用 fail_with
+            } // 结束代码块
+        } // 结束代码块
+        self.sync_overlay(); // 调用 sync_overlay
+    } // 结束代码块
 
     /// 在已启动的鉴权宿主内切台，避免反复初始化 WebView2。当前 mpv 会先
     /// 收掉；官方窗口继续显示并导航到新频道，等新的 `live_info` 到达后再
     /// 决定原生或官方播放。
-    pub fn switch_channel(&mut self, pid: &str) {
-        if !super::supported() {
-            self.fail_with("电视直播目前仅支持 Windows（需要 WebView2）".to_string());
-            return;
-        }
-        let Some(channel) = self.catalog.find_pid(pid).cloned() else {
-            self.fail_with("频道不存在或目录已损坏".to_string());
-            return;
-        };
-        if channel.requires_membership() {
-            self.fail_with("该频道需要会员，应用不绕过付费限制".to_string());
-            return;
-        }
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|current| current.pid == channel.pid)
-            && self.phase.active()
-        {
-            return;
-        }
-        if self.host.is_none() {
-            self.play(&channel.pid);
-            return;
-        }
+    pub fn switch_channel(&mut self, pid: &str) { // 定义公开函数 switch_channel
+        if !super::supported() { // 条件判断
+            self.fail_with("电视直播目前仅支持 Windows（需要 WebView2）".to_string()); // 调用 fail_with
+            return; // 返回结果
+        } // 结束代码块
+        let Some(channel) = self.catalog.find_pid(pid).cloned() else { // 绑定变量 Some
+            self.fail_with("频道不存在或目录已损坏".to_string()); // 调用 fail_with
+            return; // 返回结果
+        }; // 结束代码块
+        if channel.requires_membership() { // 条件判断
+            self.fail_with("该频道需要会员，应用不绕过付费限制".to_string()); // 调用 fail_with
+            return; // 返回结果
+        } // 结束代码块
+        if self // 条件判断
+            .selected // 调用方法 selected
+            .as_ref() // 调用方法 as_ref
+            .is_some_and(|current| current.pid == channel.pid) // 调用方法 is_some_and
+            && self.phase.active() // 执行语句
+        { // 开始代码块
+            return; // 返回结果
+        } // 结束代码块
+        if self.host.is_none() { // 条件判断
+            self.play(&channel.pid); // 调用 play
+            return; // 返回结果
+        } // 结束代码块
 
-        self.transition_pending = true;
-        self.mpv = None;
-        self.mpv_start = None;
-        self.selected = Some(channel.clone());
-        self.phase = LivePhase::Authenticating;
-        self.host_ready = false;
-        self.definition = None;
-        self.qualities.clear();
-        self.current_quality = None;
-        self.pending_quality = None;
-        self.quality_started_at = None;
-        self.started_at = None;
-        self.error = None;
-        self.route_note = Some(format!("正在切换到「{}」…", channel.name));
+        self.transition_pending = true; // 赋值 self.transition_pending
+        self.mpv = None; // 赋值 self.mpv
+        self.mpv_start = None; // 赋值 self.mpv_start
+        self.selected = Some(channel.clone()); // 赋值 self.selected
+        self.phase = LivePhase::Authenticating; // 赋值 self.phase
+        self.host_ready = false; // 赋值 self.host_ready
+        self.definition = None; // 赋值 self.definition
+        self.qualities.clear(); // 执行语句
+        self.current_quality = None; // 赋值 self.current_quality
+        self.pending_quality = None; // 赋值 self.pending_quality
+        self.quality_started_at = None; // 赋值 self.quality_started_at
+        self.started_at = None; // 赋值 self.started_at
+        self.error = None; // 赋值 self.error
+        self.route_note = Some(format!("正在切换到「{}」…", channel.name)); // 赋值 self.route_note
 
-        let result = self
-            .host
-            .as_mut()
-            .ok_or_else(|| "直播宿主已结束".to_string())
-            .and_then(|host| host.send(HostCommand::LoadChannel(channel.pid.clone())));
-        if let Err(error) = result {
-            self.fail_with(format!("切换频道失败：{error}"));
-            return;
-        }
-        self.sync_overlay();
-    }
+        let result = self // 绑定变量 result
+            .host // 调用方法 host
+            .as_mut() // 调用方法 as_mut
+            .ok_or_else(|| "直播宿主已结束".to_string()) // 错误处理与转换
+            .and_then(|host| host.send(HostCommand::LoadChannel(channel.pid.clone()))); // 映射转换值
+        if let Err(error) = result { // 模式匹配条件分支
+            self.fail_with(format!("切换频道失败：{error}")); // 调用 fail_with
+            return; // 返回结果
+        } // 结束代码块
+        self.sync_overlay(); // 调用 sync_overlay
+    } // 结束代码块
 
     /// 请求官方页面切换到指定清晰度。保持当前画面直到新流返回，避免切换
     /// 期间黑屏；新流仍按原生 / 官方两条路径重新分流。
-    pub fn set_quality(&mut self, definition: &str) {
-        if !self.phase.active() || self.pending_quality.is_some() {
-            return;
-        }
-        if !self
-            .qualities
-            .iter()
-            .any(|format| format.fn_name.as_deref() == Some(definition))
-        {
-            self.error = Some("该清晰度不在当前频道的可选范围内".to_string());
-            self.sync_overlay();
-            return;
-        }
-        if self.current_quality.as_deref() == Some(definition) {
-            return;
-        }
-        let result = self
-            .host
-            .as_mut()
-            .ok_or_else(|| "直播宿主已结束".to_string())
-            .and_then(|host| host.send(HostCommand::ApplyQuality(definition.to_string())));
-        if let Err(error) = result {
-            self.error = Some(format!("切换清晰度失败：{error}"));
-            self.sync_overlay();
-            return;
-        }
-        self.pending_quality = Some(definition.to_string());
-        self.quality_started_at = Some(Instant::now());
-        self.error = None;
-        self.route_note = Some("正在切换清晰度，当前画面会保持到新流就绪".to_string());
-        self.sync_overlay();
-    }
+    pub fn set_quality(&mut self, definition: &str) { // 定义公开函数 set_quality
+        if !self.phase.active() || self.pending_quality.is_some() { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        if !self // 条件判断
+            .qualities // 调用方法 qualities
+            .iter() // 调用方法 iter
+            .any(|format| format.fn_name.as_deref() == Some(definition)) // 调用方法 any
+        { // 开始代码块
+            self.error = Some("该清晰度不在当前频道的可选范围内".to_string()); // 赋值 self.error
+            self.sync_overlay(); // 调用 sync_overlay
+            return; // 返回结果
+        } // 结束代码块
+        if self.current_quality.as_deref() == Some(definition) { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        let result = self // 绑定变量 result
+            .host // 调用方法 host
+            .as_mut() // 调用方法 as_mut
+            .ok_or_else(|| "直播宿主已结束".to_string()) // 错误处理与转换
+            .and_then(|host| host.send(HostCommand::ApplyQuality(definition.to_string()))); // 映射转换值
+        if let Err(error) = result { // 模式匹配条件分支
+            self.error = Some(format!("切换清晰度失败：{error}")); // 赋值 self.error
+            self.sync_overlay(); // 调用 sync_overlay
+            return; // 返回结果
+        } // 结束代码块
+        self.pending_quality = Some(definition.to_string()); // 赋值 self.pending_quality
+        self.quality_started_at = Some(Instant::now()); // 赋值 self.quality_started_at
+        self.error = None; // 赋值 self.error
+        self.route_note = Some("正在切换清晰度，当前画面会保持到新流就绪".to_string()); // 赋值 self.route_note
+        self.sync_overlay(); // 调用 sync_overlay
+    } // 结束代码块
 
-    pub fn stop(&mut self) {
-        self.end_session(true);
-        self.error = None;
-        self.route_note = None;
-        self.pending_quality = None;
-        self.quality_started_at = None;
-    }
+    pub fn stop(&mut self) { // 定义公开函数 stop
+        self.end_session(true); // 调用 end_session
+        self.error = None; // 赋值 self.error
+        self.route_note = None; // 赋值 self.route_note
+        self.pending_quality = None; // 赋值 self.pending_quality
+        self.quality_started_at = None; // 赋值 self.quality_started_at
+    } // 结束代码块
 
     /// 每帧调用。宿主事件与 mpv 启动都在后台，本函数只做非阻塞收取。
-    pub fn tick(&mut self) {
-        let mut events = Vec::new();
-        if let Some(host) = self.host.as_mut() {
-            while let Some(event) = host.try_recv() {
-                events.push(event);
-                if events.len() >= 64 {
-                    break;
-                }
-            }
-            if !host.is_alive() && events.is_empty() {
-                events.push(HostEvent::Closed);
-            }
-        }
-        for event in events {
-            self.handle_host_event(event);
-            if self.host.is_none() {
-                break;
-            }
-        }
+    pub fn tick(&mut self) { // 定义公开函数 tick
+        let mut events = Vec::new(); // 声明可变变量 events
+        if let Some(host) = self.host.as_mut() { // 模式匹配条件分支
+            while let Some(event) = host.try_recv() { // 模式匹配循环
+                events.push(event); // 执行语句
+                if events.len() >= 64 { // 条件判断
+                    break; // 跳出循环
+                } // 结束代码块
+            } // 结束代码块
+            if !host.is_alive() && events.is_empty() { // 条件判断
+                events.push(HostEvent::Closed); // 执行语句
+            } // 结束代码块
+        } // 结束代码块
+        for event in events { // 遍历循环
+            self.handle_host_event(event); // 调用 handle_host_event
+            if self.host.is_none() { // 条件判断
+                break; // 跳出循环
+            } // 结束代码块
+        } // 结束代码块
 
-        let mut start_result = None;
-        if let Some(rx) = self.mpv_start.as_ref() {
-            match rx.try_recv() {
-                Ok(result) => start_result = Some(result),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    start_result = Some(Err("直播播放器线程意外结束".to_string()))
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if let Some(result) = start_result {
-            self.mpv_start = None;
-            match result {
-                Ok(mpv) => {
-                    if self.phase == LivePhase::StartingPlayer && self.host.is_some() {
-                        self.mpv = Some(mpv);
-                        self.phase = LivePhase::Playing;
-                        self.started_at = Some(Instant::now());
-                        if self.native_fullscreen {
-                            if let Some(mpv) = self.mpv.as_mut() {
-                                let _ = mpv.set_fullscreen(true);
-                            }
-                        }
-                        self.finish_transition();
-                    }
-                }
-                Err(error) => {
-                    self.fallback_official(format!("原生播放器不可用，已改用官方播放器：{error}"));
-                }
-            }
-        }
+        let mut start_result = None; // 声明可变变量 start_result
+        if let Some(rx) = self.mpv_start.as_ref() { // 模式匹配条件分支
+            match rx.try_recv() { // 模式匹配分支
+                Ok(result) => start_result = Some(result), // 返回成功结果
+                Err(mpsc::TryRecvError::Disconnected) => { // 返回错误结果
+                    start_result = Some(Err("直播播放器线程意外结束".to_string())) // 赋值 start_result
+                } // 结束代码块
+                Err(mpsc::TryRecvError::Empty) => {} // 返回错误结果
+            } // 结束代码块
+        } // 结束代码块
+        if let Some(result) = start_result { // 模式匹配条件分支
+            self.mpv_start = None; // 赋值 self.mpv_start
+            match result { // 模式匹配分支
+                Ok(mpv) => { // 返回成功结果
+                    if self.phase == LivePhase::StartingPlayer && self.host.is_some() { // 条件判断
+                        self.mpv = Some(mpv); // 赋值 self.mpv
+                        self.phase = LivePhase::Playing; // 赋值 self.phase
+                        self.started_at = Some(Instant::now()); // 赋值 self.started_at
+                        if self.native_fullscreen { // 条件判断
+                            if let Some(mpv) = self.mpv.as_mut() { // 模式匹配条件分支
+                                let _ = mpv.set_fullscreen(true); // 绑定变量 _
+                            } // 结束代码块
+                        } // 结束代码块
+                        self.finish_transition(); // 调用 finish_transition
+                    } // 结束代码块
+                } // 结束代码块
+                Err(error) => { // 返回错误结果
+                    self.fallback_official(format!("原生播放器不可用，已改用官方播放器：{error}")); // 调用 fallback_official
+                } // 结束代码块
+            } // 结束代码块
+        } // 结束代码块
 
-        self.poll_mpv();
-        if self
-            .quality_started_at
-            .is_some_and(|started| started.elapsed() >= QUALITY_WAIT_TIMEOUT)
-        {
-            self.pending_quality = None;
-            self.quality_started_at = None;
-            self.error = Some("清晰度切换超时，已保留当前画面".to_string());
-            self.route_note = Some("清晰度切换超时，已保留当前画面".to_string());
-        }
-        self.sync_overlay();
-    }
+        self.poll_mpv(); // 调用 poll_mpv
+        if self // 条件判断
+            .quality_started_at // 调用方法 quality_started_at
+            .is_some_and(|started| started.elapsed() >= QUALITY_WAIT_TIMEOUT) // 调用方法 is_some_and
+        { // 开始代码块
+            self.pending_quality = None; // 赋值 self.pending_quality
+            self.quality_started_at = None; // 赋值 self.quality_started_at
+            self.error = Some("清晰度切换超时，已保留当前画面".to_string()); // 赋值 self.error
+            self.route_note = Some("清晰度切换超时，已保留当前画面".to_string()); // 赋值 self.route_note
+        } // 结束代码块
+        self.sync_overlay(); // 调用 sync_overlay
+    } // 结束代码块
 
-    pub fn set_volume(&mut self, volume: f64) {
-        self.volume = volume.clamp(0.0, 100.0);
-        if let Some(mpv) = self.mpv.as_mut() {
-            let _ = mpv.set_volume(self.volume);
-        }
-        if let Some(host) = self.host.as_mut() {
-            let _ = host.send(HostCommand::Volume(self.volume));
-        }
-    }
+    pub fn set_volume(&mut self, volume: f64) { // 定义公开函数 set_volume
+        self.volume = volume.clamp(0.0, 100.0); // 赋值 self.volume
+        if let Some(mpv) = self.mpv.as_mut() { // 模式匹配条件分支
+            let _ = mpv.set_volume(self.volume); // 绑定变量 _
+        } // 结束代码块
+        if let Some(host) = self.host.as_mut() { // 模式匹配条件分支
+            let _ = host.send(HostCommand::Volume(self.volume)); // 绑定变量 _
+        } // 结束代码块
+    } // 结束代码块
 
-    pub fn toggle_mute(&mut self) {
-        self.muted = !self.muted;
-        if let Some(mpv) = self.mpv.as_mut() {
-            let _ = mpv.set_muted(self.muted);
-        }
-        if let Some(host) = self.host.as_mut() {
-            let _ = host.send(HostCommand::Mute(self.muted));
-        }
-    }
+    pub fn toggle_mute(&mut self) { // 定义公开函数 toggle_mute
+        self.muted = !self.muted; // 赋值 self.muted
+        if let Some(mpv) = self.mpv.as_mut() { // 模式匹配条件分支
+            let _ = mpv.set_muted(self.muted); // 绑定变量 _
+        } // 结束代码块
+        if let Some(host) = self.host.as_mut() { // 模式匹配条件分支
+            let _ = host.send(HostCommand::Mute(self.muted)); // 绑定变量 _
+        } // 结束代码块
+    } // 结束代码块
 
-    pub fn set_fullscreen(&mut self, fullscreen: bool) {
-        match self.phase {
-            LivePhase::Playing => {
-                self.native_fullscreen = fullscreen;
-                if let Some(mpv) = self.mpv.as_mut() {
-                    let _ = mpv.set_fullscreen(fullscreen);
-                }
-            }
-            LivePhase::StartingPlayer => {
-                self.native_fullscreen = fullscreen;
-            }
-            LivePhase::Official => {
-                if let Some(host) = self.host.as_mut() {
-                    let command = if fullscreen {
-                        HostCommand::Fullscreen
-                    } else {
-                        HostCommand::Windowed
-                    };
-                    if host.send(command).is_ok() {
-                        self.official_fullscreen = fullscreen;
-                    }
-                }
-            }
-            _ => {}
-        }
-        self.sync_overlay();
-    }
+    pub fn set_fullscreen(&mut self, fullscreen: bool) { // 定义公开函数 set_fullscreen
+        match self.phase { // 模式匹配分支
+            LivePhase::Playing => { // 匹配分支处理
+                self.native_fullscreen = fullscreen; // 赋值 self.native_fullscreen
+                if let Some(mpv) = self.mpv.as_mut() { // 模式匹配条件分支
+                    let _ = mpv.set_fullscreen(fullscreen); // 绑定变量 _
+                } // 结束代码块
+            } // 结束代码块
+            LivePhase::StartingPlayer => { // 匹配分支处理
+                self.native_fullscreen = fullscreen; // 赋值 self.native_fullscreen
+            } // 结束代码块
+            LivePhase::Official => { // 匹配分支处理
+                if let Some(host) = self.host.as_mut() { // 模式匹配条件分支
+                    let command = if fullscreen { // 绑定变量 command
+                        HostCommand::Fullscreen // 执行语句
+                    } else { // 否则分支
+                        HostCommand::Windowed // 执行语句
+                    }; // 结束代码块
+                    if host.send(command).is_ok() { // 条件判断
+                        self.official_fullscreen = fullscreen; // 赋值 self.official_fullscreen
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+            _ => {} // 匹配分支处理
+        } // 结束代码块
+        self.sync_overlay(); // 调用 sync_overlay
+    } // 结束代码块
 
-    fn handle_host_event(&mut self, event: HostEvent) {
-        match event {
-            HostEvent::Ready => {
-                self.host_ready = true;
-                if self.phase == LivePhase::Authenticating {
-                    self.route_note = Some("官方页面已就绪，正在等待直播流".to_string());
-                }
-            }
-            HostEvent::Bridge(BridgeEvent::LiveInfo(info)) => {
+    fn handle_host_event(&mut self, event: HostEvent) { // 定义函数 handle_host_event
+        match event { // 模式匹配分支
+            HostEvent::Ready => { // 匹配分支处理
+                self.host_ready = true; // 赋值 self.host_ready
+                if self.phase == LivePhase::Authenticating { // 条件判断
+                    self.route_note = Some("官方页面已就绪，正在等待直播流".to_string()); // 赋值 self.route_note
+                } // 结束代码块
+            } // 结束代码块
+            HostEvent::Bridge(BridgeEvent::LiveInfo(info)) => { // 匹配分支处理
                 // 官方页面可能重复上报同一路流。只在首次鉴权或用户主动
                 // 切清晰度时接受，避免已经在 mpv / 官方播放器里的会话被重启。
-                if let (Some(channel), Some(live_pid)) =
-                    (self.selected.as_ref(), info.live_pid.as_deref())
-                {
-                    if !live_pid.is_empty() && channel.pid != live_pid {
-                        return;
-                    }
-                }
-                let awaiting_quality = self.pending_quality.is_some();
-                if self.phase == LivePhase::Authenticating || awaiting_quality {
-                    if let (Some(wanted), Some(actual)) =
-                        (self.pending_quality.as_deref(), info.definition.as_deref())
-                    {
-                        if wanted != actual {
-                            return;
-                        }
-                    }
-                    if awaiting_quality {
-                        self.pending_quality = None;
-                        self.quality_started_at = None;
-                    }
-                    self.handle_live_info(info);
-                }
-            }
-            HostEvent::Bridge(BridgeEvent::Playback(status)) => {
-                if status.kind == "playback_error" {
-                    if let Some(message) = status.message {
-                        self.error = Some(format!("官方播放器提示：{message}"));
-                    }
-                }
-            }
-            HostEvent::Bridge(BridgeEvent::Error { message, .. }) => {
-                self.error = Some(format!("官方页面：{message}"));
-            }
-            HostEvent::Bridge(BridgeEvent::Ready { .. })
-            | HostEvent::Bridge(BridgeEvent::Ignored { .. }) => {}
-            HostEvent::Official { fullscreen } => {
-                self.official_fullscreen = fullscreen;
-                if self.phase != LivePhase::Failed {
-                    self.phase = LivePhase::Official;
-                }
-            }
-            HostEvent::SelectChannel(pid) => {
-                self.switch_channel(&pid);
-            }
-            HostEvent::Quality(definition) => {
-                self.set_quality(&definition);
-            }
-            HostEvent::QualityFailed(message) => {
-                if self.pending_quality.take().is_some() {
-                    self.error = Some(message);
-                    self.route_note = Some("清晰度切换失败，已保留当前画面".to_string());
-                }
-                self.quality_started_at = None;
-            }
-            HostEvent::Fullscreen(want) => {
-                self.set_fullscreen(want);
-            }
-            HostEvent::ExitRequested => {
-                self.end_session(false);
-                self.phase = LivePhase::Stopped;
-                self.route_note = Some("直播已退出".to_string());
-                self.pending_quality = None;
-                self.quality_started_at = None;
-            }
-            HostEvent::Error(message) => {
-                self.fail_with(message);
-            }
-            HostEvent::Closed => {
-                let was_failed = self.phase == LivePhase::Failed;
-                self.end_session(false);
-                if was_failed {
-                    self.phase = LivePhase::Failed;
-                } else {
-                    self.phase = LivePhase::Stopped;
-                    self.route_note = Some("播放器窗口已关闭".to_string());
-                }
-            }
-        }
-        self.sync_overlay();
-    }
+                if let (Some(channel), Some(live_pid)) = // 模式匹配条件分支
+                    (self.selected.as_ref(), info.live_pid.as_deref()) // 执行语句
+                { // 开始代码块
+                    if !live_pid.is_empty() && channel.pid != live_pid { // 条件判断
+                        return; // 返回结果
+                    } // 结束代码块
+                } // 结束代码块
+                let awaiting_quality = self.pending_quality.is_some(); // 绑定变量 awaiting_quality
+                if self.phase == LivePhase::Authenticating || awaiting_quality { // 条件判断
+                    if let (Some(wanted), Some(actual)) = // 模式匹配条件分支
+                        (self.pending_quality.as_deref(), info.definition.as_deref()) // 执行语句
+                    { // 开始代码块
+                        if wanted != actual { // 条件判断
+                            return; // 返回结果
+                        } // 结束代码块
+                    } // 结束代码块
+                    if awaiting_quality { // 条件判断
+                        self.pending_quality = None; // 赋值 self.pending_quality
+                        self.quality_started_at = None; // 赋值 self.quality_started_at
+                    } // 结束代码块
+                    self.handle_live_info(info); // 调用 handle_live_info
+                } // 结束代码块
+            } // 结束代码块
+            HostEvent::Bridge(BridgeEvent::Playback(status)) => { // 匹配分支处理
+                if status.kind == "playback_error" { // 条件判断
+                    if let Some(message) = status.message { // 模式匹配条件分支
+                        self.error = Some(format!("官方播放器提示：{message}")); // 赋值 self.error
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+            HostEvent::Bridge(BridgeEvent::Error { message, .. }) => { // 匹配分支处理
+                self.error = Some(format!("官方页面：{message}")); // 赋值 self.error
+            } // 结束代码块
+            HostEvent::Bridge(BridgeEvent::Ready { .. }) // 执行语句
+            | HostEvent::Bridge(BridgeEvent::Ignored { .. }) => {} // 匹配分支处理
+            HostEvent::Official { fullscreen } => { // 匹配分支处理
+                self.official_fullscreen = fullscreen; // 赋值 self.official_fullscreen
+                if self.phase != LivePhase::Failed { // 条件判断
+                    self.phase = LivePhase::Official; // 赋值 self.phase
+                } // 结束代码块
+            } // 结束代码块
+            HostEvent::SelectChannel(pid) => { // 匹配分支处理
+                self.switch_channel(&pid); // 调用 switch_channel
+            } // 结束代码块
+            HostEvent::Quality(definition) => { // 匹配分支处理
+                self.set_quality(&definition); // 调用 set_quality
+            } // 结束代码块
+            HostEvent::QualityFailed(message) => { // 匹配分支处理
+                if self.pending_quality.take().is_some() { // 条件判断
+                    self.error = Some(message); // 赋值 self.error
+                    self.route_note = Some("清晰度切换失败，已保留当前画面".to_string()); // 赋值 self.route_note
+                } // 结束代码块
+                self.quality_started_at = None; // 赋值 self.quality_started_at
+            } // 结束代码块
+            HostEvent::Fullscreen(want) => { // 匹配分支处理
+                self.set_fullscreen(want); // 调用 set_fullscreen
+            } // 结束代码块
+            HostEvent::ExitRequested => { // 匹配分支处理
+                self.end_session(false); // 调用 end_session
+                self.phase = LivePhase::Stopped; // 赋值 self.phase
+                self.route_note = Some("直播已退出".to_string()); // 赋值 self.route_note
+                self.pending_quality = None; // 赋值 self.pending_quality
+                self.quality_started_at = None; // 赋值 self.quality_started_at
+            } // 结束代码块
+            HostEvent::Error(message) => { // 匹配分支处理
+                self.fail_with(message); // 调用 fail_with
+            } // 结束代码块
+            HostEvent::Closed => { // 匹配分支处理
+                let was_failed = self.phase == LivePhase::Failed; // 绑定变量 was_failed
+                self.end_session(false); // 调用 end_session
+                if was_failed { // 条件判断
+                    self.phase = LivePhase::Failed; // 赋值 self.phase
+                } else { // 否则分支
+                    self.phase = LivePhase::Stopped; // 赋值 self.phase
+                    self.route_note = Some("播放器窗口已关闭".to_string()); // 赋值 self.route_note
+                } // 结束代码块
+            } // 结束代码块
+        } // 结束代码块
+        self.sync_overlay(); // 调用 sync_overlay
+    } // 结束代码块
 
-    fn handle_live_info(&mut self, info: LiveInfo) {
-        let Some(channel) = self.selected.as_ref() else {
-            return;
-        };
-        let decision = route_decision(&info, &channel.pid);
-        if decision == RouteDecision::Ignore {
-            return;
-        }
-        if !info.formats.is_empty() {
-            self.qualities = formats_high_to_low(&info.formats);
-        }
-        if let Some(definition) = info.definition.clone() {
-            self.current_quality = Some(definition);
-        }
-        match decision {
-            RouteDecision::Ignore => {}
-            RouteDecision::Insecure => {
-                self.fallback_official("官方接口返回的地址不是 HTTPS，已拒绝交给 mpv".to_string());
-            }
-            RouteDecision::Official => {
-                self.definition = definition_label(&info);
-                self.fallback_official("该频道由官方加密播放器播放".to_string());
-            }
-            RouteDecision::Native => {
-                self.start_native(info, channel.name.clone());
-            }
-        }
-    }
+    fn handle_live_info(&mut self, info: LiveInfo) { // 定义函数 handle_live_info
+        let Some(channel) = self.selected.as_ref() else { // 绑定变量 Some
+            return; // 返回结果
+        }; // 结束代码块
+        let decision = route_decision(&info, &channel.pid); // 绑定变量 decision
+        if decision == RouteDecision::Ignore { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        if !info.formats.is_empty() { // 条件判断
+            self.qualities = formats_high_to_low(&info.formats); // 赋值 self.qualities
+        } // 结束代码块
+        if let Some(definition) = info.definition.clone() { // 模式匹配条件分支
+            self.current_quality = Some(definition); // 赋值 self.current_quality
+        } // 结束代码块
+        match decision { // 模式匹配分支
+            RouteDecision::Ignore => {} // 匹配分支处理
+            RouteDecision::Insecure => { // 匹配分支处理
+                self.fallback_official("官方接口返回的地址不是 HTTPS，已拒绝交给 mpv".to_string()); // 调用 fallback_official
+            } // 结束代码块
+            RouteDecision::Official => { // 匹配分支处理
+                self.definition = definition_label(&info); // 赋值 self.definition
+                self.fallback_official("该频道由官方加密播放器播放".to_string()); // 调用 fallback_official
+            } // 结束代码块
+            RouteDecision::Native => { // 匹配分支处理
+                self.start_native(info, channel.name.clone()); // 调用 start_native
+            } // 结束代码块
+        } // 结束代码块
+    } // 结束代码块
 
-    fn start_native(&mut self, info: LiveInfo, title: String) {
-        let Some(host) = self.host.as_mut() else {
-            self.fail_with("直播宿主已结束，无法继续播放".to_string());
-            return;
-        };
-        let _ = host.send(HostCommand::Native);
-        self.mpv_start = None;
-        self.mpv = None;
-        self.definition = definition_label(&info);
-        self.phase = LivePhase::StartingPlayer;
-        self.started_at = Some(Instant::now());
-        self.error = None;
-        self.route_note = Some("清晰流交给独立 mpv 窗口播放".to_string());
+    fn start_native(&mut self, info: LiveInfo, title: String) { // 定义函数 start_native
+        let Some(host) = self.host.as_mut() else { // 绑定变量 Some
+            self.fail_with("直播宿主已结束，无法继续播放".to_string()); // 调用 fail_with
+            return; // 返回结果
+        }; // 结束代码块
+        let _ = host.send(HostCommand::Native); // 绑定变量 _
+        self.mpv_start = None; // 赋值 self.mpv_start
+        self.mpv = None; // 赋值 self.mpv
+        self.definition = definition_label(&info); // 赋值 self.definition
+        self.phase = LivePhase::StartingPlayer; // 赋值 self.phase
+        self.started_at = Some(Instant::now()); // 赋值 self.started_at
+        self.error = None; // 赋值 self.error
+        self.route_note = Some("清晰流交给独立 mpv 窗口播放".to_string()); // 赋值 self.route_note
 
-        let url = info.play_url.as_str().to_string();
-        let volume = self.volume;
-        let muted = self.muted;
-        let (tx, rx) = mpsc::channel();
-        self.mpv_start = Some(rx);
-        std::thread::spawn(move || {
-            let started = Instant::now();
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut mpv = Mpv::start_live(&url, &title, volume, muted)?;
+        let url = info.play_url.as_str().to_string(); // 绑定变量 url
+        let volume = self.volume; // 绑定变量 volume
+        let muted = self.muted; // 绑定变量 muted
+        let (tx, rx) = mpsc::channel(); // 解构绑定变量
+        self.mpv_start = Some(rx); // 赋值 self.mpv_start
+        std::thread::spawn(move || { // 字段/参数 std
+            let started = Instant::now(); // 绑定变量 started
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { // 绑定变量 result
+                let mut mpv = Mpv::start_live(&url, &title, volume, muted)?; // 声明可变变量 mpv
                 // 给 mpv 一小段时间报告“立即退出”。HLS 正常加载时进程会
                 // 持续存活，不需要等视频真正出帧。
-                while started.elapsed() < Duration::from_millis(180) {
-                    std::thread::sleep(Duration::from_millis(30));
-                }
-                mpv.poll();
-                if !mpv.is_running() {
-                    return Err("mpv 启动后立即退出（可能被上游拒绝）".to_string());
-                }
-                if mpv.state.ended {
-                    return Err("mpv 未能打开直播流".to_string());
-                }
-                Ok(mpv)
-            }))
-            .unwrap_or_else(|_| Err("直播播放器初始化异常".to_string()));
-            let _ = tx.send(result);
-        });
-    }
+                while started.elapsed() < Duration::from_millis(180) { // 条件循环
+                    std::thread::sleep(Duration::from_millis(30)); // 字段/参数 std
+                } // 结束代码块
+                mpv.poll(); // 执行语句
+                if !mpv.is_running() { // 条件判断
+                    return Err("mpv 启动后立即退出（可能被上游拒绝）".to_string()); // 返回结果
+                } // 结束代码块
+                if mpv.state.ended { // 条件判断
+                    return Err("mpv 未能打开直播流".to_string()); // 返回结果
+                } // 结束代码块
+                Ok(mpv) // 返回成功结果
+            })) // 执行语句
+            .unwrap_or_else(|_| Err("直播播放器初始化异常".to_string())); // 调用方法 unwrap_or_else
+            let _ = tx.send(result); // 绑定变量 _
+        }); // 结束代码块
+    } // 结束代码块
 
-    fn fallback_official(&mut self, note: String) {
-        self.mpv_start = None;
-        self.mpv = None;
-        let Some(host) = self.host.as_mut() else {
-            self.fail_with("直播宿主已结束，无法打开官方播放器".to_string());
-            return;
-        };
-        let fullscreen = self.official_fullscreen;
-        if let Err(error) = host.send(HostCommand::Official { fullscreen }) {
-            self.fail_with(error);
-            return;
-        }
-        self.phase = LivePhase::Official;
-        self.started_at.get_or_insert_with(Instant::now);
-        self.error = None;
-        self.route_note = Some(note);
-        let _ = host.send(HostCommand::Volume(self.volume));
-        let _ = host.send(HostCommand::Mute(self.muted));
-        self.finish_transition();
-    }
+    fn fallback_official(&mut self, note: String) { // 定义函数 fallback_official
+        self.mpv_start = None; // 赋值 self.mpv_start
+        self.mpv = None; // 赋值 self.mpv
+        let Some(host) = self.host.as_mut() else { // 绑定变量 Some
+            self.fail_with("直播宿主已结束，无法打开官方播放器".to_string()); // 调用 fail_with
+            return; // 返回结果
+        }; // 结束代码块
+        let fullscreen = self.official_fullscreen; // 绑定变量 fullscreen
+        if let Err(error) = host.send(HostCommand::Official { fullscreen }) { // 模式匹配条件分支
+            self.fail_with(error); // 调用 fail_with
+            return; // 返回结果
+        } // 结束代码块
+        self.phase = LivePhase::Official; // 赋值 self.phase
+        self.started_at.get_or_insert_with(Instant::now); // 执行语句
+        self.error = None; // 赋值 self.error
+        self.route_note = Some(note); // 赋值 self.route_note
+        let _ = host.send(HostCommand::Volume(self.volume)); // 绑定变量 _
+        let _ = host.send(HostCommand::Mute(self.muted)); // 绑定变量 _
+        self.finish_transition(); // 调用 finish_transition
+    } // 结束代码块
 
-    fn finish_transition(&mut self) {
-        if !self.transition_pending {
-            return;
-        }
-        if let Some(host) = self.host.as_mut() {
-            let _ = host.send(HostCommand::TransitionDone);
-        }
-        self.transition_pending = false;
-    }
+    fn finish_transition(&mut self) { // 定义函数 finish_transition
+        if !self.transition_pending { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        if let Some(host) = self.host.as_mut() { // 模式匹配条件分支
+            let _ = host.send(HostCommand::TransitionDone); // 绑定变量 _
+        } // 结束代码块
+        self.transition_pending = false; // 赋值 self.transition_pending
+    } // 结束代码块
 
-    fn poll_mpv(&mut self) {
-        let Some(mpv) = self.mpv.as_mut() else {
-            return;
-        };
-        mpv.poll();
-        let running = mpv.is_running();
-        let ended = mpv.state.ended;
-        if running {
-            return;
-        }
-        self.mpv = None;
-        if self.phase != LivePhase::Playing {
-            return;
-        }
-        if ended {
-            self.fallback_official("原生直播流已结束，已改用官方播放器".to_string());
-        } else {
-            self.end_session(false);
-            self.phase = LivePhase::Stopped;
-            self.route_note = Some("播放器窗口已关闭，本次直播已结束".to_string());
-        }
-    }
+    fn poll_mpv(&mut self) { // 定义函数 poll_mpv
+        let Some(mpv) = self.mpv.as_mut() else { // 绑定变量 Some
+            return; // 返回结果
+        }; // 结束代码块
+        mpv.poll(); // 执行语句
+        let running = mpv.is_running(); // 绑定变量 running
+        let ended = mpv.state.ended; // 绑定变量 ended
+        if running { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        self.mpv = None; // 赋值 self.mpv
+        if self.phase != LivePhase::Playing { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        if ended { // 条件判断
+            self.fallback_official("原生直播流已结束，已改用官方播放器".to_string()); // 调用 fallback_official
+        } else { // 否则分支
+            self.end_session(false); // 调用 end_session
+            self.phase = LivePhase::Stopped; // 赋值 self.phase
+            self.route_note = Some("播放器窗口已关闭，本次直播已结束".to_string()); // 赋值 self.route_note
+        } // 结束代码块
+    } // 结束代码块
 
-    fn fail_with(&mut self, message: String) {
-        self.end_session(false);
-        self.phase = LivePhase::Failed;
-        self.error = Some(message);
-        self.route_note = None;
-    }
+    fn fail_with(&mut self, message: String) { // 定义函数 fail_with
+        self.end_session(false); // 调用 end_session
+        self.phase = LivePhase::Failed; // 赋值 self.phase
+        self.error = Some(message); // 赋值 self.error
+        self.route_note = None; // 赋值 self.route_note
+    } // 结束代码块
 
     /// `mark_stopped`：用户主动停止时保留频道并显示“已停止”；内部切台时
     /// 回到 Idle，随后由 `play` 设置新状态。
-    fn end_session(&mut self, mark_stopped: bool) {
-        self.mpv_start = None;
-        self.mpv = None;
-        self.pending_quality = None;
-        self.quality_started_at = None;
-        self.transition_pending = false;
-        if let Some(mut host) = self.host.take() {
-            host.stop();
-        }
-        self.host_ready = false;
-        self.native_fullscreen = false;
-        self.official_fullscreen = true;
-        self.started_at = None;
-        if mark_stopped {
-            self.phase = LivePhase::Stopped;
-        } else if self.phase != LivePhase::Failed {
-            self.phase = LivePhase::Idle;
-        }
-    }
-}
+    fn end_session(&mut self, mark_stopped: bool) { // 定义函数 end_session
+        self.mpv_start = None; // 赋值 self.mpv_start
+        self.mpv = None; // 赋值 self.mpv
+        self.pending_quality = None; // 赋值 self.pending_quality
+        self.quality_started_at = None; // 赋值 self.quality_started_at
+        self.transition_pending = false; // 赋值 self.transition_pending
+        if let Some(mut host) = self.host.take() { // 模式匹配条件分支
+            host.stop(); // 执行语句
+        } // 结束代码块
+        self.host_ready = false; // 赋值 self.host_ready
+        self.native_fullscreen = false; // 赋值 self.native_fullscreen
+        self.official_fullscreen = true; // 赋值 self.official_fullscreen
+        self.started_at = None; // 赋值 self.started_at
+        if mark_stopped { // 条件判断
+            self.phase = LivePhase::Stopped; // 赋值 self.phase
+        } else if self.phase != LivePhase::Failed { // 否则若满足条件
+            self.phase = LivePhase::Idle; // 赋值 self.phase
+        } // 结束代码块
+    } // 结束代码块
+} // 结束代码块
 
-impl Drop for LiveController {
-    fn drop(&mut self) {
-        self.mpv_start = None;
-        self.mpv = None;
-        if let Some(mut host) = self.host.take() {
-            host.stop();
-        }
-    }
-}
+impl Drop for LiveController { // 实现方法或特征
+    fn drop(&mut self) { // 定义函数 drop
+        self.mpv_start = None; // 赋值 self.mpv_start
+        self.mpv = None; // 赋值 self.mpv
+        if let Some(mut host) = self.host.take() { // 模式匹配条件分支
+            host.stop(); // 执行语句
+        } // 结束代码块
+    } // 结束代码块
+} // 结束代码块
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RouteDecision {
-    Ignore,
-    Insecure,
-    Official,
-    Native,
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)] // 派生常用特征实现
+enum RouteDecision { // 定义枚举 RouteDecision
+    Ignore, // 构造或分支 Ignore
+    Insecure, // 构造或分支 Insecure
+    Official, // 构造或分支 Official
+    Native, // 构造或分支 Native
+} // 结束代码块
 
-fn route_decision(info: &LiveInfo, selected_pid: &str) -> RouteDecision {
-    if info
-        .live_pid
-        .as_deref()
-        .is_some_and(|pid| pid != selected_pid)
-    {
-        return RouteDecision::Ignore;
-    }
-    if !info.play_url.is_https() {
-        return RouteDecision::Insecure;
-    }
-    if info.encrypted() {
-        RouteDecision::Official
-    } else {
-        RouteDecision::Native
-    }
-}
+fn route_decision(info: &LiveInfo, selected_pid: &str) -> RouteDecision { // 定义函数 route_decision
+    if info // 条件判断
+        .live_pid // 调用方法 live_pid
+        .as_deref() // 调用方法 as_deref
+        .is_some_and(|pid| pid != selected_pid) // 调用方法 is_some_and
+    { // 开始代码块
+        return RouteDecision::Ignore; // 返回结果
+    } // 结束代码块
+    if !info.play_url.is_https() { // 条件判断
+        return RouteDecision::Insecure; // 返回结果
+    } // 结束代码块
+    if info.encrypted() { // 条件判断
+        RouteDecision::Official // 执行语句
+    } else { // 否则分支
+        RouteDecision::Native // 执行语句
+    } // 结束代码块
+} // 结束代码块
 
-fn definition_label(info: &LiveInfo) -> Option<String> {
-    let definition = info.definition.as_deref()?;
-    info.formats
-        .iter()
-        .find(|format| format.fn_name.as_deref() == Some(definition))
-        .map(|format| format.label())
-        .or_else(|| Some(definition.to_string()))
-}
+fn definition_label(info: &LiveInfo) -> Option<String> { // 定义函数 definition_label
+    let definition = info.definition.as_deref()?; // 绑定变量 definition
+    info.formats // 执行语句
+        .iter() // 调用方法 iter
+        .find(|format| format.fn_name.as_deref() == Some(definition)) // 调用方法 find
+        .map(|format| format.label()) // 映射转换值
+        .or_else(|| Some(definition.to_string())) // 调用方法 or_else
+} // 结束代码块
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bridge::{PlayUrl, StreamFormat};
+#[cfg(test)] // 仅测试环境编译
+mod tests { // 声明子模块 tests
+    use super::*; // 引入模块 super::*
+    use crate::bridge::{PlayUrl, StreamFormat}; // 引入模块 crate::bridge::
 
-    fn info(url: &str, encrypt: Option<i64>, live_pid: Option<&str>) -> LiveInfo {
-        LiveInfo {
-            play_url: PlayUrl::parse(url).unwrap(),
-            definition: Some("fhd".into()),
-            formats: vec![StreamFormat {
-                id: Some(1),
-                encrypt,
-                fn_name: Some("fhd".into()),
-                fnname: Some("蓝光 1080P".into()),
-                defnname: None,
-                defnrate: Some("1080P".into()),
-            }],
-            live_pid: live_pid.map(str::to_string),
-            encrypt,
-        }
-    }
+    fn info(url: &str, encrypt: Option<i64>, live_pid: Option<&str>) -> LiveInfo { // 定义函数 info
+        LiveInfo { // 构造或分支 LiveInfo
+            play_url: PlayUrl::parse(url).unwrap(), // 字段/参数 play_url
+            definition: Some("fhd".into()), // 字段/参数 definition
+            formats: vec![StreamFormat { // 字段/参数 formats
+                id: Some(1), // 字段/参数 id
+                encrypt, // 传入或列举 encrypt
+                fn_name: Some("fhd".into()), // 字段/参数 fn_name
+                fnname: Some("蓝光 1080P".into()), // 字段/参数 fnname
+                defnname: None, // 字段/参数 defnname
+                defnrate: Some("1080P".into()), // 字段/参数 defnrate
+            }], // 执行语句
+            live_pid: live_pid.map(str::to_string), // 字段/参数 live_pid
+            encrypt, // 传入或列举 encrypt
+        } // 结束代码块
+    } // 结束代码块
 
-    #[test]
-    fn routes_clear_https_stream_to_native_player() {
-        let info = info(
-            "https://live.example.cctv.cn/a/channel.m3u8?token=secret",
-            Some(0),
-            Some("600152137"),
-        );
-        assert_eq!(route_decision(&info, "600152137"), RouteDecision::Native);
-    }
+    #[test] // 单元测试用例标记
+    fn routes_clear_https_stream_to_native_player() { // 定义函数 routes_clear_https_stream_to_native_player
+        let info = info( // 绑定变量 info
+            "https://live.example.cctv.cn/a/channel.m3u8?token=secret", // 执行语句
+            Some(0), // 构造有值选项
+            Some("600152137"), // 构造有值选项
+        ); // 执行语句
+        assert_eq!(route_decision(&info, "600152137"), RouteDecision::Native); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn routes_encrypted_stream_to_official_player() {
-        let info = info(
-            "https://live.example.cctv.cn/a/channel.m3u8?token=secret",
-            Some(2),
-            Some("600001859"),
-        );
-        assert_eq!(route_decision(&info, "600001859"), RouteDecision::Official);
-    }
+    #[test] // 单元测试用例标记
+    fn routes_encrypted_stream_to_official_player() { // 定义函数 routes_encrypted_stream_to_official_player
+        let info = info( // 绑定变量 info
+            "https://live.example.cctv.cn/a/channel.m3u8?token=secret", // 执行语句
+            Some(2), // 构造有值选项
+            Some("600001859"), // 构造有值选项
+        ); // 执行语句
+        assert_eq!(route_decision(&info, "600001859"), RouteDecision::Official); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn rejects_http_even_if_bridge_parser_accepts_it() {
-        let info = info("http://live.example.cctv.cn/a/channel.m3u8", Some(0), None);
-        assert_eq!(route_decision(&info, "600001859"), RouteDecision::Insecure);
-    }
+    #[test] // 单元测试用例标记
+    fn rejects_http_even_if_bridge_parser_accepts_it() { // 定义函数 rejects_http_even_if_bridge_parser_accepts_it
+        let info = info("http://live.example.cctv.cn/a/channel.m3u8", Some(0), None); // 绑定变量 info
+        assert_eq!(route_decision(&info, "600001859"), RouteDecision::Insecure); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn ignores_stale_channel_callback() {
-        let info = info(
-            "https://live.example.cctv.cn/a/channel.m3u8",
-            Some(0),
-            Some("other"),
-        );
-        assert_eq!(route_decision(&info, "600001859"), RouteDecision::Ignore);
-    }
+    #[test] // 单元测试用例标记
+    fn ignores_stale_channel_callback() { // 定义函数 ignores_stale_channel_callback
+        let info = info( // 绑定变量 info
+            "https://live.example.cctv.cn/a/channel.m3u8", // 执行语句
+            Some(0), // 构造有值选项
+            Some("other"), // 构造有值选项
+        ); // 执行语句
+        assert_eq!(route_decision(&info, "600001859"), RouteDecision::Ignore); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn definition_uses_human_readable_label() {
-        let info = info("https://live.example.cctv.cn/a/channel.m3u8", Some(0), None);
-        assert_eq!(definition_label(&info).as_deref(), Some("蓝光 1080P"));
-    }
+    #[test] // 单元测试用例标记
+    fn definition_uses_human_readable_label() { // 定义函数 definition_uses_human_readable_label
+        let info = info("https://live.example.cctv.cn/a/channel.m3u8", Some(0), None); // 绑定变量 info
+        assert_eq!(definition_label(&info).as_deref(), Some("蓝光 1080P")); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn controller_snapshot_has_bundled_catalog() {
-        let controller = LiveController::new();
-        assert_eq!(controller.channels().len(), 64);
-        assert_eq!(
-            controller
-                .channels()
-                .iter()
-                .filter(|channel| !channel.requires_membership())
-                .count(),
-            51
-        );
-        assert_eq!(controller.snapshot().volume, VOLUME_DEFAULT);
-    }
+    #[test] // 单元测试用例标记
+    fn controller_snapshot_has_bundled_catalog() { // 定义函数 controller_snapshot_has_bundled_catalog
+        let controller = LiveController::new(); // 绑定变量 controller
+        assert_eq!(controller.channels().len(), 64); // 断言校验结果
+        assert_eq!( // 断言校验结果
+            controller // 执行语句
+                .channels() // 调用方法 channels
+                .iter() // 调用方法 iter
+                .filter(|channel| !channel.requires_membership()) // 按条件过滤
+                .count(), // 调用方法 count
+            51 // 执行语句
+        ); // 执行语句
+        assert_eq!(controller.snapshot().volume, VOLUME_DEFAULT); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn overlay_state_identifies_the_channel_by_pid() {
-        let mut controller = LiveController::new();
-        let channel = controller
-            .channels()
-            .iter()
-            .find(|channel| !channel.requires_membership())
-            .cloned()
-            .unwrap();
-        controller.selected = Some(channel.clone());
-        assert_eq!(
-            controller.overlay_state().channel.as_deref(),
-            Some(channel.pid.as_str())
-        );
-    }
-}
+    #[test] // 单元测试用例标记
+    fn overlay_state_identifies_the_channel_by_pid() { // 定义函数 overlay_state_identifies_the_channel_by_pid
+        let mut controller = LiveController::new(); // 声明可变变量 controller
+        let channel = controller // 绑定变量 channel
+            .channels() // 调用方法 channels
+            .iter() // 调用方法 iter
+            .find(|channel| !channel.requires_membership()) // 调用方法 find
+            .cloned() // 调用方法 cloned
+            .unwrap(); // 提取结果值
+        controller.selected = Some(channel.clone()); // 赋值 controller.selected
+        assert_eq!( // 断言校验结果
+            controller.overlay_state().channel.as_deref(), // 执行语句
+            Some(channel.pid.as_str()) // 构造有值选项
+        ); // 执行语句
+    } // 结束代码块
+} // 结束代码块

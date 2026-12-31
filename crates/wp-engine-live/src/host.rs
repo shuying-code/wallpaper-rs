@@ -1,1471 +1,1471 @@
-//! Hidden WebView2 host process and the small JSON-Lines protocol it shares
-//! with the main wallpaper-rs process.
+//! Hidden WebView2 host process and the small JSON-Lines protocol it shares（中文说明）
+//! with the main wallpaper-rs process.（中文说明）
 
-use super::guide::{self, EpgProgram};
-use super::{overlay, transition, BridgeEvent, ChannelCatalog, OverlayState};
-use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use url::Url;
+use super::guide::{self, EpgProgram}; // 引入模块 super::guide::
+use super::{overlay, transition, BridgeEvent, ChannelCatalog, OverlayState}; // 引入模块 super::
+use std::io::{BufRead, BufReader, Write}; // 引入模块 std::io::
+use std::path::PathBuf; // 引入模块 std::path::PathBuf
+use std::process::{Child, ChildStdin, Command, Stdio}; // 引入模块 std::process::
+use std::sync::mpsc::{self, Receiver}; // 引入模块 std::sync::mpsc::
+use url::Url; // 引入模块 url::Url
 
-#[derive(Debug)]
-pub(crate) enum HostEvent {
-    Ready,
-    Bridge(BridgeEvent),
-    Official { fullscreen: bool },
-    SelectChannel(String),
-    Quality(String),
-    QualityFailed(String),
-    Fullscreen(bool),
-    ExitRequested,
-    Error(String),
-    Closed,
-}
+#[derive(Debug)] // 派生常用特征实现
+pub(crate) enum HostEvent { // 定义枚举 HostEvent
+    Ready, // 构造或分支 Ready
+    Bridge(BridgeEvent), // 调用 Bridge
+    Official { fullscreen: bool }, // 构造或分支 Official
+    SelectChannel(String), // 调用 SelectChannel
+    Quality(String), // 调用 Quality
+    QualityFailed(String), // 调用 QualityFailed
+    Fullscreen(bool), // 调用 Fullscreen
+    ExitRequested, // 构造或分支 ExitRequested
+    Error(String), // 调用 Error
+    Closed, // 构造或分支 Closed
+} // 结束代码块
 
-#[derive(Debug)]
-pub(crate) enum HostCommand {
-    Native,
-    Official { fullscreen: bool },
-    LoadChannel(String),
-    ApplyQuality(String),
-    Overlay(OverlayState),
-    TransitionDone,
-    Fullscreen,
-    Windowed,
-    Volume(f64),
-    Mute(bool),
-    Stop,
-}
+#[derive(Debug)] // 派生常用特征实现
+pub(crate) enum HostCommand { // 定义枚举 HostCommand
+    Native, // 构造或分支 Native
+    Official { fullscreen: bool }, // 构造或分支 Official
+    LoadChannel(String), // 调用 LoadChannel
+    ApplyQuality(String), // 调用 ApplyQuality
+    Overlay(OverlayState), // 调用 Overlay
+    TransitionDone, // 构造或分支 TransitionDone
+    Fullscreen, // 构造或分支 Fullscreen
+    Windowed, // 构造或分支 Windowed
+    Volume(f64), // 调用 Volume
+    Mute(bool), // 调用 Mute
+    Stop, // 构造或分支 Stop
+} // 结束代码块
 
-pub(crate) struct LiveHost {
-    child: Child,
-    stdin: ChildStdin,
-    rx: Receiver<HostEvent>,
-    closed: bool,
-}
+pub(crate) struct LiveHost { // 定义结构体 LiveHost
+    child: Child, // 字段/参数 child
+    stdin: ChildStdin, // 字段/参数 stdin
+    rx: Receiver<HostEvent>, // 字段/参数 rx
+    closed: bool, // 字段/参数 closed
+} // 结束代码块
 
-impl LiveHost {
-    pub(crate) fn spawn(pid: &str) -> Result<Self, String> {
-        super::validate_pid(pid).map_err(|error| error.to_string())?;
-        let executable =
-            std::env::current_exe().map_err(|error| format!("定位直播宿主程序失败：{error}"))?;
-        let mut command = Command::new(executable);
-        command
-            .arg(super::HOST_HELPER_ARG)
-            .arg(pid)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("启动直播宿主失败：{error}"))?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "直播宿主 stdin 不可用".to_string())?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "直播宿主 stdout 不可用".to_string())?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                let Ok(line) = line else {
-                    break;
-                };
-                match parse_host_line(&line) {
-                    Some(event) => {
-                        if tx.send(event).is_err() {
-                            break;
-                        }
-                    }
-                    None => {
-                        let _ =
-                            tx.send(HostEvent::Error("直播宿主返回了无法识别的消息".to_string()));
-                    }
-                }
-            }
-            let _ = tx.send(HostEvent::Closed);
-        });
-        Ok(Self {
-            child,
-            stdin,
-            rx,
-            closed: false,
-        })
-    }
+impl LiveHost { // 实现方法或特征
+    pub(crate) fn spawn(pid: &str) -> Result<Self, String> { // 定义公开函数 spawn
+        super::validate_pid(pid).map_err(|error| error.to_string())?; // 字段/参数 super
+        let executable = // 绑定变量 executable
+            std::env::current_exe().map_err(|error| format!("定位直播宿主程序失败：{error}"))?; // 字段/参数 std
+        let mut command = Command::new(executable); // 声明可变变量 command
+        command // 执行语句
+            .arg(super::HOST_HELPER_ARG) // 调用方法 arg
+            .arg(pid) // 调用方法 arg
+            .stdin(Stdio::piped()) // 调用方法 stdin
+            .stdout(Stdio::piped()) // 调用方法 stdout
+            .stderr(Stdio::null()); // 调用方法 stderr
+        #[cfg(windows)] // 条件编译属性
+        { // 开始代码块
+            use std::os::windows::process::CommandExt; // 引入模块 std::os::windows::process::CommandExt
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000; // 定义常量 CREATE_NO_WINDOW
+            command.creation_flags(CREATE_NO_WINDOW); // 执行语句
+        } // 结束代码块
+        let mut child = command // 声明可变变量 child
+            .spawn() // 调用方法 spawn
+            .map_err(|error| format!("启动直播宿主失败：{error}"))?; // 错误处理与转换
+        let stdin = child // 绑定变量 stdin
+            .stdin // 调用方法 stdin
+            .take() // 调用方法 take
+            .ok_or_else(|| "直播宿主 stdin 不可用".to_string())?; // 错误处理与转换
+        let stdout = child // 绑定变量 stdout
+            .stdout // 调用方法 stdout
+            .take() // 调用方法 take
+            .ok_or_else(|| "直播宿主 stdout 不可用".to_string())?; // 错误处理与转换
+        let (tx, rx) = mpsc::channel(); // 解构绑定变量
+        std::thread::spawn(move || { // 字段/参数 std
+            let reader = BufReader::new(stdout); // 绑定变量 reader
+            for line in reader.lines() { // 遍历循环
+                let Ok(line) = line else { // 绑定变量 Ok
+                    break; // 跳出循环
+                }; // 结束代码块
+                match parse_host_line(&line) { // 模式匹配分支
+                    Some(event) => { // 构造有值选项
+                        if tx.send(event).is_err() { // 条件判断
+                            break; // 跳出循环
+                        } // 结束代码块
+                    } // 结束代码块
+                    None => { // 匹配分支处理
+                        let _ = // 绑定变量 _
+                            tx.send(HostEvent::Error("直播宿主返回了无法识别的消息".to_string())); // 执行语句
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+            let _ = tx.send(HostEvent::Closed); // 绑定变量 _
+        }); // 结束代码块
+        Ok(Self { // 返回成功结果
+            child, // 传入或列举 child
+            stdin, // 传入或列举 stdin
+            rx, // 传入或列举 rx
+            closed: false, // 字段/参数 closed
+        }) // 结束代码块
+    } // 结束代码块
 
-    pub(crate) fn send(&mut self, command: HostCommand) -> Result<(), String> {
-        if self.closed {
-            return Err("直播宿主已结束".to_string());
-        }
-        let value = match command {
-            HostCommand::Native => serde_json::json!({ "cmd": "native" }),
-            HostCommand::Official { fullscreen } => {
-                serde_json::json!({ "cmd": "official", "fullscreen": fullscreen })
-            }
-            HostCommand::LoadChannel(pid) => {
-                serde_json::json!({ "cmd": "load_channel", "pid": pid })
-            }
-            HostCommand::ApplyQuality(definition) => {
-                serde_json::json!({ "cmd": "quality", "definition": definition })
-            }
-            HostCommand::Overlay(state) => {
-                serde_json::json!({ "cmd": "overlay", "state": state })
-            }
-            HostCommand::TransitionDone => serde_json::json!({ "cmd": "transition_done" }),
-            HostCommand::Fullscreen => serde_json::json!({ "cmd": "fullscreen" }),
-            HostCommand::Windowed => serde_json::json!({ "cmd": "windowed" }),
-            HostCommand::Volume(volume) => {
-                serde_json::json!({ "cmd": "volume", "volume": volume })
-            }
-            HostCommand::Mute(mute) => serde_json::json!({ "cmd": "mute", "mute": mute }),
-            HostCommand::Stop => serde_json::json!({ "cmd": "stop" }),
-        };
-        writeln!(self.stdin, "{value}")
-            .and_then(|_| self.stdin.flush())
-            .map_err(|error| format!("向直播宿主发送命令失败：{error}"))
-    }
+    pub(crate) fn send(&mut self, command: HostCommand) -> Result<(), String> { // 定义公开函数 send
+        if self.closed { // 条件判断
+            return Err("直播宿主已结束".to_string()); // 返回结果
+        } // 结束代码块
+        let value = match command { // 绑定变量 value
+            HostCommand::Native => serde_json::json!({ "cmd": "native" }), // 匹配分支处理
+            HostCommand::Official { fullscreen } => { // 匹配分支处理
+                serde_json::json!({ "cmd": "official", "fullscreen": fullscreen }) // 字段/参数 serde_json
+            } // 结束代码块
+            HostCommand::LoadChannel(pid) => { // 匹配分支处理
+                serde_json::json!({ "cmd": "load_channel", "pid": pid }) // 字段/参数 serde_json
+            } // 结束代码块
+            HostCommand::ApplyQuality(definition) => { // 匹配分支处理
+                serde_json::json!({ "cmd": "quality", "definition": definition }) // 字段/参数 serde_json
+            } // 结束代码块
+            HostCommand::Overlay(state) => { // 匹配分支处理
+                serde_json::json!({ "cmd": "overlay", "state": state }) // 字段/参数 serde_json
+            } // 结束代码块
+            HostCommand::TransitionDone => serde_json::json!({ "cmd": "transition_done" }), // 匹配分支处理
+            HostCommand::Fullscreen => serde_json::json!({ "cmd": "fullscreen" }), // 匹配分支处理
+            HostCommand::Windowed => serde_json::json!({ "cmd": "windowed" }), // 匹配分支处理
+            HostCommand::Volume(volume) => { // 匹配分支处理
+                serde_json::json!({ "cmd": "volume", "volume": volume }) // 字段/参数 serde_json
+            } // 结束代码块
+            HostCommand::Mute(mute) => serde_json::json!({ "cmd": "mute", "mute": mute }), // 匹配分支处理
+            HostCommand::Stop => serde_json::json!({ "cmd": "stop" }), // 匹配分支处理
+        }; // 结束代码块
+        writeln!(self.stdin, "{value}") // 执行语句
+            .and_then(|_| self.stdin.flush()) // 映射转换值
+            .map_err(|error| format!("向直播宿主发送命令失败：{error}")) // 错误处理与转换
+    } // 结束代码块
 
-    pub(crate) fn try_recv(&self) -> Option<HostEvent> {
-        self.rx.try_recv().ok()
-    }
+    pub(crate) fn try_recv(&self) -> Option<HostEvent> { // 定义公开函数 try_recv
+        self.rx.try_recv().ok() // 执行语句
+    } // 结束代码块
 
-    pub(crate) fn is_alive(&mut self) -> bool {
-        if self.closed {
-            return false;
-        }
-        match self.child.try_wait() {
-            Ok(None) => true,
-            Ok(Some(_)) | Err(_) => {
-                self.closed = true;
-                false
-            }
-        }
-    }
+    pub(crate) fn is_alive(&mut self) -> bool { // 定义公开函数 is_alive
+        if self.closed { // 条件判断
+            return false; // 返回结果
+        } // 结束代码块
+        match self.child.try_wait() { // 模式匹配分支
+            Ok(None) => true, // 返回成功结果
+            Ok(Some(_)) | Err(_) => { // 返回成功结果
+                self.closed = true; // 赋值 self.closed
+                false // 布尔常量值
+            } // 结束代码块
+        } // 结束代码块
+    } // 结束代码块
 
-    pub(crate) fn stop(&mut self) {
-        let _ = self.send(HostCommand::Stop);
-        self.closed = true;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(450);
-        while std::time::Instant::now() < deadline {
-            match self.child.try_wait() {
-                Ok(Some(_)) | Err(_) => return,
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
-            }
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
+    pub(crate) fn stop(&mut self) { // 定义公开函数 stop
+        let _ = self.send(HostCommand::Stop); // 绑定变量 _
+        self.closed = true; // 赋值 self.closed
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(450); // 绑定变量 deadline
+        while std::time::Instant::now() < deadline { // 条件循环
+            match self.child.try_wait() { // 模式匹配分支
+                Ok(Some(_)) | Err(_) => return, // 返回成功结果
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)), // 返回成功结果
+            } // 结束代码块
+        } // 结束代码块
+        let _ = self.child.kill(); // 绑定变量 _
+        let _ = self.child.wait(); // 绑定变量 _
+    } // 结束代码块
+} // 结束代码块
 
-impl Drop for LiveHost {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
+impl Drop for LiveHost { // 实现方法或特征
+    fn drop(&mut self) { // 定义函数 drop
+        self.stop(); // 调用 stop
+    } // 结束代码块
+} // 结束代码块
 
-fn parse_host_line(line: &str) -> Option<HostEvent> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    match value.get("type")?.as_str()? {
-        "host_ready" => Some(HostEvent::Ready),
-        "host_official" => Some(HostEvent::Official {
-            fullscreen: value
-                .get("fullscreen")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true),
-        }),
-        "host_channel" => Some(HostEvent::SelectChannel(
-            value
-                .get("pid")
-                .and_then(serde_json::Value::as_str)?
-                .to_string(),
-        )),
-        "host_quality" => Some(HostEvent::Quality(
-            value
-                .get("definition")
-                .and_then(serde_json::Value::as_str)?
-                .to_string(),
-        )),
-        "host_quality_error" => Some(HostEvent::QualityFailed(
-            value
-                .get("message")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("当前频道暂不支持切换清晰度")
-                .to_string(),
-        )),
-        "host_fullscreen" => Some(HostEvent::Fullscreen(
-            value
-                .get("fullscreen")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
-        )),
-        "host_exit" => Some(HostEvent::ExitRequested),
-        "host_error" => Some(HostEvent::Error(
-            value
-                .get("message")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("直播宿主未知错误")
-                .to_string(),
-        )),
-        "host_closed" => Some(HostEvent::Closed),
-        "bridge" => {
-            let payload = value.get("payload")?;
-            let raw = serde_json::to_string(payload).ok()?;
-            BridgeEvent::from_ipc(&raw).ok().map(HostEvent::Bridge)
-        }
-        _ => None,
-    }
-}
+fn parse_host_line(line: &str) -> Option<HostEvent> { // 定义函数 parse_host_line
+    let value: serde_json::Value = serde_json::from_str(line).ok()?; // 绑定变量 value
+    match value.get("type")?.as_str()? { // 模式匹配分支
+        "host_ready" => Some(HostEvent::Ready), // 匹配分支处理
+        "host_official" => Some(HostEvent::Official { // 匹配分支处理
+            fullscreen: value // 字段/参数 fullscreen
+                .get("fullscreen") // 调用方法 get
+                .and_then(serde_json::Value::as_bool) // 映射转换值
+                .unwrap_or(true), // 调用方法 unwrap_or
+        }), // 执行语句
+        "host_channel" => Some(HostEvent::SelectChannel( // 匹配分支处理
+            value // 执行语句
+                .get("pid") // 调用方法 get
+                .and_then(serde_json::Value::as_str)? // 映射转换值
+                .to_string(), // 类型/字符串转换
+        )), // 执行语句
+        "host_quality" => Some(HostEvent::Quality( // 匹配分支处理
+            value // 执行语句
+                .get("definition") // 调用方法 get
+                .and_then(serde_json::Value::as_str)? // 映射转换值
+                .to_string(), // 类型/字符串转换
+        )), // 执行语句
+        "host_quality_error" => Some(HostEvent::QualityFailed( // 匹配分支处理
+            value // 执行语句
+                .get("message") // 调用方法 get
+                .and_then(serde_json::Value::as_str) // 映射转换值
+                .unwrap_or("当前频道暂不支持切换清晰度") // 调用方法 unwrap_or
+                .to_string(), // 类型/字符串转换
+        )), // 执行语句
+        "host_fullscreen" => Some(HostEvent::Fullscreen( // 匹配分支处理
+            value // 执行语句
+                .get("fullscreen") // 调用方法 get
+                .and_then(serde_json::Value::as_bool) // 映射转换值
+                .unwrap_or(false), // 调用方法 unwrap_or
+        )), // 执行语句
+        "host_exit" => Some(HostEvent::ExitRequested), // 匹配分支处理
+        "host_error" => Some(HostEvent::Error( // 匹配分支处理
+            value // 执行语句
+                .get("message") // 调用方法 get
+                .and_then(serde_json::Value::as_str) // 映射转换值
+                .unwrap_or("直播宿主未知错误") // 调用方法 unwrap_or
+                .to_string(), // 类型/字符串转换
+        )), // 执行语句
+        "host_closed" => Some(HostEvent::Closed), // 匹配分支处理
+        "bridge" => { // 匹配分支处理
+            let payload = value.get("payload")?; // 绑定变量 payload
+            let raw = serde_json::to_string(payload).ok()?; // 绑定变量 raw
+            BridgeEvent::from_ipc(&raw).ok().map(HostEvent::Bridge) // 执行语句
+        } // 结束代码块
+        _ => None, // 匹配分支处理
+    } // 结束代码块
+} // 结束代码块
 
-#[cfg(windows)]
-pub(crate) use windows_impl::run_helper_cli;
+#[cfg(windows)] // 条件编译属性
+pub(crate) use windows_impl::run_helper_cli; // 引入模块 windows_impl::run_helper_cli
 
-#[cfg(not(windows))]
-pub(crate) fn run_helper_cli(_pid: &str) -> i32 {
-    eprintln!("电视直播的 WebView2 宿主仅支持 Windows");
-    2
-}
+#[cfg(not(windows))] // 条件编译属性
+pub(crate) fn run_helper_cli(_pid: &str) -> i32 { // 定义公开函数 run_helper_cli
+    eprintln!("电视直播的 WebView2 宿主仅支持 Windows"); // 输出控制台信息
+    2 // 执行语句
+} // 结束代码块
 
-#[cfg(windows)]
-mod windows_impl {
-    use super::*;
-    use std::collections::{HashMap, VecDeque};
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
-    use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-    use tao::event::{Event, WindowEvent};
-    use tao::event_loop::{ControlFlow, EventLoopBuilder};
-    #[cfg(windows)]
-    use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
-    use tao::window::{Fullscreen, Window, WindowBuilder};
-    use wry::{WebView, WebViewBuilder};
+#[cfg(windows)] // 条件编译属性
+mod windows_impl { // 声明子模块 windows_impl
+    use super::*; // 引入模块 super::*
+    use std::collections::{HashMap, VecDeque}; // 引入模块 std::collections::
+    use std::sync::{Arc, Mutex}; // 引入模块 std::sync::
+    use std::time::{Duration, Instant}; // 引入模块 std::time::
+    use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize}; // 引入模块 tao::dpi::
+    use tao::event::{Event, WindowEvent}; // 引入模块 tao::event::
+    use tao::event_loop::{ControlFlow, EventLoopBuilder}; // 引入模块 tao::event_loop::
+    #[cfg(windows)] // 条件编译属性
+    use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows}; // 引入模块 tao::platform::windows::
+    use tao::window::{Fullscreen, Window, WindowBuilder}; // 引入模块 tao::window::
+    use wry::{WebView, WebViewBuilder}; // 引入模块 wry::
 
-    const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
-    const QUALITY_TIMEOUT: Duration = Duration::from_secs(12);
-    const POLL_INTERVAL: Duration = Duration::from_millis(40);
-    const OVERLAY_HIDE_DELAY: Duration = Duration::from_secs(5);
-    const TRANSITION_TIMEOUT: Duration = Duration::from_secs(20);
-    const TRANSITION_NATIVE_SETTLE: Duration = Duration::from_millis(450);
-    const TRANSITION_RAISE_INTERVAL: Duration = Duration::from_millis(350);
+    const AUTH_TIMEOUT: Duration = Duration::from_secs(60); // 定义常量 AUTH_TIMEOUT
+    const QUALITY_TIMEOUT: Duration = Duration::from_secs(12); // 定义常量 QUALITY_TIMEOUT
+    const POLL_INTERVAL: Duration = Duration::from_millis(40); // 定义常量 POLL_INTERVAL
+    const OVERLAY_HIDE_DELAY: Duration = Duration::from_secs(5); // 定义常量 OVERLAY_HIDE_DELAY
+    const TRANSITION_TIMEOUT: Duration = Duration::from_secs(20); // 定义常量 TRANSITION_TIMEOUT
+    const TRANSITION_NATIVE_SETTLE: Duration = Duration::from_millis(450); // 定义常量 TRANSITION_NATIVE_SETTLE
+    const TRANSITION_RAISE_INTERVAL: Duration = Duration::from_millis(350); // 定义常量 TRANSITION_RAISE_INTERVAL
 
-    #[derive(Debug, Clone)]
-    enum HelperCommand {
-        Native,
-        Official { fullscreen: bool },
-        LoadChannel(String),
-        Quality(String),
-        Overlay(OverlayState),
-        TransitionDone,
-        Fullscreen,
-        Windowed,
-        Volume(f64),
-        Mute(bool),
-        Stop,
-    }
+    #[derive(Debug, Clone)] // 派生常用特征实现
+    enum HelperCommand { // 定义枚举 HelperCommand
+        Native, // 构造或分支 Native
+        Official { fullscreen: bool }, // 构造或分支 Official
+        LoadChannel(String), // 调用 LoadChannel
+        Quality(String), // 调用 Quality
+        Overlay(OverlayState), // 调用 Overlay
+        TransitionDone, // 构造或分支 TransitionDone
+        Fullscreen, // 构造或分支 Fullscreen
+        Windowed, // 构造或分支 Windowed
+        Volume(f64), // 调用 Volume
+        Mute(bool), // 调用 Mute
+        Stop, // 构造或分支 Stop
+    } // 结束代码块
 
-    #[derive(Debug, Clone, Copy)]
-    enum HostControl {
-        Escape,
-        Exit,
-    }
+    #[derive(Debug, Clone, Copy)] // 派生常用特征实现
+    enum HostControl { // 定义枚举 HostControl
+        Escape, // 构造或分支 Escape
+        Exit, // 构造或分支 Exit
+    } // 结束代码块
 
-    #[derive(Default)]
-    struct TransitionState {
-        active: bool,
-        done: bool,
-        started_at: Option<Instant>,
-        done_at: Option<Instant>,
-        last_raised_at: Option<Instant>,
-    }
+    #[derive(Default)] // 派生常用特征实现
+    struct TransitionState { // 定义结构体 TransitionState
+        active: bool, // 字段/参数 active
+        done: bool, // 字段/参数 done
+        started_at: Option<Instant>, // 字段/参数 started_at
+        done_at: Option<Instant>, // 字段/参数 done_at
+        last_raised_at: Option<Instant>, // 字段/参数 last_raised_at
+    } // 结束代码块
 
-    struct EpgResult {
-        generation: u64,
-        pid: String,
-        result: Result<Vec<EpgProgram>, String>,
-    }
+    struct EpgResult { // 定义结构体 EpgResult
+        generation: u64, // 字段/参数 generation
+        pid: String, // 字段/参数 pid
+        result: Result<Vec<EpgProgram>, String>, // 字段/参数 result
+    } // 结束代码块
 
-    #[derive(Clone, Copy)]
-    struct ScreenBounds {
-        x: i32,
-        y: i32,
-        width: u32,
-        height: u32,
-    }
+    #[derive(Clone, Copy)] // 派生常用特征实现
+    struct ScreenBounds { // 定义结构体 ScreenBounds
+        x: i32, // 字段/参数 x
+        y: i32, // 字段/参数 y
+        width: u32, // 字段/参数 width
+        height: u32, // 字段/参数 height
+    } // 结束代码块
 
-    pub(crate) fn run_helper_cli(pid: &str) -> i32 {
-        match run(pid) {
-            Ok(()) => 0,
-            Err(error) => {
-                emit(&serde_json::json!({
-                    "type": "host_error",
-                    "message": error,
-                }));
-                1
-            }
-        }
-    }
+    pub(crate) fn run_helper_cli(pid: &str) -> i32 { // 定义公开函数 run_helper_cli
+        match run(pid) { // 模式匹配分支
+            Ok(()) => 0, // 返回成功结果
+            Err(error) => { // 返回错误结果
+                emit(&serde_json::json!({ // 调用 emit
+                    "type": "host_error", // 执行语句
+                    "message": error, // 执行语句
+                })); // 执行语句
+                1 // 执行语句
+            } // 结束代码块
+        } // 结束代码块
+    } // 结束代码块
 
-    fn run(pid: &str) -> Result<(), String> {
-        let catalog =
-            ChannelCatalog::bundled().map_err(|error| format!("读取内置频道失败：{error}"))?;
-        let channel = catalog
-            .find_pid(pid)
-            .ok_or_else(|| "未知频道 PID".to_string())?;
-        let page_url = channel
-            .page_url()
-            .map_err(|error| format!("生成官方页面地址失败：{error}"))?;
+    fn run(pid: &str) -> Result<(), String> { // 定义函数 run
+        let catalog = // 绑定变量 catalog
+            ChannelCatalog::bundled().map_err(|error| format!("读取内置频道失败：{error}"))?; // 错误向上传播
+        let channel = catalog // 绑定变量 channel
+            .find_pid(pid) // 调用方法 find_pid
+            .ok_or_else(|| "未知频道 PID".to_string())?; // 错误处理与转换
+        let page_url = channel // 绑定变量 page_url
+            .page_url() // 调用方法 page_url
+            .map_err(|error| format!("生成官方页面地址失败：{error}"))?; // 错误处理与转换
 
-        let event_loop = EventLoopBuilder::<HelperCommand>::with_user_event().build();
-        let proxy = event_loop.create_proxy();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            let stdin = std::io::stdin();
-            for line in stdin.lock().lines() {
-                let Ok(line) = line else {
-                    break;
-                };
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
-                    continue;
-                };
-                let command = match value.get("cmd").and_then(serde_json::Value::as_str) {
-                    Some("native") => Some(HelperCommand::Native),
-                    Some("official") => Some(HelperCommand::Official {
-                        fullscreen: value
-                            .get("fullscreen")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(true),
-                    }),
-                    Some("load_channel") => Some(HelperCommand::LoadChannel(
-                        value
-                            .get("pid")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    )),
-                    Some("quality") => Some(HelperCommand::Quality(
-                        value
-                            .get("definition")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    )),
-                    Some("overlay") => serde_json::from_value::<OverlayState>(
-                        value.get("state").cloned().unwrap_or_default(),
-                    )
-                    .ok()
-                    .map(HelperCommand::Overlay),
-                    Some("transition_done") => Some(HelperCommand::TransitionDone),
-                    Some("fullscreen") => Some(HelperCommand::Fullscreen),
-                    Some("windowed") => Some(HelperCommand::Windowed),
-                    Some("volume") => Some(HelperCommand::Volume(
-                        value
-                            .get("volume")
-                            .and_then(serde_json::Value::as_f64)
-                            .unwrap_or(80.0),
-                    )),
-                    Some("mute") => Some(HelperCommand::Mute(
-                        value
-                            .get("mute")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false),
-                    )),
-                    Some("stop") => Some(HelperCommand::Stop),
-                    _ => None,
-                };
-                if let Some(command) = command {
-                    if proxy.send_event(command).is_err() {
-                        break;
-                    }
-                }
-            }
-        });
+        let event_loop = EventLoopBuilder::<HelperCommand>::with_user_event().build(); // 绑定变量 event_loop
+        let proxy = event_loop.create_proxy(); // 绑定变量 proxy
+        std::thread::spawn(move || { // 字段/参数 std
+            use std::io::BufRead; // 引入模块 std::io::BufRead
+            let stdin = std::io::stdin(); // 绑定变量 stdin
+            for line in stdin.lock().lines() { // 遍历循环
+                let Ok(line) = line else { // 绑定变量 Ok
+                    break; // 跳出循环
+                }; // 结束代码块
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { // 绑定变量 Ok
+                    continue; // 跳过本轮继续循环
+                }; // 结束代码块
+                let command = match value.get("cmd").and_then(serde_json::Value::as_str) { // 绑定变量 command
+                    Some("native") => Some(HelperCommand::Native), // 构造有值选项
+                    Some("official") => Some(HelperCommand::Official { // 构造有值选项
+                        fullscreen: value // 字段/参数 fullscreen
+                            .get("fullscreen") // 调用方法 get
+                            .and_then(serde_json::Value::as_bool) // 映射转换值
+                            .unwrap_or(true), // 调用方法 unwrap_or
+                    }), // 执行语句
+                    Some("load_channel") => Some(HelperCommand::LoadChannel( // 构造有值选项
+                        value // 执行语句
+                            .get("pid") // 调用方法 get
+                            .and_then(serde_json::Value::as_str) // 映射转换值
+                            .unwrap_or_default() // 调用方法 unwrap_or_default
+                            .to_string(), // 类型/字符串转换
+                    )), // 执行语句
+                    Some("quality") => Some(HelperCommand::Quality( // 构造有值选项
+                        value // 执行语句
+                            .get("definition") // 调用方法 get
+                            .and_then(serde_json::Value::as_str) // 映射转换值
+                            .unwrap_or_default() // 调用方法 unwrap_or_default
+                            .to_string(), // 类型/字符串转换
+                    )), // 执行语句
+                    Some("overlay") => serde_json::from_value::<OverlayState>( // 构造有值选项
+                        value.get("state").cloned().unwrap_or_default(), // 执行语句
+                    ) // 结束代码块
+                    .ok() // 调用方法 ok
+                    .map(HelperCommand::Overlay), // 映射转换值
+                    Some("transition_done") => Some(HelperCommand::TransitionDone), // 构造有值选项
+                    Some("fullscreen") => Some(HelperCommand::Fullscreen), // 构造有值选项
+                    Some("windowed") => Some(HelperCommand::Windowed), // 构造有值选项
+                    Some("volume") => Some(HelperCommand::Volume( // 构造有值选项
+                        value // 执行语句
+                            .get("volume") // 调用方法 get
+                            .and_then(serde_json::Value::as_f64) // 映射转换值
+                            .unwrap_or(80.0), // 调用方法 unwrap_or
+                    )), // 执行语句
+                    Some("mute") => Some(HelperCommand::Mute( // 构造有值选项
+                        value // 执行语句
+                            .get("mute") // 调用方法 get
+                            .and_then(serde_json::Value::as_bool) // 映射转换值
+                            .unwrap_or(false), // 调用方法 unwrap_or
+                    )), // 执行语句
+                    Some("stop") => Some(HelperCommand::Stop), // 构造有值选项
+                    _ => None, // 匹配分支处理
+                }; // 结束代码块
+                if let Some(command) = command { // 模式匹配条件分支
+                    if proxy.send_event(command).is_err() { // 条件判断
+                        break; // 跳出循环
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+        }); // 结束代码块
 
-        let window = WindowBuilder::new()
-            .with_title("Wallpaper Studio · 电视直播")
-            .with_inner_size(LogicalSize::new(1280.0, 720.0))
-            .with_visible(false)
-            .with_decorations(true)
-            .build(&event_loop)
-            .map_err(|error| format!("创建直播窗口失败：{error}"))?;
+        let window = WindowBuilder::new() // 绑定变量 window
+            .with_title("Wallpaper Studio · 电视直播") // 调用方法 with_title
+            .with_inner_size(LogicalSize::new(1280.0, 720.0)) // 调用方法 with_inner_size
+            .with_visible(false) // 调用方法 with_visible
+            .with_decorations(true) // 调用方法 with_decorations
+            .build(&event_loop) // 调用方法 build
+            .map_err(|error| format!("创建直播窗口失败：{error}"))?; // 错误处理与转换
 
-        let overlay_html = overlay::build_html(&catalog, Some(pid))?;
-        let overlay_window = WindowBuilder::new()
-            .with_title("Wallpaper Studio · 直播控制")
-            .with_inner_size(LogicalSize::new(470.0, 720.0))
-            .with_visible(false)
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_always_on_top(true)
-            .with_skip_taskbar(true)
-            .build(&event_loop)
-            .map_err(|error| format!("创建直播控制面板失败：{error}"))?;
-        overlay_window.set_visible(false);
-        let overlay_window_id = overlay_window.id();
+        let overlay_html = overlay::build_html(&catalog, Some(pid))?; // 绑定变量 overlay_html
+        let overlay_window = WindowBuilder::new() // 绑定变量 overlay_window
+            .with_title("Wallpaper Studio · 直播控制") // 调用方法 with_title
+            .with_inner_size(LogicalSize::new(470.0, 720.0)) // 调用方法 with_inner_size
+            .with_visible(false) // 调用方法 with_visible
+            .with_decorations(false) // 调用方法 with_decorations
+            .with_resizable(false) // 调用方法 with_resizable
+            .with_always_on_top(true) // 调用方法 with_always_on_top
+            .with_skip_taskbar(true) // 调用方法 with_skip_taskbar
+            .build(&event_loop) // 调用方法 build
+            .map_err(|error| format!("创建直播控制面板失败：{error}"))?; // 错误处理与转换
+        overlay_window.set_visible(false); // 执行语句
+        let overlay_window_id = overlay_window.id(); // 绑定变量 overlay_window_id
 
-        let screen = primary_screen_bounds(&event_loop);
-        let transition_window = WindowBuilder::new()
-            .with_title("Wallpaper Studio · 正在切换频道")
-            .with_inner_size(PhysicalSize::new(screen.width, screen.height))
-            .with_position(PhysicalPosition::new(screen.x, screen.y))
-            .with_visible(false)
-            .with_focused(false)
-            .with_focusable(false)
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_always_on_top(true)
-            .with_skip_taskbar(true)
-            .build(&event_loop)
-            .map_err(|error| format!("创建切台过渡窗口失败：{error}"))?;
-        transition_window.set_visible(false);
+        let screen = primary_screen_bounds(&event_loop); // 绑定变量 screen
+        let transition_window = WindowBuilder::new() // 绑定变量 transition_window
+            .with_title("Wallpaper Studio · 正在切换频道") // 调用方法 with_title
+            .with_inner_size(PhysicalSize::new(screen.width, screen.height)) // 调用方法 with_inner_size
+            .with_position(PhysicalPosition::new(screen.x, screen.y)) // 调用方法 with_position
+            .with_visible(false) // 调用方法 with_visible
+            .with_focused(false) // 调用方法 with_focused
+            .with_focusable(false) // 调用方法 with_focusable
+            .with_decorations(false) // 调用方法 with_decorations
+            .with_resizable(false) // 调用方法 with_resizable
+            .with_always_on_top(true) // 调用方法 with_always_on_top
+            .with_skip_taskbar(true) // 调用方法 with_skip_taskbar
+            .build(&event_loop) // 调用方法 build
+            .map_err(|error| format!("创建切台过渡窗口失败：{error}"))?; // 错误处理与转换
+        transition_window.set_visible(false); // 执行语句
 
-        let bridge_events = Arc::new(Mutex::new(VecDeque::<String>::new()));
-        let handler_events = Arc::clone(&bridge_events);
-        let control_events = Arc::new(Mutex::new(VecDeque::<HostControl>::new()));
-        let handler_controls = Arc::clone(&control_events);
-        let ipc = move |request: wry::http::Request<String>| {
-            let raw = request.body();
-            if raw.len() > 64 * 1024 {
-                return;
-            }
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
-                let control = match value
-                    .get("type")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                {
-                    "host_escape" => Some(HostControl::Escape),
-                    "host_exit" => Some(HostControl::Exit),
-                    _ => None,
-                };
-                if let Some(control) = control {
-                    if let Ok(mut events) = handler_controls.lock() {
-                        if events.len() < 32 {
-                            events.push_back(control);
-                        }
-                    }
-                    return;
-                }
-            }
-            if BridgeEvent::from_ipc(raw).is_ok() {
-                if let Ok(mut events) = handler_events.lock() {
-                    if events.len() < 128 {
-                        events.push_back(raw.clone());
-                    }
-                }
-            }
-        };
+        let bridge_events = Arc::new(Mutex::new(VecDeque::<String>::new())); // 绑定变量 bridge_events
+        let handler_events = Arc::clone(&bridge_events); // 绑定变量 handler_events
+        let control_events = Arc::new(Mutex::new(VecDeque::<HostControl>::new())); // 绑定变量 control_events
+        let handler_controls = Arc::clone(&control_events); // 绑定变量 handler_controls
+        let ipc = move |request: wry::http::Request<String>| { // 绑定变量 ipc
+            let raw = request.body(); // 绑定变量 raw
+            if raw.len() > 64 * 1024 { // 条件判断
+                return; // 返回结果
+            } // 结束代码块
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) { // 模式匹配条件分支
+                let control = match value // 绑定变量 control
+                    .get("type") // 调用方法 get
+                    .and_then(serde_json::Value::as_str) // 映射转换值
+                    .unwrap_or_default() // 调用方法 unwrap_or_default
+                { // 开始代码块
+                    "host_escape" => Some(HostControl::Escape), // 匹配分支处理
+                    "host_exit" => Some(HostControl::Exit), // 匹配分支处理
+                    _ => None, // 匹配分支处理
+                }; // 结束代码块
+                if let Some(control) = control { // 模式匹配条件分支
+                    if let Ok(mut events) = handler_controls.lock() { // 模式匹配条件分支
+                        if events.len() < 32 { // 条件判断
+                            events.push_back(control); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    return; // 返回结果
+                } // 结束代码块
+            } // 结束代码块
+            if BridgeEvent::from_ipc(raw).is_ok() { // 条件判断
+                if let Ok(mut events) = handler_events.lock() { // 模式匹配条件分支
+                    if events.len() < 128 { // 条件判断
+                        events.push_back(raw.clone()); // 执行语句
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+        }; // 结束代码块
 
-        let transition_controls = Arc::clone(&control_events);
-        let transition_ipc = move |request: wry::http::Request<String>| {
-            let raw = request.body();
-            if raw.len() > 64 * 1024 {
-                return;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
-                return;
-            };
-            let control = match value
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-            {
-                "host_escape" => Some(HostControl::Escape),
-                "host_exit" => Some(HostControl::Exit),
-                _ => None,
-            };
-            if let Some(control) = control {
-                if let Ok(mut events) = transition_controls.lock() {
-                    if events.len() < 32 {
-                        events.push_back(control);
-                    }
-                }
-            }
-        };
+        let transition_controls = Arc::clone(&control_events); // 绑定变量 transition_controls
+        let transition_ipc = move |request: wry::http::Request<String>| { // 绑定变量 transition_ipc
+            let raw = request.body(); // 绑定变量 raw
+            if raw.len() > 64 * 1024 { // 条件判断
+                return; // 返回结果
+            } // 结束代码块
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else { // 绑定变量 Ok
+                return; // 返回结果
+            }; // 结束代码块
+            let control = match value // 绑定变量 control
+                .get("type") // 调用方法 get
+                .and_then(serde_json::Value::as_str) // 映射转换值
+                .unwrap_or_default() // 调用方法 unwrap_or_default
+            { // 开始代码块
+                "host_escape" => Some(HostControl::Escape), // 匹配分支处理
+                "host_exit" => Some(HostControl::Exit), // 匹配分支处理
+                _ => None, // 匹配分支处理
+            }; // 结束代码块
+            if let Some(control) = control { // 模式匹配条件分支
+                if let Ok(mut events) = transition_controls.lock() { // 模式匹配条件分支
+                    if events.len() < 32 { // 条件判断
+                        events.push_back(control); // 执行语句
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+        }; // 结束代码块
 
-        let overlay_events = Arc::new(Mutex::new(VecDeque::<String>::new()));
-        let handler_overlay = Arc::clone(&overlay_events);
-        let overlay_ipc = move |request: wry::http::Request<String>| {
-            let raw = request.body();
-            if raw.len() <= 64 * 1024 {
-                if let Ok(mut events) = handler_overlay.lock() {
-                    if events.len() < 64 {
-                        events.push_back(raw.clone());
-                    }
-                }
-            }
-        };
+        let overlay_events = Arc::new(Mutex::new(VecDeque::<String>::new())); // 绑定变量 overlay_events
+        let handler_overlay = Arc::clone(&overlay_events); // 绑定变量 handler_overlay
+        let overlay_ipc = move |request: wry::http::Request<String>| { // 绑定变量 overlay_ipc
+            let raw = request.body(); // 绑定变量 raw
+            if raw.len() <= 64 * 1024 { // 条件判断
+                if let Ok(mut events) = handler_overlay.lock() { // 模式匹配条件分支
+                    if events.len() < 64 { // 条件判断
+                        events.push_back(raw.clone()); // 执行语句
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
+        }; // 结束代码块
 
-        let data_dir = webview_data_dir()?;
-        std::fs::create_dir_all(&data_dir)
-            .map_err(|error| format!("创建 WebView2 数据目录失败：{error}"))?;
-        let mut web_context = wry::WebContext::new(Some(data_dir));
-        let webview = WebViewBuilder::new_with_web_context(&mut web_context)
-            .with_url(&page_url)
-            .with_autoplay(true)
-            .with_initialization_script(include_str!("../../../assets/live/auth_bridge.js"))
-            .with_navigation_handler(|url| navigation_allowed(&url))
-            .with_ipc_handler(ipc)
-            .build(&window)
-            .map_err(|error| format!("创建 WebView2 失败：{error}"))?;
+        let data_dir = webview_data_dir()?; // 绑定变量 data_dir
+        std::fs::create_dir_all(&data_dir) // 字段/参数 std
+            .map_err(|error| format!("创建 WebView2 数据目录失败：{error}"))?; // 错误处理与转换
+        let mut web_context = wry::WebContext::new(Some(data_dir)); // 声明可变变量 web_context
+        let webview = WebViewBuilder::new_with_web_context(&mut web_context) // 绑定变量 webview
+            .with_url(&page_url) // 调用方法 with_url
+            .with_autoplay(true) // 调用方法 with_autoplay
+            .with_initialization_script(include_str!("../../../assets/live/auth_bridge.js")) // 调用方法 with_initialization_script
+            .with_navigation_handler(|url| navigation_allowed(&url)) // 调用方法 with_navigation_handler
+            .with_ipc_handler(ipc) // 调用方法 with_ipc_handler
+            .build(&window) // 调用方法 build
+            .map_err(|error| format!("创建 WebView2 失败：{error}"))?; // 错误处理与转换
         // 悬浮控制面板与切台过渡页共用主 WebContext：不会在 exe 旁生成
         // `<exe>.WebView2`，也避免为两个本地页面再建一套浏览器进程与 profile。
-        let overlay_webview = WebViewBuilder::new_with_web_context(&mut web_context)
-            .with_html(overlay_html)
-            .with_ipc_handler(overlay_ipc)
-            .build(&overlay_window)
-            .map_err(|error| format!("创建直播控制面板 WebView2 失败：{error}"))?;
-        let transition_webview = WebViewBuilder::new_with_web_context(&mut web_context)
-            .with_html(transition::build_html())
-            .with_ipc_handler(transition_ipc)
-            .build(&transition_window)
-            .map_err(|error| format!("创建切台过渡页面失败：{error}"))?;
+        let overlay_webview = WebViewBuilder::new_with_web_context(&mut web_context) // 绑定变量 overlay_webview
+            .with_html(overlay_html) // 调用方法 with_html
+            .with_ipc_handler(overlay_ipc) // 调用方法 with_ipc_handler
+            .build(&overlay_window) // 调用方法 build
+            .map_err(|error| format!("创建直播控制面板 WebView2 失败：{error}"))?; // 错误处理与转换
+        let transition_webview = WebViewBuilder::new_with_web_context(&mut web_context) // 绑定变量 transition_webview
+            .with_html(transition::build_html()) // 调用方法 with_html
+            .with_ipc_handler(transition_ipc) // 调用方法 with_ipc_handler
+            .build(&transition_window) // 调用方法 build
+            .map_err(|error| format!("创建切台过渡页面失败：{error}"))?; // 错误处理与转换
 
-        emit(&serde_json::json!({ "type": "host_ready" }));
-        let mut got_info = false;
-        let mut official = false;
-        let mut deadline = Instant::now() + AUTH_TIMEOUT;
-        let mut quality_deadline: Option<Instant> = None;
-        let mut exiting = false;
-        let mut overlay_state = OverlayState::default();
-        let mut overlay_visible = false;
-        let mut overlay_hide_at: Option<Instant> = None;
-        let mut last_cursor: Option<(i32, i32)> = None;
-        let mut last_input_tick = current_input_tick();
-        let mut last_overlay_bounds: Option<ScreenRect> = None;
-        let mut transition = TransitionState::default();
-        let mut official_info_seen = false;
-        let mut official_ready = false;
-        let mut epg_cache: HashMap<String, (String, Vec<EpgProgram>)> = HashMap::new();
-        let (epg_tx, epg_rx) = mpsc::channel::<EpgResult>();
-        let mut guide_generation = 0u64;
-        let mut guide_request_pid: Option<String> = None;
-        let screen_scale = event_loop
-            .primary_monitor()
-            .map(|monitor| monitor.scale_factor())
-            .unwrap_or(1.0);
+        emit(&serde_json::json!({ "type": "host_ready" })); // 调用 emit
+        let mut got_info = false; // 声明可变变量 got_info
+        let mut official = false; // 声明可变变量 official
+        let mut deadline = Instant::now() + AUTH_TIMEOUT; // 声明可变变量 deadline
+        let mut quality_deadline: Option<Instant> = None; // 声明可变变量 quality_deadline
+        let mut exiting = false; // 声明可变变量 exiting
+        let mut overlay_state = OverlayState::default(); // 声明可变变量 overlay_state
+        let mut overlay_visible = false; // 声明可变变量 overlay_visible
+        let mut overlay_hide_at: Option<Instant> = None; // 声明可变变量 overlay_hide_at
+        let mut last_cursor: Option<(i32, i32)> = None; // 声明可变变量 last_cursor
+        let mut last_input_tick = current_input_tick(); // 声明可变变量 last_input_tick
+        let mut last_overlay_bounds: Option<ScreenRect> = None; // 声明可变变量 last_overlay_bounds
+        let mut transition = TransitionState::default(); // 声明可变变量 transition
+        let mut official_info_seen = false; // 声明可变变量 official_info_seen
+        let mut official_ready = false; // 声明可变变量 official_ready
+        let mut epg_cache: HashMap<String, (String, Vec<EpgProgram>)> = HashMap::new(); // 声明可变变量 epg_cache
+        let (epg_tx, epg_rx) = mpsc::channel::<EpgResult>(); // 解构绑定变量
+        let mut guide_generation = 0u64; // 声明可变变量 guide_generation
+        let mut guide_request_pid: Option<String> = None; // 声明可变变量 guide_request_pid
+        let screen_scale = event_loop // 绑定变量 screen_scale
+            .primary_monitor() // 调用方法 primary_monitor
+            .map(|monitor| monitor.scale_factor()) // 映射转换值
+            .unwrap_or(1.0); // 调用方法 unwrap_or
 
-        event_loop.run(move |event, _, control_flow| {
-            *control_flow = ControlFlow::WaitUntil(Instant::now() + POLL_INTERVAL);
+        event_loop.run(move |event, _, control_flow| { // 执行语句
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + POLL_INTERVAL); // 赋值 *control_flow
 
-            if quality_deadline.is_some_and(|limit| Instant::now() >= limit) {
-                quality_deadline = None;
-                got_info = true;
-                emit(&serde_json::json!({
-                    "type": "host_quality_error",
-                    "message": "清晰度请求超时，已保留当前画面",
-                }));
-            }
-            if !got_info && quality_deadline.is_none() && Instant::now() >= deadline {
-                emit(&serde_json::json!({
-                    "type": "host_error",
-                    "message": "官方页面在 60 秒内未返回可用直播流",
-                }));
-                *control_flow = ControlFlow::Exit;
-                return;
-            }
+            if quality_deadline.is_some_and(|limit| Instant::now() >= limit) { // 条件判断
+                quality_deadline = None; // 赋值 quality_deadline
+                got_info = true; // 赋值 got_info
+                emit(&serde_json::json!({ // 调用 emit
+                    "type": "host_quality_error", // 执行语句
+                    "message": "清晰度请求超时，已保留当前画面", // 执行语句
+                })); // 执行语句
+            } // 结束代码块
+            if !got_info && quality_deadline.is_none() && Instant::now() >= deadline { // 条件判断
+                emit(&serde_json::json!({ // 调用 emit
+                    "type": "host_error", // 执行语句
+                    "message": "官方页面在 60 秒内未返回可用直播流", // 执行语句
+                })); // 执行语句
+                *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                return; // 返回结果
+            } // 结束代码块
 
-            let mut pending = Vec::new();
-            if let Ok(mut events) = bridge_events.lock() {
-                while let Some(raw) = events.pop_front() {
-                    pending.push(raw);
-                }
-            }
-            for raw in pending {
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-                    continue;
-                };
-                let kind = value
-                    .get("type")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if kind == "live_info" {
-                    got_info = true;
-                    quality_deadline = None;
-                    official_info_seen = true;
-                    official_ready = false;
-                    pause_official(&webview);
-                }
-                if official_info_seen && kind == "playing" {
-                    official_ready = true;
-                }
-                if official_info_seen && kind == "video_size" {
-                    let width = value
-                        .get("width")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0);
-                    let height = value
-                        .get("height")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0);
-                    if width > 0 && height > 0 {
-                        official_ready = true;
-                    }
-                }
-                emit(&serde_json::json!({ "type": "bridge", "payload": value }));
-            }
+            let mut pending = Vec::new(); // 声明可变变量 pending
+            if let Ok(mut events) = bridge_events.lock() { // 模式匹配条件分支
+                while let Some(raw) = events.pop_front() { // 模式匹配循环
+                    pending.push(raw); // 执行语句
+                } // 结束代码块
+            } // 结束代码块
+            for raw in pending { // 遍历循环
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { // 绑定变量 Ok
+                    continue; // 跳过本轮继续循环
+                }; // 结束代码块
+                let kind = value // 绑定变量 kind
+                    .get("type") // 调用方法 get
+                    .and_then(serde_json::Value::as_str) // 映射转换值
+                    .unwrap_or_default(); // 调用方法 unwrap_or_default
+                if kind == "live_info" { // 条件判断
+                    got_info = true; // 赋值 got_info
+                    quality_deadline = None; // 赋值 quality_deadline
+                    official_info_seen = true; // 赋值 official_info_seen
+                    official_ready = false; // 赋值 official_ready
+                    pause_official(&webview); // 调用 pause_official
+                } // 结束代码块
+                if official_info_seen && kind == "playing" { // 条件判断
+                    official_ready = true; // 赋值 official_ready
+                } // 结束代码块
+                if official_info_seen && kind == "video_size" { // 条件判断
+                    let width = value // 绑定变量 width
+                        .get("width") // 调用方法 get
+                        .and_then(serde_json::Value::as_u64) // 映射转换值
+                        .unwrap_or(0); // 调用方法 unwrap_or
+                    let height = value // 绑定变量 height
+                        .get("height") // 调用方法 get
+                        .and_then(serde_json::Value::as_u64) // 映射转换值
+                        .unwrap_or(0); // 调用方法 unwrap_or
+                    if width > 0 && height > 0 { // 条件判断
+                        official_ready = true; // 赋值 official_ready
+                    } // 结束代码块
+                } // 结束代码块
+                emit(&serde_json::json!({ "type": "bridge", "payload": value })); // 调用 emit
+            } // 结束代码块
 
-            let mut pending_controls = Vec::new();
-            if let Ok(mut events) = control_events.lock() {
-                while let Some(control) = events.pop_front() {
-                    pending_controls.push(control);
-                }
-            }
-            for control in pending_controls {
-                match control {
-                    HostControl::Escape => {
-                        if !exiting {
-                            exiting = true;
-                            emit(&serde_json::json!({ "type": "host_exit" }));
-                        }
-                        *control_flow = ControlFlow::Exit;
-                        return;
-                    }
-                    HostControl::Exit => {
-                        if !exiting {
-                            exiting = true;
-                            emit(&serde_json::json!({ "type": "host_exit" }));
-                        }
-                        *control_flow = ControlFlow::Exit;
-                        return;
-                    }
-                }
-            }
+            let mut pending_controls = Vec::new(); // 声明可变变量 pending_controls
+            if let Ok(mut events) = control_events.lock() { // 模式匹配条件分支
+                while let Some(control) = events.pop_front() { // 模式匹配循环
+                    pending_controls.push(control); // 执行语句
+                } // 结束代码块
+            } // 结束代码块
+            for control in pending_controls { // 遍历循环
+                match control { // 模式匹配分支
+                    HostControl::Escape => { // 匹配分支处理
+                        if !exiting { // 条件判断
+                            exiting = true; // 赋值 exiting
+                            emit(&serde_json::json!({ "type": "host_exit" })); // 调用 emit
+                        } // 结束代码块
+                        *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                        return; // 返回结果
+                    } // 结束代码块
+                    HostControl::Exit => { // 匹配分支处理
+                        if !exiting { // 条件判断
+                            exiting = true; // 赋值 exiting
+                            emit(&serde_json::json!({ "type": "host_exit" })); // 调用 emit
+                        } // 结束代码块
+                        *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                        return; // 返回结果
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
 
-            let mut pending_overlay = Vec::new();
-            if let Ok(mut events) = overlay_events.lock() {
-                while let Some(raw) = events.pop_front() {
-                    pending_overlay.push(raw);
-                }
-            }
-            for raw in pending_overlay {
-                let Some(message) = overlay::OverlayMessage::parse(&raw) else {
-                    continue;
-                };
-                match message {
-                    overlay::OverlayMessage::SelectChannel(target_pid) => {
-                        if let Some(channel) = catalog.find_pid(&target_pid) {
-                            show_transition(
-                                &transition_window,
-                                &transition_webview,
-                                &channel.name,
-                                screen,
-                                &mut transition,
-                            );
-                        }
-                        official_info_seen = false;
-                        official_ready = false;
-                        hide_overlay(
-                            &overlay_window,
-                            &mut overlay_visible,
-                            &mut overlay_hide_at,
-                        );
-                        emit(&serde_json::json!({
-                            "type": "host_channel",
-                            "pid": target_pid,
-                        }));
-                    }
-                    overlay::OverlayMessage::Quality(definition) => {
-                        emit(&serde_json::json!({
-                            "type": "host_quality",
-                            "definition": definition,
-                        }));
-                    }
-                    overlay::OverlayMessage::Windowed => {
-                        if official {
-                            show_official(&window, &webview, false);
-                            emit(&serde_json::json!({
-                                "type": "host_official",
-                                "fullscreen": false,
-                            }));
-                        } else {
-                            emit(&serde_json::json!({
-                                "type": "host_fullscreen",
-                                "fullscreen": false,
-                            }));
-                        }
-                    }
-                    overlay::OverlayMessage::Fullscreen => {
-                        if official {
-                            show_official(&window, &webview, true);
-                            emit(&serde_json::json!({
-                                "type": "host_official",
-                                "fullscreen": true,
-                            }));
-                        } else {
-                            emit(&serde_json::json!({
-                                "type": "host_fullscreen",
-                                "fullscreen": true,
-                            }));
-                        }
-                    }
-                    overlay::OverlayMessage::Exit => {
-                        if !exiting {
-                            exiting = true;
-                            emit(&serde_json::json!({ "type": "host_exit" }));
-                        }
-                        *control_flow = ControlFlow::Exit;
-                        return;
-                    }
-                    overlay::OverlayMessage::Escape => {
-                        if !exiting {
-                            exiting = true;
-                            emit(&serde_json::json!({ "type": "host_exit" }));
-                        }
-                        *control_flow = ControlFlow::Exit;
-                        return;
-                    }
-                    overlay::OverlayMessage::Close => {
-                        hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
-                    }
-                    overlay::OverlayMessage::Activity => {
-                        if overlay_visible {
-                            overlay_hide_at = Some(Instant::now() + OVERLAY_HIDE_DELAY);
-                        }
-                    }
-                }
-            }
+            let mut pending_overlay = Vec::new(); // 声明可变变量 pending_overlay
+            if let Ok(mut events) = overlay_events.lock() { // 模式匹配条件分支
+                while let Some(raw) = events.pop_front() { // 模式匹配循环
+                    pending_overlay.push(raw); // 执行语句
+                } // 结束代码块
+            } // 结束代码块
+            for raw in pending_overlay { // 遍历循环
+                let Some(message) = overlay::OverlayMessage::parse(&raw) else { // 绑定变量 Some
+                    continue; // 跳过本轮继续循环
+                }; // 结束代码块
+                match message { // 模式匹配分支
+                    overlay::OverlayMessage::SelectChannel(target_pid) => { // 匹配分支处理
+                        if let Some(channel) = catalog.find_pid(&target_pid) { // 模式匹配条件分支
+                            show_transition( // 调用 show_transition
+                                &transition_window, // 执行语句
+                                &transition_webview, // 执行语句
+                                &channel.name, // 执行语句
+                                screen, // 传入或列举 screen
+                                &mut transition, // 执行语句
+                            ); // 执行语句
+                        } // 结束代码块
+                        official_info_seen = false; // 赋值 official_info_seen
+                        official_ready = false; // 赋值 official_ready
+                        hide_overlay( // 调用 hide_overlay
+                            &overlay_window, // 执行语句
+                            &mut overlay_visible, // 执行语句
+                            &mut overlay_hide_at, // 执行语句
+                        ); // 执行语句
+                        emit(&serde_json::json!({ // 调用 emit
+                            "type": "host_channel", // 执行语句
+                            "pid": target_pid, // 执行语句
+                        })); // 执行语句
+                    } // 结束代码块
+                    overlay::OverlayMessage::Quality(definition) => { // 匹配分支处理
+                        emit(&serde_json::json!({ // 调用 emit
+                            "type": "host_quality", // 执行语句
+                            "definition": definition, // 执行语句
+                        })); // 执行语句
+                    } // 结束代码块
+                    overlay::OverlayMessage::Windowed => { // 匹配分支处理
+                        if official { // 条件判断
+                            show_official(&window, &webview, false); // 调用 show_official
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_official", // 执行语句
+                                "fullscreen": false, // 执行语句
+                            })); // 执行语句
+                        } else { // 否则分支
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_fullscreen", // 执行语句
+                                "fullscreen": false, // 执行语句
+                            })); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    overlay::OverlayMessage::Fullscreen => { // 匹配分支处理
+                        if official { // 条件判断
+                            show_official(&window, &webview, true); // 调用 show_official
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_official", // 执行语句
+                                "fullscreen": true, // 执行语句
+                            })); // 执行语句
+                        } else { // 否则分支
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_fullscreen", // 执行语句
+                                "fullscreen": true, // 执行语句
+                            })); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    overlay::OverlayMessage::Exit => { // 匹配分支处理
+                        if !exiting { // 条件判断
+                            exiting = true; // 赋值 exiting
+                            emit(&serde_json::json!({ "type": "host_exit" })); // 调用 emit
+                        } // 结束代码块
+                        *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                        return; // 返回结果
+                    } // 结束代码块
+                    overlay::OverlayMessage::Escape => { // 匹配分支处理
+                        if !exiting { // 条件判断
+                            exiting = true; // 赋值 exiting
+                            emit(&serde_json::json!({ "type": "host_exit" })); // 调用 emit
+                        } // 结束代码块
+                        *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                        return; // 返回结果
+                    } // 结束代码块
+                    overlay::OverlayMessage::Close => { // 匹配分支处理
+                        hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at); // 调用 hide_overlay
+                    } // 结束代码块
+                    overlay::OverlayMessage::Activity => { // 匹配分支处理
+                        if overlay_visible { // 条件判断
+                            overlay_hide_at = Some(Instant::now() + OVERLAY_HIDE_DELAY); // 赋值 overlay_hide_at
+                        } // 结束代码块
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
 
-            match event {
-                Event::UserEvent(command) => match command {
-                    HelperCommand::Native => {
-                        official = false;
-                        window.set_fullscreen(None);
-                        window.set_decorations(true);
-                        window.set_visible(false);
-                        pause_official(&webview);
-                    }
-                    HelperCommand::Official { fullscreen: want } => {
-                        official = true;
-                        show_official(&window, &webview, want);
-                        emit(&serde_json::json!({
-                            "type": "host_official",
-                            "fullscreen": want,
-                        }));
-                    }
-                    HelperCommand::LoadChannel(target_pid) => {
-                        if let Some(channel) = catalog.find_pid(&target_pid) {
-                            show_transition(
-                                &transition_window,
-                                &transition_webview,
-                                &channel.name,
-                                screen,
-                                &mut transition,
-                            );
-                            official_info_seen = false;
-                            official_ready = false;
-                            match channel.page_url() {
-                                Ok(target_url) => {
-                                    if let Ok(mut events) = bridge_events.lock() {
-                                        events.clear();
-                                    }
-                                    pause_official(&webview);
-                                    if let Err(error) = webview.load_url(&target_url) {
-                                        emit(&serde_json::json!({
-                                            "type": "host_error",
-                                            "message": format!("切换频道页面失败：{error}"),
-                                        }));
-                                    } else {
-                                        got_info = false;
-                                        quality_deadline = None;
-                                        deadline = Instant::now() + AUTH_TIMEOUT;
-                                    }
-                                }
-                                Err(error) => emit(&serde_json::json!({
-                                    "type": "host_error",
-                                    "message": format!("生成官方页面地址失败：{error}"),
-                                })),
-                            }
-                        } else {
-                            emit(&serde_json::json!({
-                                "type": "host_error",
-                                "message": "频道不存在或目录已损坏",
-                            }));
-                        }
-                    }
-                    HelperCommand::Quality(definition) => {
-                        if let Ok(quoted) = serde_json::to_string(&definition) {
-                            got_info = false;
-                            quality_deadline = Some(Instant::now() + QUALITY_TIMEOUT);
-                            let script = format!(
+            match event { // 模式匹配分支
+                Event::UserEvent(command) => match command { // 匹配分支处理
+                    HelperCommand::Native => { // 匹配分支处理
+                        official = false; // 赋值 official
+                        window.set_fullscreen(None); // 执行语句
+                        window.set_decorations(true); // 执行语句
+                        window.set_visible(false); // 执行语句
+                        pause_official(&webview); // 调用 pause_official
+                    } // 结束代码块
+                    HelperCommand::Official { fullscreen: want } => { // 匹配分支处理
+                        official = true; // 赋值 official
+                        show_official(&window, &webview, want); // 调用 show_official
+                        emit(&serde_json::json!({ // 调用 emit
+                            "type": "host_official", // 执行语句
+                            "fullscreen": want, // 执行语句
+                        })); // 执行语句
+                    } // 结束代码块
+                    HelperCommand::LoadChannel(target_pid) => { // 匹配分支处理
+                        if let Some(channel) = catalog.find_pid(&target_pid) { // 模式匹配条件分支
+                            show_transition( // 调用 show_transition
+                                &transition_window, // 执行语句
+                                &transition_webview, // 执行语句
+                                &channel.name, // 执行语句
+                                screen, // 传入或列举 screen
+                                &mut transition, // 执行语句
+                            ); // 执行语句
+                            official_info_seen = false; // 赋值 official_info_seen
+                            official_ready = false; // 赋值 official_ready
+                            match channel.page_url() { // 模式匹配分支
+                                Ok(target_url) => { // 返回成功结果
+                                    if let Ok(mut events) = bridge_events.lock() { // 模式匹配条件分支
+                                        events.clear(); // 执行语句
+                                    } // 结束代码块
+                                    pause_official(&webview); // 调用 pause_official
+                                    if let Err(error) = webview.load_url(&target_url) { // 模式匹配条件分支
+                                        emit(&serde_json::json!({ // 调用 emit
+                                            "type": "host_error", // 执行语句
+                                            "message": format!("切换频道页面失败：{error}"), // 执行语句
+                                        })); // 执行语句
+                                    } else { // 否则分支
+                                        got_info = false; // 赋值 got_info
+                                        quality_deadline = None; // 赋值 quality_deadline
+                                        deadline = Instant::now() + AUTH_TIMEOUT; // 赋值 deadline
+                                    } // 结束代码块
+                                } // 结束代码块
+                                Err(error) => emit(&serde_json::json!({ // 返回错误结果
+                                    "type": "host_error", // 执行语句
+                                    "message": format!("生成官方页面地址失败：{error}"), // 执行语句
+                                })), // 执行语句
+                            } // 结束代码块
+                        } else { // 否则分支
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_error", // 执行语句
+                                "message": "频道不存在或目录已损坏", // 执行语句
+                            })); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    HelperCommand::Quality(definition) => { // 匹配分支处理
+                        if let Ok(quoted) = serde_json::to_string(&definition) { // 模式匹配条件分支
+                            got_info = false; // 赋值 got_info
+                            quality_deadline = Some(Instant::now() + QUALITY_TIMEOUT); // 赋值 quality_deadline
+                            let script = format!( // 绑定变量 script
                                 "(function(){{try{{return (window.__yspApplyLiveQuality&&\
                                  window.__yspApplyLiveQuality({quoted}))?'ok':'unsupported';}}\
-                                 catch(_){{return 'error';}}}})();"
-                            );
-                            let callback_definition = definition.clone();
-                            if webview
-                                .evaluate_script_with_callback(&script, move |result| {
-                                    if result.contains("unsupported") || result.contains("error") {
-                                        emit(&serde_json::json!({
-                                            "type": "host_quality_error",
-                                            "message": format!(
-                                                "「{callback_definition}」清晰度请求未被官方页面接受"
-                                            ),
-                                        }));
-                                    }
-                                })
-                                .is_err()
-                            {
-                                emit(&serde_json::json!({
-                                    "type": "host_quality_error",
-                                    "message": "无法向官方页面请求清晰度",
-                                }));
-                            }
-                        } else {
-                            emit(&serde_json::json!({
-                                "type": "host_quality_error",
-                                "message": "清晰度参数无效",
-                            }));
-                        }
-                    }
-                    HelperCommand::TransitionDone => {
-                        transition.done = true;
-                        transition.done_at = Some(Instant::now());
-                    }
-                    HelperCommand::Overlay(state) => {
-                        let channel_changed = overlay_state.channel != state.channel;
-                        overlay_state = state;
-                        sync_overlay(&overlay_webview, &overlay_state);
-                        if channel_changed {
-                            request_guide(
-                                &overlay_webview,
-                                &overlay_state,
-                                &mut epg_cache,
-                                &epg_tx,
-                                &mut guide_generation,
-                                &mut guide_request_pid,
-                            );
-                        }
-                    }
-                    HelperCommand::Fullscreen => {
-                        if official {
-                            show_official(&window, &webview, true);
-                            emit(&serde_json::json!({
-                                "type": "host_official",
-                                "fullscreen": true,
-                            }));
-                        } else {
-                            emit(&serde_json::json!({
-                                "type": "host_fullscreen",
-                                "fullscreen": true,
-                            }));
-                        }
-                    }
-                    HelperCommand::Windowed => {
-                        if official {
-                            show_official(&window, &webview, false);
-                            emit(&serde_json::json!({
-                                "type": "host_official",
-                                "fullscreen": false,
-                            }));
-                        } else {
-                            emit(&serde_json::json!({
-                                "type": "host_fullscreen",
-                                "fullscreen": false,
-                            }));
-                        }
-                    }
-                    HelperCommand::Volume(volume) => {
-                        let volume = volume.clamp(0.0, 100.0) / 100.0;
-                        let script = format!(
+                                 catch(_){{return 'error';}}}})();" // 调用 catch
+                            ); // 执行语句
+                            let callback_definition = definition.clone(); // 绑定变量 callback_definition
+                            if webview // 条件判断
+                                .evaluate_script_with_callback(&script, move |result| { // 调用方法 evaluate_script_with_callback
+                                    if result.contains("unsupported") || result.contains("error") { // 条件判断
+                                        emit(&serde_json::json!({ // 调用 emit
+                                            "type": "host_quality_error", // 执行语句
+                                            "message": format!( // 执行语句
+                                                "「{callback_definition}」清晰度请求未被官方页面接受" // 执行语句
+                                            ), // 结束代码块
+                                        })); // 执行语句
+                                    } // 结束代码块
+                                }) // 结束代码块
+                                .is_err() // 调用方法 is_err
+                            { // 开始代码块
+                                emit(&serde_json::json!({ // 调用 emit
+                                    "type": "host_quality_error", // 执行语句
+                                    "message": "无法向官方页面请求清晰度", // 执行语句
+                                })); // 执行语句
+                            } // 结束代码块
+                        } else { // 否则分支
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_quality_error", // 执行语句
+                                "message": "清晰度参数无效", // 执行语句
+                            })); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    HelperCommand::TransitionDone => { // 匹配分支处理
+                        transition.done = true; // 赋值 transition.done
+                        transition.done_at = Some(Instant::now()); // 赋值 transition.done_at
+                    } // 结束代码块
+                    HelperCommand::Overlay(state) => { // 匹配分支处理
+                        let channel_changed = overlay_state.channel != state.channel; // 绑定变量 channel_changed
+                        overlay_state = state; // 赋值 overlay_state
+                        sync_overlay(&overlay_webview, &overlay_state); // 调用 sync_overlay
+                        if channel_changed { // 条件判断
+                            request_guide( // 调用 request_guide
+                                &overlay_webview, // 执行语句
+                                &overlay_state, // 执行语句
+                                &mut epg_cache, // 执行语句
+                                &epg_tx, // 执行语句
+                                &mut guide_generation, // 执行语句
+                                &mut guide_request_pid, // 执行语句
+                            ); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    HelperCommand::Fullscreen => { // 匹配分支处理
+                        if official { // 条件判断
+                            show_official(&window, &webview, true); // 调用 show_official
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_official", // 执行语句
+                                "fullscreen": true, // 执行语句
+                            })); // 执行语句
+                        } else { // 否则分支
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_fullscreen", // 执行语句
+                                "fullscreen": true, // 执行语句
+                            })); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    HelperCommand::Windowed => { // 匹配分支处理
+                        if official { // 条件判断
+                            show_official(&window, &webview, false); // 调用 show_official
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_official", // 执行语句
+                                "fullscreen": false, // 执行语句
+                            })); // 执行语句
+                        } else { // 否则分支
+                            emit(&serde_json::json!({ // 调用 emit
+                                "type": "host_fullscreen", // 执行语句
+                                "fullscreen": false, // 执行语句
+                            })); // 执行语句
+                        } // 结束代码块
+                    } // 结束代码块
+                    HelperCommand::Volume(volume) => { // 匹配分支处理
+                        let volume = volume.clamp(0.0, 100.0) / 100.0; // 绑定变量 volume
+                        let script = format!( // 绑定变量 script
                             "document.querySelectorAll('video,audio').forEach(function(v){{\
-                             try{{v.volume={volume:.3};}}catch(_){{}}}});"
-                        );
-                        let _ = webview.evaluate_script(&script);
-                    }
-                    HelperCommand::Mute(mute) => {
-                        let script = format!(
+                             try{{v.volume={volume:.3};}}catch(_){{}}}});" // 执行语句
+                        ); // 执行语句
+                        let _ = webview.evaluate_script(&script); // 绑定变量 _
+                    } // 结束代码块
+                    HelperCommand::Mute(mute) => { // 匹配分支处理
+                        let script = format!( // 绑定变量 script
                             "document.querySelectorAll('video,audio').forEach(function(v){{\
-                             try{{v.muted={};}}catch(_){{}}}});",
-                            if mute { "true" } else { "false" }
-                        );
-                        let _ = webview.evaluate_script(&script);
-                    }
-                    HelperCommand::Stop => {
-                        exiting = true;
-                        *control_flow = ControlFlow::Exit;
-                    }
-                },
-                Event::WindowEvent {
-                    window_id,
-                    event: WindowEvent::CloseRequested,
-                    ..
-                } => {
-                    if window_id == overlay_window_id {
-                        hide_overlay(
-                            &overlay_window,
-                            &mut overlay_visible,
-                            &mut overlay_hide_at,
-                        );
-                        return;
-                    }
-                    if !exiting {
-                        exiting = true;
-                        emit(&serde_json::json!({ "type": "host_closed" }));
-                    }
-                    *control_flow = ControlFlow::Exit;
-                }
-                _ => {}
-            }
+                             try{{v.muted={};}}catch(_){{}}}});", // 执行语句
+                            if mute { "true" } else { "false" } // 条件判断
+                        ); // 执行语句
+                        let _ = webview.evaluate_script(&script); // 绑定变量 _
+                    } // 结束代码块
+                    HelperCommand::Stop => { // 匹配分支处理
+                        exiting = true; // 赋值 exiting
+                        *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                    } // 结束代码块
+                }, // 结束代码块
+                Event::WindowEvent { // 执行语句
+                    window_id, // 传入或列举 window_id
+                    event: WindowEvent::CloseRequested, // 字段/参数 event
+                    .. // 链式调用
+                } => { // 匹配分支处理
+                    if window_id == overlay_window_id { // 条件判断
+                        hide_overlay( // 调用 hide_overlay
+                            &overlay_window, // 执行语句
+                            &mut overlay_visible, // 执行语句
+                            &mut overlay_hide_at, // 执行语句
+                        ); // 执行语句
+                        return; // 返回结果
+                    } // 结束代码块
+                    if !exiting { // 条件判断
+                        exiting = true; // 赋值 exiting
+                        emit(&serde_json::json!({ "type": "host_closed" })); // 调用 emit
+                    } // 结束代码块
+                    *control_flow = ControlFlow::Exit; // 赋值 *control_flow
+                } // 结束代码块
+                _ => {} // 匹配分支处理
+            } // 结束代码块
 
-            while let Ok(result) = epg_rx.try_recv() {
-                if result.generation != guide_generation {
-                    continue;
-                }
-                if overlay_state.channel.as_deref() != Some(result.pid.as_str()) {
-                    guide_request_pid = None;
-                    continue;
-                }
-                guide_request_pid = None;
-                match result.result {
-                    Ok(programs) => {
-                        let status = if programs.is_empty() { "empty" } else { "ready" };
-                        epg_cache.insert(
-                            result.pid.clone(),
-                            (guide::today_key(), programs.clone()),
-                        );
-                        set_guide(&overlay_webview, &result.pid, &programs, status, "");
-                    }
-                    Err(error) => {
-                        set_guide(&overlay_webview, &result.pid, &[], "error", &error);
-                    }
-                }
-            }
+            while let Ok(result) = epg_rx.try_recv() { // 模式匹配循环
+                if result.generation != guide_generation { // 条件判断
+                    continue; // 跳过本轮继续循环
+                } // 结束代码块
+                if overlay_state.channel.as_deref() != Some(result.pid.as_str()) { // 条件判断
+                    guide_request_pid = None; // 赋值 guide_request_pid
+                    continue; // 跳过本轮继续循环
+                } // 结束代码块
+                guide_request_pid = None; // 赋值 guide_request_pid
+                match result.result { // 模式匹配分支
+                    Ok(programs) => { // 返回成功结果
+                        let status = if programs.is_empty() { "empty" } else { "ready" }; // 绑定变量 status
+                        epg_cache.insert( // 执行语句
+                            result.pid.clone(), // 执行语句
+                            (guide::today_key(), programs.clone()), // 执行语句
+                        ); // 执行语句
+                        set_guide(&overlay_webview, &result.pid, &programs, status, ""); // 调用 set_guide
+                    } // 结束代码块
+                    Err(error) => { // 返回错误结果
+                        set_guide(&overlay_webview, &result.pid, &[], "error", &error); // 调用 set_guide
+                    } // 结束代码块
+                } // 结束代码块
+            } // 结束代码块
 
-            if transition.active {
-                let should_raise = transition
-                    .last_raised_at
-                    .is_none_or(|raised| raised.elapsed() >= TRANSITION_RAISE_INTERVAL);
-                if should_raise {
-                    raise_topmost(&transition_window);
-                    transition.last_raised_at = Some(Instant::now());
-                }
-                let native_settled = transition.done
-                    && !official
-                    && transition
-                        .done_at
-                        .is_some_and(|done| done.elapsed() >= TRANSITION_NATIVE_SETTLE);
-                let official_settled = transition.done && official && official_ready;
-                let timed_out = transition
-                    .started_at
-                    .is_some_and(|started| started.elapsed() >= TRANSITION_TIMEOUT);
-                if native_settled || official_settled || timed_out {
-                    hide_transition(&transition_window, &mut transition);
-                }
-            }
+            if transition.active { // 条件判断
+                let should_raise = transition // 绑定变量 should_raise
+                    .last_raised_at // 调用方法 last_raised_at
+                    .is_none_or(|raised| raised.elapsed() >= TRANSITION_RAISE_INTERVAL); // 调用方法 is_none_or
+                if should_raise { // 条件判断
+                    raise_topmost(&transition_window); // 调用 raise_topmost
+                    transition.last_raised_at = Some(Instant::now()); // 赋值 transition.last_raise...
+                } // 结束代码块
+                let native_settled = transition.done // 绑定变量 native_settled
+                    && !official // 执行语句
+                    && transition // 执行语句
+                        .done_at // 调用方法 done_at
+                        .is_some_and(|done| done.elapsed() >= TRANSITION_NATIVE_SETTLE); // 调用方法 is_some_and
+                let official_settled = transition.done && official && official_ready; // 绑定变量 official_settled
+                let timed_out = transition // 绑定变量 timed_out
+                    .started_at // 调用方法 started_at
+                    .is_some_and(|started| started.elapsed() >= TRANSITION_TIMEOUT); // 调用方法 is_some_and
+                if native_settled || official_settled || timed_out { // 条件判断
+                    hide_transition(&transition_window, &mut transition); // 调用 hide_transition
+                } // 结束代码块
+            } // 结束代码块
 
-            let playback_bounds = match overlay_state.mode.as_deref() {
-                Some("native") => overlay_state
-                    .player_pid
-                    .and_then(|pid| process_window_rect(pid, screen_scale)),
-                Some("official") => {
-                    if official && window.is_visible() {
-                        window_rect(&window)
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            };
-            let foreground_ok = foreground_pid().is_some_and(|pid| {
-                pid == std::process::id() || Some(pid) == overlay_state.player_pid
-            });
-            let cursor = cursor_position();
-            let cursor_moved = cursor.is_some() && cursor != last_cursor;
-            last_cursor = cursor;
-            let input_tick = current_input_tick();
-            let input_active = matches!(
-                (last_input_tick, input_tick),
-                (Some(previous), Some(current)) if current != previous
-            );
-            if input_tick.is_some() {
-                last_input_tick = input_tick;
-            }
+            let playback_bounds = match overlay_state.mode.as_deref() { // 绑定变量 playback_bounds
+                Some("native") => overlay_state // 构造有值选项
+                    .player_pid // 调用方法 player_pid
+                    .and_then(|pid| process_window_rect(pid, screen_scale)), // 映射转换值
+                Some("official") => { // 构造有值选项
+                    if official && window.is_visible() { // 条件判断
+                        window_rect(&window) // 调用 window_rect
+                    } else { // 否则分支
+                        None // 空选项值
+                    } // 结束代码块
+                } // 结束代码块
+                _ => None, // 匹配分支处理
+            }; // 结束代码块
+            let foreground_ok = foreground_pid().is_some_and(|pid| { // 绑定变量 foreground_ok
+                pid == std::process::id() || Some(pid) == overlay_state.player_pid // 执行语句
+            }); // 结束代码块
+            let cursor = cursor_position(); // 绑定变量 cursor
+            let cursor_moved = cursor.is_some() && cursor != last_cursor; // 绑定变量 cursor_moved
+            last_cursor = cursor; // 赋值 last_cursor
+            let input_tick = current_input_tick(); // 绑定变量 input_tick
+            let input_active = matches!( // 绑定变量 input_active
+                (last_input_tick, input_tick), // 执行语句
+                (Some(previous), Some(current)) if current != previous // 执行语句
+            ); // 执行语句
+            if input_tick.is_some() { // 条件判断
+                last_input_tick = input_tick; // 赋值 last_input_tick
+            } // 结束代码块
 
-            let overlay_rect = window_rect(&overlay_window);
-            let cursor_on_overlay = cursor
-                .zip(overlay_rect)
-                .is_some_and(|((x, y), rect)| rect.contains(x, y));
+            let overlay_rect = window_rect(&overlay_window); // 绑定变量 overlay_rect
+            let cursor_on_overlay = cursor // 绑定变量 cursor_on_overlay
+                .zip(overlay_rect) // 调用方法 zip
+                .is_some_and(|((x, y), rect)| rect.contains(x, y)); // 调用方法 is_some_and
 
-            if let Some(bounds) = playback_bounds {
-                let cursor_on_video = cursor.is_some_and(|(x, y)| bounds.contains(x, y));
+            if let Some(bounds) = playback_bounds { // 模式匹配条件分支
+                let cursor_on_video = cursor.is_some_and(|(x, y)| bounds.contains(x, y)); // 绑定变量 cursor_on_video
                 // 鼠标移动只在画面/面板范围内唤出；键盘按键、点击或滚轮即使
                 // 指针没有移动，也视为对前台播放器的操作并刷新面板计时。
-                let pointer_activity = cursor_moved && (cursor_on_video || cursor_on_overlay);
-                let keyboard_activity = input_active && !cursor_moved;
-                let should_show = foreground_ok
-                    && !transition.active
-                    && (pointer_activity || keyboard_activity);
-                if should_show {
-                    layout_overlay(&overlay_window, bounds);
-                    if !overlay_visible {
-                        overlay_window.set_visible(true);
-                        overlay_visible = true;
-                        sync_overlay(&overlay_webview, &overlay_state);
-                        request_guide(
-                            &overlay_webview,
-                            &overlay_state,
-                            &mut epg_cache,
-                            &epg_tx,
-                            &mut guide_generation,
-                            &mut guide_request_pid,
-                        );
-                    }
-                    overlay_hide_at = Some(Instant::now() + OVERLAY_HIDE_DELAY);
-                    last_overlay_bounds = Some(bounds);
-                } else if overlay_visible && last_overlay_bounds != Some(bounds) {
-                    layout_overlay(&overlay_window, bounds);
-                    last_overlay_bounds = Some(bounds);
-                }
-            }
+                let pointer_activity = cursor_moved && (cursor_on_video || cursor_on_overlay); // 绑定变量 pointer_activity
+                let keyboard_activity = input_active && !cursor_moved; // 绑定变量 keyboard_activity
+                let should_show = foreground_ok // 绑定变量 should_show
+                    && !transition.active // 执行语句
+                    && (pointer_activity || keyboard_activity); // 执行语句
+                if should_show { // 条件判断
+                    layout_overlay(&overlay_window, bounds); // 调用 layout_overlay
+                    if !overlay_visible { // 条件判断
+                        overlay_window.set_visible(true); // 执行语句
+                        overlay_visible = true; // 赋值 overlay_visible
+                        sync_overlay(&overlay_webview, &overlay_state); // 调用 sync_overlay
+                        request_guide( // 调用 request_guide
+                            &overlay_webview, // 执行语句
+                            &overlay_state, // 执行语句
+                            &mut epg_cache, // 执行语句
+                            &epg_tx, // 执行语句
+                            &mut guide_generation, // 执行语句
+                            &mut guide_request_pid, // 执行语句
+                        ); // 执行语句
+                    } // 结束代码块
+                    overlay_hide_at = Some(Instant::now() + OVERLAY_HIDE_DELAY); // 赋值 overlay_hide_at
+                    last_overlay_bounds = Some(bounds); // 赋值 last_overlay_bounds
+                } else if overlay_visible && last_overlay_bounds != Some(bounds) { // 否则若满足条件
+                    layout_overlay(&overlay_window, bounds); // 调用 layout_overlay
+                    last_overlay_bounds = Some(bounds); // 赋值 last_overlay_bounds
+                } // 结束代码块
+            } // 结束代码块
 
-            if overlay_visible {
-                let expired = overlay_hide_at.is_some_and(|limit| Instant::now() >= limit);
-                if !foreground_ok
-                    || expired
-                    || playback_bounds.is_none()
-                    || transition.active
-                {
-                    hide_overlay(
-                        &overlay_window,
-                        &mut overlay_visible,
-                        &mut overlay_hide_at,
-                    );
-                    last_overlay_bounds = None;
-                }
-            }
-        });
-    }
+            if overlay_visible { // 条件判断
+                let expired = overlay_hide_at.is_some_and(|limit| Instant::now() >= limit); // 绑定变量 expired
+                if !foreground_ok // 条件判断
+                    || expired // 执行语句
+                    || playback_bounds.is_none() // 执行语句
+                    || transition.active // 执行语句
+                { // 开始代码块
+                    hide_overlay( // 调用 hide_overlay
+                        &overlay_window, // 执行语句
+                        &mut overlay_visible, // 执行语句
+                        &mut overlay_hide_at, // 执行语句
+                    ); // 执行语句
+                    last_overlay_bounds = None; // 赋值 last_overlay_bounds
+                } // 结束代码块
+            } // 结束代码块
+        }); // 结束代码块
+    } // 结束代码块
 
-    fn webview_data_dir() -> Result<PathBuf, String> {
-        if let Some(dir) = std::env::var_os("WALLPAPER_WEBVIEW_DATA_DIR") {
-            if !dir.is_empty() {
-                return Ok(PathBuf::from(dir));
-            }
-        }
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-            .map(|base| base.join("wallpaper-rs").join("webview2"))
-            .ok_or_else(|| "无法确定 WebView2 数据目录".to_string())
-    }
+    fn webview_data_dir() -> Result<PathBuf, String> { // 定义函数 webview_data_dir
+        if let Some(dir) = std::env::var_os("WALLPAPER_WEBVIEW_DATA_DIR") { // 模式匹配条件分支
+            if !dir.is_empty() { // 条件判断
+                return Ok(PathBuf::from(dir)); // 返回结果
+            } // 结束代码块
+        } // 结束代码块
+        std::env::var_os("LOCALAPPDATA") // 字段/参数 std
+            .map(PathBuf::from) // 映射转换值
+            .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from)) // 调用方法 or_else
+            .map(|base| base.join("wallpaper-rs").join("webview2")) // 映射转换值
+            .ok_or_else(|| "无法确定 WebView2 数据目录".to_string()) // 错误处理与转换
+    } // 结束代码块
 
-    fn pause_official(webview: &wry::WebView) {
+    fn pause_official(webview: &wry::WebView) { // 定义函数 pause_official
         let script = "window.__yspSetNativeMode&&window.__yspSetNativeMode(true);\
-                      window.__yspPauseOfficialVideo&&window.__yspPauseOfficialVideo();";
-        let _ = webview.evaluate_script(script);
-    }
+                      window.__yspPauseOfficialVideo&&window.__yspPauseOfficialVideo();"; // 执行语句
+        let _ = webview.evaluate_script(script); // 绑定变量 _
+    } // 结束代码块
 
-    fn show_official(window: &tao::window::Window, webview: &wry::WebView, fullscreen: bool) {
-        window.set_visible(true);
-        if fullscreen {
-            window.set_decorations(false);
-            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
-        } else {
-            window.set_fullscreen(None);
-            window.set_decorations(true);
-            window.set_inner_size(PhysicalSize::new(1280, 720));
-        }
-        window.set_focus();
+    fn show_official(window: &tao::window::Window, webview: &wry::WebView, fullscreen: bool) { // 定义函数 show_official
+        window.set_visible(true); // 执行语句
+        if fullscreen { // 条件判断
+            window.set_decorations(false); // 执行语句
+            window.set_fullscreen(Some(Fullscreen::Borderless(None))); // 执行语句
+        } else { // 否则分支
+            window.set_fullscreen(None); // 执行语句
+            window.set_decorations(true); // 执行语句
+            window.set_inner_size(PhysicalSize::new(1280, 720)); // 执行语句
+        } // 结束代码块
+        window.set_focus(); // 执行语句
         let script = "window.__yspSetNativeMode&&window.__yspSetNativeMode(false);\
                       window.__yspUseOfficialPlayer&&window.__yspUseOfficialPlayer();\
-                      window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();";
-        let _ = webview.evaluate_script(script);
-    }
+                      window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();"; // 执行语句
+        let _ = webview.evaluate_script(script); // 绑定变量 _
+    } // 结束代码块
 
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    struct ScreenRect {
-        x: i32,
-        y: i32,
-        width: u32,
-        height: u32,
-        scale: f64,
-    }
+    #[derive(Clone, Copy, Debug, PartialEq)] // 派生常用特征实现
+    struct ScreenRect { // 定义结构体 ScreenRect
+        x: i32, // 字段/参数 x
+        y: i32, // 字段/参数 y
+        width: u32, // 字段/参数 width
+        height: u32, // 字段/参数 height
+        scale: f64, // 字段/参数 scale
+    } // 结束代码块
 
-    impl ScreenRect {
-        fn contains(self, x: i32, y: i32) -> bool {
-            x >= self.x
-                && y >= self.y
-                && x < self.x + self.width as i32
-                && y < self.y + self.height as i32
-        }
-    }
+    impl ScreenRect { // 实现方法或特征
+        fn contains(self, x: i32, y: i32) -> bool { // 定义函数 contains
+            x >= self.x // 执行语句
+                && y >= self.y // 执行语句
+                && x < self.x + self.width as i32 // 执行语句
+                && y < self.y + self.height as i32 // 执行语句
+        } // 结束代码块
+    } // 结束代码块
 
-    fn window_rect(window: &Window) -> Option<ScreenRect> {
-        let position = window.outer_position().ok()?;
-        let size = window.inner_size();
-        if size.width == 0 || size.height == 0 {
-            return None;
-        }
-        Some(ScreenRect {
-            x: position.x,
-            y: position.y,
-            width: size.width,
-            height: size.height,
-            scale: window.scale_factor(),
-        })
-    }
+    fn window_rect(window: &Window) -> Option<ScreenRect> { // 定义函数 window_rect
+        let position = window.outer_position().ok()?; // 绑定变量 position
+        let size = window.inner_size(); // 绑定变量 size
+        if size.width == 0 || size.height == 0 { // 条件判断
+            return None; // 返回结果
+        } // 结束代码块
+        Some(ScreenRect { // 构造有值选项
+            x: position.x, // 字段/参数 x
+            y: position.y, // 字段/参数 y
+            width: size.width, // 字段/参数 width
+            height: size.height, // 字段/参数 height
+            scale: window.scale_factor(), // 字段/参数 scale
+        }) // 结束代码块
+    } // 结束代码块
 
-    fn primary_screen_bounds(
-        event_loop: &tao::event_loop::EventLoop<HelperCommand>,
-    ) -> ScreenBounds {
-        if let Some(monitor) = event_loop.primary_monitor() {
-            let position = monitor.position();
-            let size = monitor.size();
-            if size.width > 0 && size.height > 0 {
-                return ScreenBounds {
-                    x: position.x,
-                    y: position.y,
-                    width: size.width,
-                    height: size.height,
-                };
-            }
-        }
-        ScreenBounds {
-            x: 0,
-            y: 0,
-            width: 1280,
-            height: 720,
-        }
-    }
+    fn primary_screen_bounds( // 定义函数 primary_screen_bounds
+        event_loop: &tao::event_loop::EventLoop<HelperCommand>, // 字段/参数 event_loop
+    ) -> ScreenBounds { // 执行语句
+        if let Some(monitor) = event_loop.primary_monitor() { // 模式匹配条件分支
+            let position = monitor.position(); // 绑定变量 position
+            let size = monitor.size(); // 绑定变量 size
+            if size.width > 0 && size.height > 0 { // 条件判断
+                return ScreenBounds { // 返回结果
+                    x: position.x, // 字段/参数 x
+                    y: position.y, // 字段/参数 y
+                    width: size.width, // 字段/参数 width
+                    height: size.height, // 字段/参数 height
+                }; // 结束代码块
+            } // 结束代码块
+        } // 结束代码块
+        ScreenBounds { // 构造或分支 ScreenBounds
+            x: 0, // 字段/参数 x
+            y: 0, // 字段/参数 y
+            width: 1280, // 字段/参数 width
+            height: 720, // 字段/参数 height
+        } // 结束代码块
+    } // 结束代码块
 
-    fn show_transition(
-        window: &Window,
-        webview: &WebView,
-        channel_name: &str,
-        screen: ScreenBounds,
-        state: &mut TransitionState,
-    ) {
-        window.set_outer_position(PhysicalPosition::new(screen.x, screen.y));
-        window.set_inner_size(PhysicalSize::new(screen.width.max(1), screen.height.max(1)));
-        window.set_always_on_top(true);
-        let script = transition::channel_script(channel_name);
-        let _ = webview.evaluate_script(&script);
-        window.set_visible(true);
-        raise_topmost(window);
-        let now = Instant::now();
-        state.active = true;
-        state.done = false;
-        state.started_at = Some(now);
-        state.done_at = None;
-        state.last_raised_at = Some(now);
-    }
+    fn show_transition( // 定义函数 show_transition
+        window: &Window, // 字段/参数 window
+        webview: &WebView, // 字段/参数 webview
+        channel_name: &str, // 字段/参数 channel_name
+        screen: ScreenBounds, // 字段/参数 screen
+        state: &mut TransitionState, // 字段/参数 state
+    ) { // 执行语句
+        window.set_outer_position(PhysicalPosition::new(screen.x, screen.y)); // 执行语句
+        window.set_inner_size(PhysicalSize::new(screen.width.max(1), screen.height.max(1))); // 执行语句
+        window.set_always_on_top(true); // 执行语句
+        let script = transition::channel_script(channel_name); // 绑定变量 script
+        let _ = webview.evaluate_script(&script); // 绑定变量 _
+        window.set_visible(true); // 执行语句
+        raise_topmost(window); // 调用 raise_topmost
+        let now = Instant::now(); // 绑定变量 now
+        state.active = true; // 赋值 state.active
+        state.done = false; // 赋值 state.done
+        state.started_at = Some(now); // 赋值 state.started_at
+        state.done_at = None; // 赋值 state.done_at
+        state.last_raised_at = Some(now); // 赋值 state.last_raised_at
+    } // 结束代码块
 
-    fn hide_transition(window: &Window, state: &mut TransitionState) {
-        if !state.active {
-            return;
-        }
-        window.set_visible(false);
-        *state = TransitionState::default();
-    }
+    fn hide_transition(window: &Window, state: &mut TransitionState) { // 定义函数 hide_transition
+        if !state.active { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
+        window.set_visible(false); // 执行语句
+        *state = TransitionState::default(); // 赋值 *state
+    } // 结束代码块
 
-    fn set_guide(
-        webview: &WebView,
-        pid: &str,
-        programs: &[EpgProgram],
-        status: &str,
-        message: &str,
-    ) {
-        if let Ok(script) = overlay::guide_script(pid, programs, status, message) {
-            let _ = webview.evaluate_script(&script);
-        }
-    }
+    fn set_guide( // 定义函数 set_guide
+        webview: &WebView, // 字段/参数 webview
+        pid: &str, // 字段/参数 pid
+        programs: &[EpgProgram], // 字段/参数 programs
+        status: &str, // 字段/参数 status
+        message: &str, // 字段/参数 message
+    ) { // 执行语句
+        if let Ok(script) = overlay::guide_script(pid, programs, status, message) { // 模式匹配条件分支
+            let _ = webview.evaluate_script(&script); // 绑定变量 _
+        } // 结束代码块
+    } // 结束代码块
 
-    fn request_guide(
-        webview: &WebView,
-        state: &OverlayState,
-        cache: &mut HashMap<String, (String, Vec<EpgProgram>)>,
-        tx: &mpsc::Sender<EpgResult>,
-        generation: &mut u64,
-        pending: &mut Option<String>,
-    ) {
-        let Some(pid) = state
-            .channel
-            .as_deref()
-            .filter(|pid| !pid.is_empty())
-            .map(str::to_string)
-        else {
-            set_guide(webview, "", &[], "idle", "");
-            *pending = None;
-            return;
-        };
+    fn request_guide( // 定义函数 request_guide
+        webview: &WebView, // 字段/参数 webview
+        state: &OverlayState, // 字段/参数 state
+        cache: &mut HashMap<String, (String, Vec<EpgProgram>)>, // 字段/参数 cache
+        tx: &mpsc::Sender<EpgResult>, // 字段/参数 tx
+        generation: &mut u64, // 字段/参数 generation
+        pending: &mut Option<String>, // 字段/参数 pending
+    ) { // 执行语句
+        let Some(pid) = state // 绑定变量 Some
+            .channel // 调用方法 channel
+            .as_deref() // 调用方法 as_deref
+            .filter(|pid| !pid.is_empty()) // 按条件过滤
+            .map(str::to_string) // 映射转换值
+        else { // 否则分支
+            set_guide(webview, "", &[], "idle", ""); // 调用 set_guide
+            *pending = None; // 赋值 *pending
+            return; // 返回结果
+        }; // 结束代码块
 
-        let date = guide::today_key();
-        if let Some((cached_date, programs)) = cache.get(&pid) {
-            if cached_date == &date {
-                let status = if programs.is_empty() {
-                    "empty"
-                } else {
-                    "ready"
-                };
-                set_guide(webview, &pid, programs, status, "");
-                return;
-            }
-        }
-        if pending.as_deref() == Some(pid.as_str()) {
-            return;
-        }
+        let date = guide::today_key(); // 绑定变量 date
+        if let Some((cached_date, programs)) = cache.get(&pid) { // 模式匹配条件分支
+            if cached_date == &date { // 条件判断
+                let status = if programs.is_empty() { // 绑定变量 status
+                    "empty" // 执行语句
+                } else { // 否则分支
+                    "ready" // 执行语句
+                }; // 结束代码块
+                set_guide(webview, &pid, programs, status, ""); // 调用 set_guide
+                return; // 返回结果
+            } // 结束代码块
+        } // 结束代码块
+        if pending.as_deref() == Some(pid.as_str()) { // 条件判断
+            return; // 返回结果
+        } // 结束代码块
 
-        *generation = generation.wrapping_add(1);
-        let request_generation = *generation;
-        *pending = Some(pid.clone());
-        set_guide(webview, &pid, &[], "loading", "");
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            let result = guide::fetch_today(&pid);
-            let _ = tx.send(EpgResult {
-                generation: request_generation,
-                pid,
-                result,
-            });
-        });
-    }
+        *generation = generation.wrapping_add(1); // 赋值 *generation
+        let request_generation = *generation; // 绑定变量 request_generation
+        *pending = Some(pid.clone()); // 赋值 *pending
+        set_guide(webview, &pid, &[], "loading", ""); // 调用 set_guide
+        let tx = tx.clone(); // 绑定变量 tx
+        std::thread::spawn(move || { // 字段/参数 std
+            let result = guide::fetch_today(&pid); // 绑定变量 result
+            let _ = tx.send(EpgResult { // 绑定变量 _
+                generation: request_generation, // 字段/参数 generation
+                pid, // 传入或列举 pid
+                result, // 传入或列举 result
+            }); // 结束代码块
+        }); // 结束代码块
+    } // 结束代码块
 
-    fn layout_overlay(window: &Window, bounds: ScreenRect) {
-        let scale = bounds.scale.max(1.0);
-        let margin = (12.0 * scale) as u32;
-        let max_width = bounds.width.saturating_sub(margin * 2).max(280);
-        let width = ((470.0 * scale) as u32)
-            .min(max_width)
-            .max((280u32).min(bounds.width))
-            .min(bounds.width);
-        let height = bounds
-            .height
-            .saturating_sub(margin * 2)
-            .max((240u32).min(bounds.height))
-            .min(bounds.height);
-        window.set_outer_position(PhysicalPosition::new(
-            bounds.x + margin as i32,
-            bounds.y + margin as i32,
-        ));
-        window.set_inner_size(PhysicalSize::new(width, height));
-        raise_topmost(window);
-    }
+    fn layout_overlay(window: &Window, bounds: ScreenRect) { // 定义函数 layout_overlay
+        let scale = bounds.scale.max(1.0); // 绑定变量 scale
+        let margin = (12.0 * scale) as u32; // 绑定变量 margin
+        let max_width = bounds.width.saturating_sub(margin * 2).max(280); // 绑定变量 max_width
+        let width = ((470.0 * scale) as u32) // 绑定变量 width
+            .min(max_width) // 调用方法 min
+            .max((280u32).min(bounds.width)) // 调用方法 max
+            .min(bounds.width); // 调用方法 min
+        let height = bounds // 绑定变量 height
+            .height // 调用方法 height
+            .saturating_sub(margin * 2) // 调用方法 saturating_sub
+            .max((240u32).min(bounds.height)) // 调用方法 max
+            .min(bounds.height); // 调用方法 min
+        window.set_outer_position(PhysicalPosition::new( // 执行语句
+            bounds.x + margin as i32, // 执行语句
+            bounds.y + margin as i32, // 执行语句
+        )); // 执行语句
+        window.set_inner_size(PhysicalSize::new(width, height)); // 执行语句
+        raise_topmost(window); // 调用 raise_topmost
+    } // 结束代码块
 
-    fn hide_overlay(window: &Window, visible: &mut bool, hide_at: &mut Option<Instant>) {
-        if *visible {
-            window.set_visible(false);
-            *visible = false;
-        }
-        *hide_at = None;
-    }
+    fn hide_overlay(window: &Window, visible: &mut bool, hide_at: &mut Option<Instant>) { // 定义函数 hide_overlay
+        if *visible { // 条件判断
+            window.set_visible(false); // 执行语句
+            *visible = false; // 赋值 *visible
+        } // 结束代码块
+        *hide_at = None; // 赋值 *hide_at
+    } // 结束代码块
 
-    fn sync_overlay(webview: &WebView, state: &OverlayState) {
-        if let Ok(script) = overlay::state_script(state) {
-            let _ = webview.evaluate_script(&script);
-        }
-    }
+    fn sync_overlay(webview: &WebView, state: &OverlayState) { // 定义函数 sync_overlay
+        if let Ok(script) = overlay::state_script(state) { // 模式匹配条件分支
+            let _ = webview.evaluate_script(&script); // 绑定变量 _
+        } // 结束代码块
+    } // 结束代码块
 
-    #[repr(C)]
-    struct Rect {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-    }
+    #[repr(C)] // 指定内存布局方式
+    struct Rect { // 定义结构体 Rect
+        left: i32, // 字段/参数 left
+        top: i32, // 字段/参数 top
+        right: i32, // 字段/参数 right
+        bottom: i32, // 字段/参数 bottom
+    } // 结束代码块
 
-    #[repr(C)]
-    struct Point {
-        x: i32,
-        y: i32,
-    }
+    #[repr(C)] // 指定内存布局方式
+    struct Point { // 定义结构体 Point
+        x: i32, // 字段/参数 x
+        y: i32, // 字段/参数 y
+    } // 结束代码块
 
-    #[repr(C)]
-    struct LastInputInfo {
-        cb_size: u32,
-        time: u32,
-    }
+    #[repr(C)] // 指定内存布局方式
+    struct LastInputInfo { // 定义结构体 LastInputInfo
+        cb_size: u32, // 字段/参数 cb_size
+        time: u32, // 字段/参数 time
+    } // 结束代码块
 
-    type Hwnd = isize;
+    type Hwnd = isize; // 定义类型别名 Hwnd
 
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetCursorPos(point: *mut Point) -> i32;
-        fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
-        fn GetForegroundWindow() -> *mut std::ffi::c_void;
-        fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process_id: *mut u32) -> u32;
-        fn GetWindowRect(window: *mut std::ffi::c_void, rect: *mut Rect) -> i32;
-        fn IsWindowVisible(window: Hwnd) -> i32;
-        fn EnumWindows(
-            callback: Option<unsafe extern "system" fn(Hwnd, isize) -> i32>,
-            lparam: isize,
-        ) -> i32;
-        fn SetWindowPos(
-            window: *mut std::ffi::c_void,
-            insert_after: *mut std::ffi::c_void,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-            flags: u32,
-        ) -> i32;
-    }
+    #[link(name = "user32")] // 编译属性配置
+    extern "system" { // 执行语句
+        fn GetCursorPos(point: *mut Point) -> i32; // 定义函数 GetCursorPos
+        fn GetLastInputInfo(info: *mut LastInputInfo) -> i32; // 定义函数 GetLastInputInfo
+        fn GetForegroundWindow() -> *mut std::ffi::c_void; // 定义函数 GetForegroundWindow
+        fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process_id: *mut u32) -> u32; // 定义函数 GetWindowThreadProcessId
+        fn GetWindowRect(window: *mut std::ffi::c_void, rect: *mut Rect) -> i32; // 定义函数 GetWindowRect
+        fn IsWindowVisible(window: Hwnd) -> i32; // 定义函数 IsWindowVisible
+        fn EnumWindows( // 定义函数 EnumWindows
+            callback: Option<unsafe extern "system" fn(Hwnd, isize) -> i32>, // 字段/参数 callback
+            lparam: isize, // 字段/参数 lparam
+        ) -> i32; // 执行语句
+        fn SetWindowPos( // 定义函数 SetWindowPos
+            window: *mut std::ffi::c_void, // 字段/参数 window
+            insert_after: *mut std::ffi::c_void, // 字段/参数 insert_after
+            x: i32, // 字段/参数 x
+            y: i32, // 字段/参数 y
+            width: i32, // 字段/参数 width
+            height: i32, // 字段/参数 height
+            flags: u32, // 字段/参数 flags
+        ) -> i32; // 执行语句
+    } // 结束代码块
 
-    fn cursor_position() -> Option<(i32, i32)> {
-        let mut point = Point { x: 0, y: 0 };
-        (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
-    }
+    fn cursor_position() -> Option<(i32, i32)> { // 定义函数 cursor_position
+        let mut point = Point { x: 0, y: 0 }; // 声明可变变量 point
+        (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y)) // 执行语句
+    } // 结束代码块
 
     /// 系统最近一次键盘或鼠标输入的时间戳（毫秒 tick）。用于在鼠标静止
     /// 时仍能感知按键，让悬浮面板按真实输入活动显隐。
-    fn current_input_tick() -> Option<u32> {
-        let mut info = LastInputInfo {
-            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
-            time: 0,
-        };
-        (unsafe { GetLastInputInfo(&mut info) } != 0).then_some(info.time)
-    }
+    fn current_input_tick() -> Option<u32> { // 定义函数 current_input_tick
+        let mut info = LastInputInfo { // 声明可变变量 info
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32, // 字段/参数 cb_size
+            time: 0, // 字段/参数 time
+        }; // 结束代码块
+        (unsafe { GetLastInputInfo(&mut info) } != 0).then_some(info.time) // 执行语句
+    } // 结束代码块
 
-    fn foreground_pid() -> Option<u32> {
-        let window = unsafe { GetForegroundWindow() };
-        if window.is_null() {
-            return None;
-        }
-        let mut process_id = 0u32;
-        unsafe { GetWindowThreadProcessId(window, &mut process_id) };
-        (process_id != 0).then_some(process_id)
-    }
+    fn foreground_pid() -> Option<u32> { // 定义函数 foreground_pid
+        let window = unsafe { GetForegroundWindow() }; // 绑定变量 window
+        if window.is_null() { // 条件判断
+            return None; // 返回结果
+        } // 结束代码块
+        let mut process_id = 0u32; // 声明可变变量 process_id
+        unsafe { GetWindowThreadProcessId(window, &mut process_id) }; // 不安全代码块
+        (process_id != 0).then_some(process_id) // 执行语句
+    } // 结束代码块
 
-    fn process_window_rect(process_id: u32, scale: f64) -> Option<ScreenRect> {
-        struct Search {
-            process_id: u32,
-            window: Hwnd,
-            area: i64,
-        }
+    fn process_window_rect(process_id: u32, scale: f64) -> Option<ScreenRect> { // 定义函数 process_window_rect
+        struct Search { // 定义结构体 Search
+            process_id: u32, // 字段/参数 process_id
+            window: Hwnd, // 字段/参数 window
+            area: i64, // 字段/参数 area
+        } // 结束代码块
 
-        unsafe extern "system" fn callback(window: Hwnd, lparam: isize) -> i32 {
-            let search = &mut *(lparam as *mut Search);
-            let mut owner = 0u32;
-            GetWindowThreadProcessId(window as *mut std::ffi::c_void, &mut owner);
-            if owner != search.process_id || IsWindowVisible(window) == 0 {
-                return 1;
-            }
-            let mut rect = Rect {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            if GetWindowRect(window as *mut std::ffi::c_void, &mut rect) == 0 {
-                return 1;
-            }
-            let width = (rect.right - rect.left).max(0) as i64;
-            let height = (rect.bottom - rect.top).max(0) as i64;
-            let area = width * height;
-            if area > search.area {
-                search.window = window;
-                search.area = area;
-            }
-            1
-        }
+        unsafe extern "system" fn callback(window: Hwnd, lparam: isize) -> i32 { // 定义函数 callback
+            let search = &mut *(lparam as *mut Search); // 绑定变量 search
+            let mut owner = 0u32; // 声明可变变量 owner
+            GetWindowThreadProcessId(window as *mut std::ffi::c_void, &mut owner); // 调用 GetWindowThreadProcessId
+            if owner != search.process_id || IsWindowVisible(window) == 0 { // 条件判断
+                return 1; // 返回结果
+            } // 结束代码块
+            let mut rect = Rect { // 声明可变变量 rect
+                left: 0, // 字段/参数 left
+                top: 0, // 字段/参数 top
+                right: 0, // 字段/参数 right
+                bottom: 0, // 字段/参数 bottom
+            }; // 结束代码块
+            if GetWindowRect(window as *mut std::ffi::c_void, &mut rect) == 0 { // 条件判断
+                return 1; // 返回结果
+            } // 结束代码块
+            let width = (rect.right - rect.left).max(0) as i64; // 绑定变量 width
+            let height = (rect.bottom - rect.top).max(0) as i64; // 绑定变量 height
+            let area = width * height; // 绑定变量 area
+            if area > search.area { // 条件判断
+                search.window = window; // 赋值 search.window
+                search.area = area; // 赋值 search.area
+            } // 结束代码块
+            1 // 执行语句
+        } // 结束代码块
 
-        let mut search = Search {
-            process_id,
-            window: 0,
-            area: 0,
-        };
-        unsafe {
-            EnumWindows(Some(callback), &mut search as *mut Search as isize);
-        }
-        if search.window == 0 {
-            return None;
-        }
-        let mut rect = Rect {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        if unsafe { GetWindowRect(search.window as *mut std::ffi::c_void, &mut rect) } == 0 {
-            return None;
-        }
-        Some(ScreenRect {
-            x: rect.left,
-            y: rect.top,
-            width: (rect.right - rect.left).max(0) as u32,
-            height: (rect.bottom - rect.top).max(0) as u32,
-            scale,
-        })
-    }
+        let mut search = Search { // 声明可变变量 search
+            process_id, // 传入或列举 process_id
+            window: 0, // 字段/参数 window
+            area: 0, // 字段/参数 area
+        }; // 结束代码块
+        unsafe { // 不安全代码块
+            EnumWindows(Some(callback), &mut search as *mut Search as isize); // 调用 EnumWindows
+        } // 结束代码块
+        if search.window == 0 { // 条件判断
+            return None; // 返回结果
+        } // 结束代码块
+        let mut rect = Rect { // 声明可变变量 rect
+            left: 0, // 字段/参数 left
+            top: 0, // 字段/参数 top
+            right: 0, // 字段/参数 right
+            bottom: 0, // 字段/参数 bottom
+        }; // 结束代码块
+        if unsafe { GetWindowRect(search.window as *mut std::ffi::c_void, &mut rect) } == 0 { // 条件判断
+            return None; // 返回结果
+        } // 结束代码块
+        Some(ScreenRect { // 构造有值选项
+            x: rect.left, // 字段/参数 x
+            y: rect.top, // 字段/参数 y
+            width: (rect.right - rect.left).max(0) as u32, // 字段/参数 width
+            height: (rect.bottom - rect.top).max(0) as u32, // 字段/参数 height
+            scale, // 传入或列举 scale
+        }) // 结束代码块
+    } // 结束代码块
 
-    fn raise_topmost(window: &Window) {
-        let hwnd = window.hwnd() as *mut std::ffi::c_void;
-        const HWND_TOPMOST: isize = -1;
-        const SWP_NOSIZE: u32 = 0x0001;
-        const SWP_NOMOVE: u32 = 0x0002;
-        const SWP_SHOWWINDOW: u32 = 0x0040;
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                HWND_TOPMOST as *mut std::ffi::c_void,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            );
-        }
-    }
+    fn raise_topmost(window: &Window) { // 定义函数 raise_topmost
+        let hwnd = window.hwnd() as *mut std::ffi::c_void; // 绑定变量 hwnd
+        const HWND_TOPMOST: isize = -1; // 定义常量 HWND_TOPMOST
+        const SWP_NOSIZE: u32 = 0x0001; // 定义常量 SWP_NOSIZE
+        const SWP_NOMOVE: u32 = 0x0002; // 定义常量 SWP_NOMOVE
+        const SWP_SHOWWINDOW: u32 = 0x0040; // 定义常量 SWP_SHOWWINDOW
+        unsafe { // 不安全代码块
+            SetWindowPos( // 调用 SetWindowPos
+                hwnd, // 传入或列举 hwnd
+                HWND_TOPMOST as *mut std::ffi::c_void, // 执行语句
+                0, // 执行语句
+                0, // 执行语句
+                0, // 执行语句
+                0, // 执行语句
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW, // 执行语句
+            ); // 执行语句
+        } // 结束代码块
+    } // 结束代码块
 
-    fn emit(value: &serde_json::Value) {
-        let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "{value}");
-        let _ = stdout.flush();
-    }
-}
+    fn emit(value: &serde_json::Value) { // 定义函数 emit
+        let mut stdout = std::io::stdout().lock(); // 声明可变变量 stdout
+        let _ = writeln!(stdout, "{value}"); // 绑定变量 _
+        let _ = stdout.flush(); // 绑定变量 _
+    } // 结束代码块
+} // 结束代码块
 
 /// 官方页面鉴权只允许在电视业务域名内导航，避免被页面脚本带到任意
 /// 第三方站点（包括 `yangshipin.cn.evil.example` 这类后缀伪装）。
-pub(crate) fn navigation_allowed(raw: &str) -> bool {
-    if raw.eq_ignore_ascii_case("about:blank") {
-        return true;
-    }
-    let Ok(url) = Url::parse(raw) else {
-        return false;
-    };
-    if url.scheme() != "https" {
-        return false;
-    }
-    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
-        return false;
-    };
-    const ALLOWED_ROOTS: [&str; 4] = ["yangshipin.cn", "cctv.com", "cctv.cn", "cntv.cn"];
-    ALLOWED_ROOTS
-        .iter()
-        .any(|root| host == *root || host.ends_with(&format!(".{root}")))
-}
+pub(crate) fn navigation_allowed(raw: &str) -> bool { // 定义公开函数 navigation_allowed
+    if raw.eq_ignore_ascii_case("about:blank") { // 条件判断
+        return true; // 返回结果
+    } // 结束代码块
+    let Ok(url) = Url::parse(raw) else { // 绑定变量 Ok
+        return false; // 返回结果
+    }; // 结束代码块
+    if url.scheme() != "https" { // 条件判断
+        return false; // 返回结果
+    } // 结束代码块
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else { // 绑定变量 Some
+        return false; // 返回结果
+    }; // 结束代码块
+    const ALLOWED_ROOTS: [&str; 4] = ["yangshipin.cn", "cctv.com", "cctv.cn", "cntv.cn"]; // 定义常量 ALLOWED_ROOTS
+    ALLOWED_ROOTS // 执行语句
+        .iter() // 调用方法 iter
+        .any(|root| host == *root || host.ends_with(&format!(".{root}"))) // 调用方法 any
+} // 结束代码块
 
-#[cfg(test)]
-mod tests {
-    use super::navigation_allowed;
+#[cfg(test)] // 仅测试环境编译
+mod tests { // 声明子模块 tests
+    use super::navigation_allowed; // 引入模块 super::navigation_allowed
 
-    #[test]
-    fn navigation_is_limited_to_official_television_domains() {
-        for url in [
-            "https://yangshipin.cn/tv/home?pid=600001859",
-            "https://www.yangshipin.cn/",
-            "https://passport.cctv.com/login",
-            "https://tv.cctv.cn/live",
-        ] {
-            assert!(navigation_allowed(url), "{url}");
-        }
-        assert!(navigation_allowed("about:blank"));
-        for url in [
-            "http://yangshipin.cn/tv/home",
-            "https://yangshipin.cn.evil.example/tv",
-            "https://evil.example/?next=yangshipin.cn",
-            "javascript:alert(1)",
-            "file:///C:/Windows/win.ini",
-        ] {
-            assert!(!navigation_allowed(url), "{url}");
-        }
-    }
-}
+    #[test] // 单元测试用例标记
+    fn navigation_is_limited_to_official_television_domains() { // 定义函数 navigation_is_limited_to_official_television_domains
+        for url in [ // 遍历循环
+            "https://yangshipin.cn/tv/home?pid=600001859", // 执行语句
+            "https://www.yangshipin.cn/", // 执行语句
+            "https://passport.cctv.com/login", // 执行语句
+            "https://tv.cctv.cn/live", // 执行语句
+        ] { // 执行语句
+            assert!(navigation_allowed(url), "{url}"); // 断言校验结果
+        } // 结束代码块
+        assert!(navigation_allowed("about:blank")); // 断言校验结果
+        for url in [ // 遍历循环
+            "http://yangshipin.cn/tv/home", // 执行语句
+            "https://yangshipin.cn.evil.example/tv", // 执行语句
+            "https://evil.example/?next=yangshipin.cn", // 执行语句
+            "javascript:alert(1)", // 执行语句
+            "file:///C:/Windows/win.ini", // 执行语句
+        ] { // 执行语句
+            assert!(!navigation_allowed(url), "{url}"); // 断言校验结果
+        } // 结束代码块
+    } // 结束代码块
+} // 结束代码块

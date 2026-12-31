@@ -1,44 +1,44 @@
 #!/usr/bin/env bash
 #
-# Bundle VideoWallpaperService (Java) into the cargo-apk output APK.
-# Linux/CI twin of package-service-apk.ps1 — see AndroidManifest-service.xml
-# for why the manifest + full resource set must be re-linked with aapt2 in one
-# pass and merged back into the base APK here.
+# Bundle VideoWallpaperService (Java) into the cargo-apk output APK.（中文说明：服务、视频）
+# Linux/CI twin of package-service-apk.ps1 — see AndroidManifest-service.xml（中文说明：服务）
+# for why the manifest + full resource set must be re-linked with aapt2 in one（中文说明：设置）
+# pass and merged back into the base APK here.（中文说明）
 #
-# Usage: packaging/android/package-service-apk.sh [input.apk] [output.apk]
+# Usage: packaging/android/package-service-apk.sh [input.apk] [output.apk]（中文说明：服务）
 #
-# Requires: ANDROID_HOME (SDK with build-tools;34.0.0 + platforms;android-34),
-#           JDK (javac), python3, and the signing keystore env vars (same names
-#           cargo-apk uses): CARGO_APK_RELEASE_KEYSTORE,
-#           CARGO_APK_RELEASE_KEYSTORE_PASSWORD, CARGO_APK_RELEASE_KEYSTORE_KEY_PASSWORD.
-set -euo pipefail
+# Requires: ANDROID_HOME (SDK with build-tools;34.0.0 + platforms;android-34),（中文说明）
+#           JDK (javac), python3, and the signing keystore env vars (same names（中文说明）
+#           cargo-apk uses): CARGO_APK_RELEASE_KEYSTORE,（中文说明）
+#           CARGO_APK_RELEASE_KEYSTORE_PASSWORD, CARGO_APK_RELEASE_KEYSTORE_KEY_PASSWORD.（中文说明）
+set -euo pipefail # 设置 Shell 运行选项
 
-repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
-input_apk="${1:-$repo_root/target/release/apk/wallpaper-rs.apk}"
-output_apk="${2:-$repo_root/target/release/apk/wallpaper-rs-android-video.apk}"
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)" # 变量赋值 repo_root
+input_apk="${1:-$repo_root/target/release/apk/wallpaper-rs.apk}" # 变量赋值 input_apk
+output_apk="${2:-$repo_root/target/release/apk/wallpaper-rs-android-video.apk}" # 变量赋值 output_apk
 
-sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-build_tools="$sdk/build-tools/34.0.0"
-platform="$sdk/platforms/android-34/android.jar"
-work="$repo_root/target/release/apk/service-work"
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}" # 变量赋值 sdk
+build_tools="$sdk/build-tools/34.0.0" # 变量赋值 build_tools
+platform="$sdk/platforms/android-34/android.jar" # 变量赋值 platform
+work="$repo_root/target/release/apk/service-work" # 变量赋值 work
 
-if [[ ! -f "$input_apk" ]]; then
-    echo "找不到输入 APK：$input_apk（先运行 cargo apk build --release --lib -p wallpaper-android）" >&2
-    exit 1
-fi
-: "${CARGO_APK_RELEASE_KEYSTORE:?需要 CARGO_APK_RELEASE_KEYSTORE 指定签名密钥}"
+if [[ ! -f "$input_apk" ]]; then # 条件判断
+    echo "找不到输入 APK：$input_apk（先运行 cargo apk build --release --lib -p wallpaper-android）" >&2 # 输出日志信息
+    exit 1 # 退出脚本并返回状态码
+fi # 结束控制块
+: "${CARGO_APK_RELEASE_KEYSTORE:?需要 CARGO_APK_RELEASE_KEYSTORE 指定签名密钥}" # 执行命令
 
-rm -rf "$work"
-mkdir -p "$work/classes" "$work/res" "$work/compiled-res"
+rm -rf "$work" # 删除文件
+mkdir -p "$work/classes" "$work/res" "$work/compiled-res" # 创建目录
 
 # 1) 资源：服务资源 + 应用资源（必须与清单一起在同一次 aapt2 link 里编译，
 #    否则 @mipmap/ic_launcher 等资源 id 会与清单对不上）。
-cp -r "$repo_root/packaging/android/res/." "$work/res/"
-cp -r "$repo_root/assets/res/." "$work/res/"
+cp -r "$repo_root/packaging/android/res/." "$work/res/" # 复制文件
+cp -r "$repo_root/assets/res/." "$work/res/" # 复制文件
 
 # 2) 合并清单的版本号取自 base APK（系统按 versionCode 判断升级安装）。
-badging="$("$build_tools/aapt" dump badging "$input_apk")"
-version_code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging" | head -n1)"
+badging="$("$build_tools/aapt" dump badging "$input_apk")" # 变量赋值 badging
+version_code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging" | head -n1)" # 变量赋值 version_code
 version_name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$badging" | head -n1)"
 [[ -n "$version_code" && -n "$version_name" ]] || {
     echo "无法从 $input_apk 解析 versionCode / versionName" >&2

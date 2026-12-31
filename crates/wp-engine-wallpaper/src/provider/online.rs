@@ -1,7 +1,7 @@
-//! Online daily wallpaper (Bing daily image via `cn.bing.com`).
+//! Online daily wallpaper (Bing daily image via `cn.bing.com`).（中文说明）
 //!
-//! `cn.bing.com` is reachable from mainland China and exposes a stable JSON API
-//! at `/HPImageArchive.aspx`, returning the image URL plus attribution text
+//! `cn.bing.com` is reachable from mainland China and exposes a stable JSON API（中文说明：表）
+//! at `/HPImageArchive.aspx`, returning the image URL plus attribution text（中文说明：地址）
 //! (title / copyright) — which powers the "了解有关此图片信息" info panel.
 
 use std::path::{Path, PathBuf}; // 引入依赖
@@ -10,7 +10,7 @@ use std::time::Duration; // 引入依赖
 const BING: &str = "https://cn.bing.com"; // 常量 BING
 
 #[derive(Clone, Debug)] // 语句
-pub struct OnlineImage {
+pub struct OnlineImage { // 定义结构体 OnlineImage
     // 结构体 OnlineImage
     pub title: String,     // 字段 title
     pub copyright: String, // 字段 copyright
@@ -19,7 +19,7 @@ pub struct OnlineImage {
     pub path: PathBuf,     // 字段 path
 } // 块结束
 
-fn agent() -> ureq::Agent {
+fn agent() -> ureq::Agent { // 定义函数 agent
     // 函数 agent
     ureq::AgentBuilder::new() // 调用 new
         .timeout_connect(Duration::from_secs(8)) // 语句
@@ -28,9 +28,9 @@ fn agent() -> ureq::Agent {
         .build() // 语句
 } // 块结束
 
-/// Fetch the Bing daily image at offset `idx` (0 = today, 1 = yesterday, ...),
-/// downloading it into `cache_dir`, and return metadata.
-pub fn fetch(idx: u32, cache_dir: &Path) -> Result<OnlineImage, String> {
+/// Fetch the Bing daily image at offset `idx` (0 = today, 1 = yesterday, ...),（中文说明：设置、拉取）
+/// downloading it into `cache_dir`, and return metadata.（中文说明：返回、缓存）
+pub fn fetch(idx: u32, cache_dir: &Path) -> Result<OnlineImage, String> { // 定义公开函数 fetch
     // 函数 fetch
     let api = format!("{BING}/HPImageArchive.aspx?format=js&idx={idx}&n=1&mkt=zh-CN"); // 变量 api
     let body = agent() // 变量 body
@@ -46,14 +46,14 @@ pub fn fetch(idx: u32, cache_dir: &Path) -> Result<OnlineImage, String> {
         .ok_or_else(|| "接口未返回图片数据".to_string())?; // 语句
 
     let url_path = img["url"].as_str().unwrap_or("").to_string(); // 变量 url_path
-    if url_path.is_empty() {
+    if url_path.is_empty() { // 条件判断
         // 条件分支
         return Err("图片地址为空".to_string()); // 返回
     } // 块结束
-    let full = if url_path.starts_with("http") {
+    let full = if url_path.starts_with("http") { // 绑定变量 full
         // 变量 full
         url_path // 语句
-    } else {
+    } else { // 否则分支
         // 语句
         format!("{BING}{url_path}") // 语句
     }; // 块结束
@@ -61,28 +61,28 @@ pub fn fetch(idx: u32, cache_dir: &Path) -> Result<OnlineImage, String> {
     let copyright = img["copyright"].as_str().unwrap_or("").to_string(); // 变量 copyright
     let date = img["startdate"].as_str().unwrap_or("").to_string(); // 变量 date
 
-    // Download bytes to cache through the bounded, atomic downloader.
-    let ext = crate::provider::websrc::ext_of(&full);
-    let stamp = if date.is_empty() {
+    // Download bytes to cache through the bounded, atomic downloader.（中文说明：加载、下载）
+    let ext = crate::provider::websrc::ext_of(&full); // 绑定变量 ext
+    let stamp = if date.is_empty() { // 绑定变量 stamp
         // 变量 stamp
         format!("idx{idx}") // 语句
-    } else {
-        let safe: String = date
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .take(24)
-            .collect();
-        if safe.is_empty() {
-            format!("idx{idx}")
-        } else {
-            format!("{safe}-{idx}")
-        }
+    } else { // 否则分支
+        let safe: String = date // 绑定变量 safe
+            .chars() // 调用方法 chars
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-') // 按条件过滤
+            .take(24) // 调用方法 take
+            .collect(); // 收集为集合
+        if safe.is_empty() { // 条件判断
+            format!("idx{idx}") // 格式化字符串
+        } else { // 否则分支
+            format!("{safe}-{idx}") // 格式化字符串
+        } // 结束代码块
     }; // 块结束
     let path = cache_dir.join(format!("bing_{stamp}.{ext}")); // 变量 path
 
-    crate::provider::websrc::download_to(&full, &path, "https://cn.bing.com/")?;
+    crate::provider::websrc::download_to(&full, &path, "https://cn.bing.com/")?; // 字段/参数 crate
 
-    Ok(OnlineImage {
+    Ok(OnlineImage { // 返回成功结果
         // 调用 Ok
         title,     // 语句
         copyright, // 语句
@@ -93,14 +93,14 @@ pub fn fetch(idx: u32, cache_dir: &Path) -> Result<OnlineImage, String> {
 } // 块结束
 
 #[cfg(test)] // 语句
-mod tests {
+mod tests { // 声明子模块 tests
     // 模块 tests
     use super::*; // 引入依赖
 
     #[test] // 语句
-    fn parses_api_shape() {
+    fn parses_api_shape() { // 定义函数 parses_api_shape
         // 函数 parses_api_shape
-        // Validate our JSON field expectations without network access.
+        // Validate our JSON field expectations without network access.（中文说明：校验）
         let sample = r#"{"images":[{"startdate":"20260101","url":"/th?id=OHR.Test_ZH-CN123_1920x1080.jpg","copyright":"测试版权","title":"测试标题"}]}"#; // 变量 sample
         let v: serde_json::Value = serde_json::from_str(sample).unwrap(); // 变量 v
         let img = v["images"].get(0).unwrap(); // 变量 img
@@ -110,16 +110,16 @@ mod tests {
     } // 块结束
 
     /// Live network test — ignored by default (no network in CI). Run with:
-    /// `cargo test --release fetch_live_bing -- --ignored --nocapture`
+    /// `cargo test --release fetch_live_bing -- --ignored --nocapture`（中文说明：释放、测试）
     #[test] // 语句
     #[ignore] // 语句
-    fn fetch_live_bing() {
+    fn fetch_live_bing() { // 定义函数 fetch_live_bing
         // 函数 fetch_live_bing
         let dir = std::env::temp_dir().join("wp_online_live"); // 变量 dir
         let img = fetch(0, &dir).expect("live Bing fetch should succeed"); // 变量 img
         let md = std::fs::metadata(&img.path).expect("downloaded file exists"); // 变量 md
         assert!(md.len() > 10_000, "image should be non-trivial size"); // 语句
-        println!(
+        println!( // 输出控制台信息
             // 语句
             "LIVE OK title={:?} bytes={} url={}", // 语句
             img.title,                            // 语句

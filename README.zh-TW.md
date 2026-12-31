@@ -1,68 +1,235 @@
 # wallpaper-rs
 
-<p align="center">🌐 <b>Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
+<p align="center">🌐 <b>語言 / Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
 
-以 **Rust + egui/eframe** 编写的**跨平台桌面桌布軟體**（Windows / macOS / Linux），
-一套介面即可完成 **固定桌布**、**定時輪播** 與 **動態桌布**（影片）。
-預設進入 **「網路桌布庫」**；**無登入、無訂閱、無遙測。**
+用 **Rust + egui/eframe** 編寫的**跨平台桌面桌布與多域工作台軟體**（Windows / macOS / Linux / Android），一套介面即可完成**固定桌布**、**定時輪播**、**動態桌布**（影片）、**本地與線上音樂庫**、**本地影片與央視/衛視電視直播**、**外設燈效與驅動控制**以及**本機人臉辨識智能感知**。預設進入「**網上桌布庫**」；應用本身**無帳號系統、無訂閱、無遙測**。電視直播由官方頁面提供，可能要求官方帳號登入。
 
 <p>
-  <img alt="build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/build.yml/badge.svg">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.75%2B-orange">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2f6fed">
+  <img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
+  <img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?display_name=tag">
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/shuying-code/wallpaper-rs/total?color=green">
 </p>
 
-![網路桌布庫](assets/screenshot-online.png)
-![桌布庫](assets/screenshot-library.png)
+<p align="center"><img src="assets/screenshot-online.png" width="100%" alt="網上桌布庫"></p>
+<p align="center"><img src="assets/screenshot-library.png" width="49%" alt="桌布庫"> <img src="assets/screenshot-slideshow.png" width="49%" alt="輪播 · 動態桌布"></p>
+
+---
+
+## 為什麼選擇 wallpaper-rs
+
+- **原生輕量、零 Electron**：Rust + egui/eframe 繪製並內嵌中文字型；Windows 電視直播僅按需呼叫系統 WebView2 與 mpv。
+- **五大一級選單一體化工作台**：桌布 / 音樂 / 影片 / 硬體 / 人臉辨識並列，支援窄螢幕響應式布局。
+- **隱私與本機優先**：無帳號/遙測；人臉特徵僅存本機、無攝影機絕不啟用閒置鎖屏；問題看門狗預設不內建 Token。
+- **10-Crate 並行 Cargo Workspace**：清晰領域拆分並支援 `sense` / `peripherals` / `live` feature 裁剪。
 
 ---
 
 ## 功能
 
-- **網路桌布庫（多站點線上，預設首頁）**：必應每日 4K · 彼岸圖網 · MoeWalls · MotionBGs 四個站點，支援搜尋 / 分類 / 翻頁 / 收藏；可下載原圖、設為桌布或鎖屏，動圖站還能下載 MP4 或**設為動態桌布**。
-- **動態桌布（Windows / macOS / Linux-X11）**：在桌面圖示層之下自建宿主，用 mpv 循環播放 MP4；**動態桌布也能參與輪播**。mpv 不隨包分發——Windows 首次使用時**測速選最快鏡像按需下載**，macOS / Linux 需本機已安裝 mpv。
-- **桌布庫**：從本機資料夾批次掃描**圖片與影片**（可含子資料夾），以縮圖網格瀏覽，並可依檔名搜尋；影片可設為動態桌布 / 鎖屏，也可加入輪播。
-- **固定桌布**：點擊縮圖或「設為桌布」立即套用。
-- **輪播模式**：依設定間隔自動更換，支援順序 / 隨機，並以進度條顯示距下次更換的剩餘時間。**開啟程式若為輪播模式會自動開始，並在開啟瞬間先換一張。**
-- **顯示方式**：填滿 / 適應 / 拉伸 / 置中 / 並排（Windows 透過登錄檔寫入桌面樣式）。
-- **主題**：淺色 / 深色一鍵切換，樣式即時生效。
-- **設定持久化**：資料夾、模式、間隔、顯示方式、主題、上次桌布自動儲存。
-- **鍵盤快速鍵**：`←` 上一張，`→` 下一張。
-- **單一執行檔、純 Rust**：無需 WebView 或執行環境；內嵌中文字型，無缺字方框。
-- **開機自動啟動**：一鍵開關，Windows 寫入 Run 登錄檔、macOS 寫入 LaunchAgent、Linux 寫入 autostart。
+- **Aurora Glass v3 星霧玻璃介面**：深/淺雙主題、玻璃質感、減少動效與 Win11 22H2+ Mica。
+- **網上桌布庫（預設首頁）**：聚合 Bing 每日 4K（`bing.ioliu.cn`）、彼岸圖網（`pic.netbian.com`）、MoeWalls 與 MotionBGs，支援靜態/動態分頁、統一搜尋、收藏、原圖/MP4 下載與設為桌布/鎖屏/動態桌布。
+- **動態桌布（Windows / macOS / Linux-X11 / Android）**：桌面圖示層下自建宿主 + `mpv`（Android 為 `VideoWallpaperService` + OpenGL 等比顯示）；喚醒自動重建並支援首幀海報快取。**mpv 不隨包分發**（Windows 缺省時自動測速下載至 `%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<版本>`）。
+- **本地桌布庫與輪播**：資料夾相簿分組、每頁 48 張懶載入、混合圖片/影片輪播與顯示方式（填充/適應/拉伸/置中/平鋪）。
+- **音樂播放器 / 音樂庫 & 影片播放器 / 電視直播**：本地音訊（上限 4000 首）+ 獨立 mpv 實例的咪咕/米兔/歌曲寶聚合樂庫；本地影片庫；Windows 內建 64 路（51 路免費）電視直播目錄，隱藏 WebView2 官方頁鑑權，不繞過會員/DRM。
+- **硬體控制（Windows）**：ASUS Aura COM（獨立裝置開關）、Fan Xpert（唯讀 + 可選 UAC 管理員重啟）、ATK YOGO75 PRO HID（`373B:119B`，寫入前自動備份）、達爾優 EM915 HID（`260D:1010`）。
+- **智能感知（本機人臉辨識）**：內嵌 YuNet + 按需下載 SFace 128 維 / ArcFace 512 維；Windows 優先 ONNX Runtime DirectML，失敗回退 `tract-onnx` CPU；5 角度錄入、多幀融合、陌生人巡檢與總開關。
+- **桌面整合與看門狗**：開機自啟、關閉至系統匣（Win11 `IsPromoted`）、全域熱鍵 `Ctrl+Alt+W`、鎖屏（含影片海報）、問題看門狗（預設開啟預填 Issue，不內建 Token）。
 
-## 介面
+---
+
+## 技術棧與架構
+
+| 層 | 技術 |
+| --- | --- |
+| GUI / 圖像 | `eframe 0.29` / `egui 0.29`、`image 0.25`、`zune-jpeg`、`moxcms` |
+| 推理 / 感知 | YuNet + SFace/ArcFace、`ort 2.0.0-rc.10`（DirectML）、`tract-onnx 0.23` CPU、`nokhwa 0.10` |
+| 媒體 / 直播 / 網路 | 外部 `mpv`、`wry 0.57.3` + `tao 0.37.3`（WebView2）、`ureq 2`、`serde`、`sha2` |
+| 系統 / 行動端 | `tray-icon 0.26`、`global-hotkey 0.6`、`rfd 0.14`、`windows 0.62`、`winit 0.30`、`jni 0.22` |
+
+```mermaid
+flowchart TB
+    DOM["wp-domain"] --> KIT["wp-ui-kit"]
+    DOM --> INF["wp-infra-platform"]
+    DOM --> EW["wp-engine-wallpaper"]
+    DOM --> ES["wp-engine-sense (opt)"]
+    DOM --> EP["wp-engine-peripherals (opt)"]
+    DOM --> EL["wp-engine-live (opt)"]
+    KIT --> PAGES["wp-ui-pages"]
+    EW --> PAGES
+    ES -.-> PAGES
+    EP -.-> PAGES
+    EL -.-> PAGES
+    PAGES --> APP["wallpaper-app (wallpaper-rs)"]
+    INF --> APP
+    PAGES --> AND["wallpaper-android (cdylib)"]
+    INF --> AND
+```
+
+---
+
+## 圖形介面（GUI）
+
+桌面端為雙層側欄（桌布 / 音樂 / 影片 / 硬體 / 人臉辨識 + 通用設定 / 關於），窄螢幕（`< 900pt`）自動切換底部標籤列。
 
 | 桌布庫 | 輪播 |
-|---|---|
+| --- | --- |
 | ![桌布庫](assets/screenshot-library.png) | ![輪播](assets/screenshot-slideshow.png) |
 
-## 支援平台
+| 音樂播放器 | 影片播放器 |
+| --- | --- |
+| ![音樂](assets/screenshot-music.png) | ![影片](assets/screenshot-video.png) |
 
-| 平台 | 狀態 | 設定桌布的實作 |
-|---|---|---|
-| Windows x64 | ✅ 已建置驗證 | `SystemParametersInfoW` + 登錄檔 `Control Panel\Desktop`；**動態桌布**：圖示層之下自建宿主 + mpv |
-| macOS | ✅ 原始碼支援 | `osascript` 呼叫 System Events；**動態桌布**：桌面層視窗 + mpv |
-| Linux | ✅ 原始碼支援 | GNOME `gsettings`，或回退 `feh`；**動態桌布**：X11 `_NET_WM_WINDOW_TYPE_DESKTOP` + mpv（不支援 Wayland） |
+| 智能感知 | 燈效 & Aura Sync |
+| --- | --- |
+| ![智能感知](assets/screenshot-sense.png) | ![燈效](assets/screenshot-lighting.png) |
 
-## 設定檔位置
+| 通用設定 | 桌布設定 |
+| --- | --- |
+| ![設定](assets/screenshot-settings.png) | ![桌布設定](assets/screenshot-settings-wallpaper.png) |
 
-| 平台 | 路徑 |
-|---|---|
-| Windows | `%APPDATA%\wallpaper-rs\config.json` |
-| macOS | `~/Library/Application Support/wallpaper-rs/config.json` |
-| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json`（預設 `~/.config/wallpaper-rs/config.json`） |
+| 行動版圖庫 | 行動版音樂 |
+| --- | --- |
+| ![行動圖庫](assets/screenshot-mobile-library.png) | ![行動音樂](assets/screenshot-mobile-music.png) |
+
+---
+
+## 支援的平台
+
+| 平台 | 狀態 | 實作 |
+| --- | --- | --- |
+| Windows x64 | ✅ 已建置驗證 | `SystemParametersInfoW` + 註冊表；動態桌布為宿主視窗 + 按需下載 `mpv` |
+| macOS（Universal） | ✅ 原始碼 & CI | `osascript`；`kCGDesktopWindowLevel` + 系統 `mpv` |
+| Linux / Ubuntu (x64) | ✅ 原始碼 & CI | `gsettings` / `feh`；X11 桌面視窗 + `mpv`（不支援 Wayland） |
+| Android | ✅ 真機驗證 | `WallpaperManager` + `VideoWallpaperService` + `BootReceiver` |
+| iOS / iPadOS | 🧩 未簽名 IPA | CI 產出 `WallpaperStudio-unsigned.ipa`（需自簽側載） |
+
+> Windows 單檔 exe 不內嵌 mpv、WebView2、ONNX Runtime、DirectML 或 VC++ 執行庫；可攜 zip / 安裝器附帶 `vcruntime140*.dll`。詳見隨包 `THIRD-PARTY-NOTICES.md`。
+
+---
 
 ## 建置
 
-需 Rust 1.75+（建議 stable）。
+需要 Rust **1.85+**（`edition = "2021"`）。
 
 ```bash
-cargo build --release
+cargo build --release                        # 預設全功能
+cargo build --release --no-default-features  # 精簡建置
 ```
 
-產物：`target/release/wallpaper-rs`（Windows 為 `wallpaper-rs.exe`）。
+Android 詳見 [MOBILE.md](MOBILE.md)；iOS 詳見 [ios/README.md](ios/README.md) 與 [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md)。
+
+---
+
+## 預編譯 / 跨平台產物
+
+前往 [最新 Release](https://github.com/shuying-code/wallpaper-rs/releases/latest) 下載：Windows（`.zip` / `.exe` / `setup.exe` / 離線人臉模型包 / DirectML 執行庫）、macOS Universal（`.tar.gz` / `.dmg`）、Linux x64（`.tar.gz` / `.deb` / `.AppImage`）、Android `.apk`、iOS 未簽名 IPA。
+
+統一發布工作流：[`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）自動同步版本、產生 `SHA256SUMS.txt` 並推送 GHCR：
+
+```bash
+docker pull ghcr.io/shuying-code/wallpaper-rs:latest
+docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
+```
+
+---
+
+## 使用
+
+1. 預設進入「網上桌布庫」，可直接搜尋靜態/動態分頁並下載原圖/MP4 或套用。
+2. 「本地桌布庫」選擇資料夾自動分相簿，點擊即可套用。
+3. 「輪播」支援混入影片；快捷鍵 `←`/`→`、`Ctrl+Alt+W`，電視直播按 `Esc`/`Ctrl+Q` 結束。詳見 [docs/用户操作手册.md](docs/用户操作手册.md)。
+
+---
+
+## 設定
+
+常用環境變數：`WALLPAPER_MPV`、`WALLPAPER_MPV_LOG` / `WP_MPV_LOG`、`ORT_DYLIB_PATH`、`WALLPAPER_WEBVIEW_DATA_DIR`、`WALLPAPER_UI_STYLE`、`WALLPAPER_REPORT_TOKEN`、`WALLPAPER_REPORT_NO_SUBMIT`、`WALLPAPER_RS_AUTOSTART`、`WP_SHOT_DIR` / `WP_SHOT_SIZES` / `WP_SHOT_TABS` / `WP_SHOT_SCROLL_Y` / `WP_SHOT_SETTLE_FRAMES`、`WP_FACE_TEST_IMAGE`。
+
+---
+
+## 工作區與資料目錄
+
+| 平台 | 設定檔路徑 |
+| --- | --- |
+| Windows | `%APPDATA%\wallpaper-rs\config.json` |
+| macOS | `~/Library/Application Support/wallpaper-rs/config.json` |
+| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json` |
+
+Windows 執行目錄：`%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<版本>`、`runtimes\onnxruntime-directml\1.22.0-dml1.15.4`、`webview2`、`%APPDATA%\wallpaper-rs\faces\`、`armoury\keyboard\*.json`、`live_posters\`、`lock_posters\`、`logs\report.log`。
+
+---
+
+## API 概覽（CLI 診斷與資料來源）
+
+CLI 參數：`--selftest`、`--version` / `-V`、`--getwp`、`--managers`、`--apply <PATH>`、`--shots <DIR>`。
+資料來源：Bing 4K、彼岸圖網、MoeWalls、MotionBGs、咪咕/米兔/歌曲寶、64 路電視直播目錄（51 路免費）、Aura COM / Fan Xpert（唯讀）、ATK YOGO75 PRO HID、達爾優 EM915 HID。
+
+---
+
+## 專案結構
+
+```text
+wallpaper-rs/
+├─ Cargo.toml                     # 10-crate Workspace
+├─ README.md                      # + 9 語系 README
+├─ crates/                        # wp-domain / ui-kit / infra-platform / engine-wallpaper / sense / peripherals / live / ui-pages / wallpaper-app / wallpaper-android
+├─ ios/  packaging/  assets/  tests/  docs/
+├─ Dockerfile  .github/workflows/release.yml
+└─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
+```
+
+---
+
+## 驗收
+
+- `wallpaper-rs --selftest` 通過設定序列化與影像解碼器檢查並回傳 `0`。
+- Docker 映像預設執行 `--selftest`。
+- `--shots ./shots` 驗證手機/平板/筆電/桌面響應式布局。
+
+---
+
+## 常見問題（FAQ）
+
+- **缺少 `mpv` 或 `onnxruntime.dll`？** Windows 首次使用會自動測速下載，GPU 失敗回退 CPU。
+- **無攝影機時會鎖屏嗎？** 不會，完全不啟用感知或鍵鼠閒置鎖屏。
+- **如何徹底退出？** 右鍵系統匣圖示選「退出 wallpaper-rs」（會一併結束其他實例）。
+
+---
+
+## 問題回報（Issues）
+
+<https://github.com/shuying-code/wallpaper-rs/issues/new/choose>（提交前請閱讀 [docs/FEEDBACK.md](docs/FEEDBACK.md)）。
+
+---
+
+## 更新摘要
+
+- **10-Crate 並行 Cargo Workspace** 與可選 feature 裁剪。
+- **統一發布工作流** [`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）與 `SHA256SUMS.txt`。
+- **全部 Rust 原始碼逐行中文註解**與 Aurora Glass v3 全域工作台。詳見 [CHANGELOG.md](CHANGELOG.md)。
+
+---
+
+## 文件
+
+| 檔案 | 說明 |
+| --- | --- |
+| [docs/用户操作手册.md](docs/用户操作手册.md) | 中文使用者手冊 |
+| [docs/用户操作手册.en.md](docs/用户操作手册.en.md) | English manual |
+| [docs/FEEDBACK.md](docs/FEEDBACK.md) | 回饋指南 |
+| [docs/README.md](docs/README.md) | 文件索引 |
+| [MOBILE.md](MOBILE.md) | Android 建置說明 |
+| [ios/README.md](ios/README.md) | iOS 工程說明 |
+| [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) | Windows 側載說明 |
+| [CHANGELOG.md](CHANGELOG.md) | 變更記錄 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 貢獻指南 |
+| [SECURITY.md](SECURITY.md) | 安全政策 |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 行為準則 |
+
+---
 
 ## 授權
 

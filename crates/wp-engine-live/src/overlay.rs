@@ -3,8 +3,8 @@
 //! 面板由独立 WebView2 窗口承载，显示在 mpv / 官方播放器画面之上；所有
 //! 操作只向宿主发送意图，真正的频道导航与清晰度请求仍由会话层校验。
 
-use wp_domain::domain::live::model::{ChannelCatalog, OverlayState};
-use serde::Serialize;
+use wp_domain::domain::live::model::{ChannelCatalog, OverlayState}; // 引入模块 wp_domain::domain::live::model::
+use serde::Serialize; // 引入模块 serde::Serialize
 
 const OVERLAY_TEMPLATE: &str = r#"<!doctype html>
 <html lang="zh-CN">
@@ -423,151 +423,151 @@ setInterval(refreshGuideCurrent, 60000);
 </script>
 </body>
 </html>
-"#;
+"#; // 执行语句
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OverlayMessage {
-    SelectChannel(String),
-    Quality(String),
-    Windowed,
-    Fullscreen,
-    Exit,
-    Escape,
-    Close,
-    Activity,
-}
+#[derive(Debug, Clone, PartialEq, Eq)] // 派生常用特征实现
+pub enum OverlayMessage { // 定义枚举 OverlayMessage
+    SelectChannel(String), // 调用 SelectChannel
+    Quality(String), // 调用 Quality
+    Windowed, // 构造或分支 Windowed
+    Fullscreen, // 构造或分支 Fullscreen
+    Exit, // 构造或分支 Exit
+    Escape, // 构造或分支 Escape
+    Close, // 构造或分支 Close
+    Activity, // 构造或分支 Activity
+} // 结束代码块
 
-impl OverlayMessage {
-    pub fn parse(raw: &str) -> Option<Self> {
-        let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-        match value.get("type")?.as_str()? {
-            "select_channel" => Some(Self::SelectChannel(value.get("pid")?.as_str()?.to_string())),
-            "quality" => Some(Self::Quality(
-                value.get("definition")?.as_str()?.to_string(),
-            )),
-            "windowed" => Some(Self::Windowed),
-            "fullscreen" => Some(Self::Fullscreen),
-            "exit" => Some(Self::Exit),
-            "escape" => Some(Self::Escape),
-            "close" => Some(Self::Close),
-            "activity" => Some(Self::Activity),
-            _ => None,
-        }
-    }
-}
+impl OverlayMessage { // 实现方法或特征
+    pub fn parse(raw: &str) -> Option<Self> { // 定义公开函数 parse
+        let value: serde_json::Value = serde_json::from_str(raw).ok()?; // 绑定变量 value
+        match value.get("type")?.as_str()? { // 模式匹配分支
+            "select_channel" => Some(Self::SelectChannel(value.get("pid")?.as_str()?.to_string())), // 匹配分支处理
+            "quality" => Some(Self::Quality( // 匹配分支处理
+                value.get("definition")?.as_str()?.to_string(), // 执行语句
+            )), // 执行语句
+            "windowed" => Some(Self::Windowed), // 匹配分支处理
+            "fullscreen" => Some(Self::Fullscreen), // 匹配分支处理
+            "exit" => Some(Self::Exit), // 匹配分支处理
+            "escape" => Some(Self::Escape), // 匹配分支处理
+            "close" => Some(Self::Close), // 匹配分支处理
+            "activity" => Some(Self::Activity), // 匹配分支处理
+            _ => None, // 匹配分支处理
+        } // 结束代码块
+    } // 结束代码块
+} // 结束代码块
 
-#[derive(Serialize)]
-struct MenuChannel {
-    name: String,
-    pid: String,
-    kind: String,
-}
+#[derive(Serialize)] // 派生常用特征实现
+struct MenuChannel { // 定义结构体 MenuChannel
+    name: String, // 字段/参数 name
+    pid: String, // 字段/参数 pid
+    kind: String, // 字段/参数 kind
+} // 结束代码块
 
-pub fn build_html(catalog: &ChannelCatalog, initial_pid: Option<&str>) -> Result<String, String> {
-    let channels = catalog
-        .channels
-        .iter()
-        .filter(|channel| !channel.requires_membership())
-        .map(|channel| MenuChannel {
-            name: channel.name.clone(),
-            pid: channel.pid.clone(),
-            kind: channel.kind.label().to_string(),
-        })
-        .collect::<Vec<_>>();
-    let channels = serde_json::to_string(&channels).map_err(|error| error.to_string())?;
-    let initial_pid =
-        serde_json::to_string(initial_pid.unwrap_or("")).map_err(|error| error.to_string())?;
-    Ok(OVERLAY_TEMPLATE
-        .replace("__CHANNELS__", &channels)
-        .replace("__INITIAL_PID__", &initial_pid)
-        .replace("__DATE_LABEL__", &super::guide::today_label()))
-}
+pub fn build_html(catalog: &ChannelCatalog, initial_pid: Option<&str>) -> Result<String, String> { // 定义公开函数 build_html
+    let channels = catalog // 绑定变量 channels
+        .channels // 调用方法 channels
+        .iter() // 调用方法 iter
+        .filter(|channel| !channel.requires_membership()) // 按条件过滤
+        .map(|channel| MenuChannel { // 映射转换值
+            name: channel.name.clone(), // 字段/参数 name
+            pid: channel.pid.clone(), // 字段/参数 pid
+            kind: channel.kind.label().to_string(), // 字段/参数 kind
+        }) // 结束代码块
+        .collect::<Vec<_>>(); // 收集为集合
+    let channels = serde_json::to_string(&channels).map_err(|error| error.to_string())?; // 绑定变量 channels
+    let initial_pid = // 绑定变量 initial_pid
+        serde_json::to_string(initial_pid.unwrap_or("")).map_err(|error| error.to_string())?; // 字段/参数 serde_json
+    Ok(OVERLAY_TEMPLATE // 返回成功结果
+        .replace("__CHANNELS__", &channels) // 调用方法 replace
+        .replace("__INITIAL_PID__", &initial_pid) // 调用方法 replace
+        .replace("__DATE_LABEL__", &super::guide::today_label())) // 调用方法 replace
+} // 结束代码块
 
-pub fn state_script(state: &OverlayState) -> Result<String, String> {
-    let state = serde_json::to_string(state).map_err(|error| error.to_string())?;
-    Ok(format!(
-        "(function(){{try{{window.yspSetState&&window.yspSetState({state});}}catch(_){{}}}})();"
-    ))
-}
+pub fn state_script(state: &OverlayState) -> Result<String, String> { // 定义公开函数 state_script
+    let state = serde_json::to_string(state).map_err(|error| error.to_string())?; // 绑定变量 state
+    Ok(format!( // 返回成功结果
+        "(function(){{try{{window.yspSetState&&window.yspSetState({state});}}catch(_){{}}}})();" // 执行语句
+    )) // 执行语句
+} // 结束代码块
 
-pub fn guide_script(
-    pid: &str,
-    programs: &[super::guide::EpgProgram],
-    status: &str,
-    message: &str,
-) -> Result<String, String> {
-    let pid = serde_json::to_string(pid).map_err(|error| error.to_string())?;
-    let programs = serde_json::to_string(programs).map_err(|error| error.to_string())?;
-    let status = serde_json::to_string(status).map_err(|error| error.to_string())?;
-    let message = serde_json::to_string(message).map_err(|error| error.to_string())?;
-    Ok(format!(
-        "window.yspSetGuide&&window.yspSetGuide({pid},{programs},{status},{message});"
-    ))
-}
+pub fn guide_script( // 定义公开函数 guide_script
+    pid: &str, // 字段/参数 pid
+    programs: &[super::guide::EpgProgram], // 字段/参数 programs
+    status: &str, // 字段/参数 status
+    message: &str, // 字段/参数 message
+) -> Result<String, String> { // 执行语句
+    let pid = serde_json::to_string(pid).map_err(|error| error.to_string())?; // 绑定变量 pid
+    let programs = serde_json::to_string(programs).map_err(|error| error.to_string())?; // 绑定变量 programs
+    let status = serde_json::to_string(status).map_err(|error| error.to_string())?; // 绑定变量 status
+    let message = serde_json::to_string(message).map_err(|error| error.to_string())?; // 绑定变量 message
+    Ok(format!( // 返回成功结果
+        "window.yspSetGuide&&window.yspSetGuide({pid},{programs},{status},{message});" // 执行语句
+    )) // 执行语句
+} // 结束代码块
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(test)] // 仅测试环境编译
+mod tests { // 声明子模块 tests
+    use super::*; // 引入模块 super::*
 
-    #[test]
-    fn parses_overlay_messages() {
-        assert!(matches!(
-            OverlayMessage::parse(r#"{"type":"select_channel","pid":"600001859"}"#),
-            Some(OverlayMessage::SelectChannel(pid)) if pid == "600001859"
-        ));
-        assert!(matches!(
-            OverlayMessage::parse(r#"{"type":"quality","definition":"fhd"}"#),
-            Some(OverlayMessage::Quality(definition)) if definition == "fhd"
-        ));
-        assert!(matches!(
-            OverlayMessage::parse(r#"{"type":"escape"}"#),
-            Some(OverlayMessage::Escape)
-        ));
-        assert!(OverlayMessage::parse(r#"{"type":"unknown"}"#).is_none());
-    }
+    #[test] // 单元测试用例标记
+    fn parses_overlay_messages() { // 定义函数 parses_overlay_messages
+        assert!(matches!( // 断言校验结果
+            OverlayMessage::parse(r#"{"type":"select_channel","pid":"600001859"}"#), // 执行语句
+            Some(OverlayMessage::SelectChannel(pid)) if pid == "600001859" // 构造有值选项
+        )); // 执行语句
+        assert!(matches!( // 断言校验结果
+            OverlayMessage::parse(r#"{"type":"quality","definition":"fhd"}"#), // 执行语句
+            Some(OverlayMessage::Quality(definition)) if definition == "fhd" // 构造有值选项
+        )); // 执行语句
+        assert!(matches!( // 断言校验结果
+            OverlayMessage::parse(r#"{"type":"escape"}"#), // 执行语句
+            Some(OverlayMessage::Escape) // 构造有值选项
+        )); // 执行语句
+        assert!(OverlayMessage::parse(r#"{"type":"unknown"}"#).is_none()); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn html_contains_free_catalog_and_state_hook() {
-        let catalog = ChannelCatalog::bundled().unwrap();
-        let html = build_html(&catalog, Some("600152137")).unwrap();
-        assert!(html.contains("CCTV1"));
-        assert!(html.contains("天津卫视"));
-        assert!(html.contains("600152137"));
-        assert!(html.contains("window.yspSetState"));
-        assert!(html.contains("data-definition"));
-        assert!(html.contains("节目单"));
-        assert!(html.contains("月"));
-        assert!(!html.contains("CCTV风云剧场频道"));
-    }
+    #[test] // 单元测试用例标记
+    fn html_contains_free_catalog_and_state_hook() { // 定义函数 html_contains_free_catalog_and_state_hook
+        let catalog = ChannelCatalog::bundled().unwrap(); // 绑定变量 catalog
+        let html = build_html(&catalog, Some("600152137")).unwrap(); // 绑定变量 html
+        assert!(html.contains("CCTV1")); // 断言校验结果
+        assert!(html.contains("天津卫视")); // 断言校验结果
+        assert!(html.contains("600152137")); // 断言校验结果
+        assert!(html.contains("window.yspSetState")); // 断言校验结果
+        assert!(html.contains("data-definition")); // 断言校验结果
+        assert!(html.contains("节目单")); // 断言校验结果
+        assert!(html.contains("月")); // 断言校验结果
+        assert!(!html.contains("CCTV风云剧场频道")); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn state_script_uses_camel_case_fields() {
-        let state = OverlayState {
-            current_quality: Some("fhd".into()),
-            player_pid: Some(42),
-            ..OverlayState::default()
-        };
-        let script = state_script(&state).unwrap();
-        assert!(script.contains("\"currentQuality\":\"fhd\""));
-        assert!(script.contains("\"playerPid\":42"));
-        assert!(!script.contains("current_quality"));
-        let start = script.rfind("yspSetState(").unwrap() + "yspSetState(".len();
-        let end = script[start..].find(");").unwrap() + start;
-        let roundtrip: OverlayState = serde_json::from_str(&script[start..end]).unwrap();
-        assert_eq!(roundtrip, state);
-    }
+    #[test] // 单元测试用例标记
+    fn state_script_uses_camel_case_fields() { // 定义函数 state_script_uses_camel_case_fields
+        let state = OverlayState { // 绑定变量 state
+            current_quality: Some("fhd".into()), // 字段/参数 current_quality
+            player_pid: Some(42), // 字段/参数 player_pid
+            ..OverlayState::default() // 链式调用
+        }; // 结束代码块
+        let script = state_script(&state).unwrap(); // 绑定变量 script
+        assert!(script.contains("\"currentQuality\":\"fhd\"")); // 断言校验结果
+        assert!(script.contains("\"playerPid\":42")); // 断言校验结果
+        assert!(!script.contains("current_quality")); // 断言校验结果
+        let start = script.rfind("yspSetState(").unwrap() + "yspSetState(".len(); // 绑定变量 start
+        let end = script[start..].find(");").unwrap() + start; // 绑定变量 end
+        let roundtrip: OverlayState = serde_json::from_str(&script[start..end]).unwrap(); // 绑定变量 roundtrip
+        assert_eq!(roundtrip, state); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn guide_script_quotes_user_text() {
-        let programs = vec![super::super::guide::EpgProgram {
-            title: "新闻\"联播".into(),
-            start_time: 1,
-            end_time: 2,
-            start_label: "19:00".into(),
-            end_label: "19:30".into(),
-        }];
-        let script = guide_script("600001859", &programs, "ready", "ok").unwrap();
-        assert!(script.contains(r#"新闻\"联播"#));
-        assert!(script.contains("yspSetGuide"));
-    }
-}
+    #[test] // 单元测试用例标记
+    fn guide_script_quotes_user_text() { // 定义函数 guide_script_quotes_user_text
+        let programs = vec![super::super::guide::EpgProgram { // 绑定变量 programs
+            title: "新闻\"联播".into(), // 字段/参数 title
+            start_time: 1, // 字段/参数 start_time
+            end_time: 2, // 字段/参数 end_time
+            start_label: "19:00".into(), // 字段/参数 start_label
+            end_label: "19:30".into(), // 字段/参数 end_label
+        }]; // 执行语句
+        let script = guide_script("600001859", &programs, "ready", "ok").unwrap(); // 绑定变量 script
+        assert!(script.contains(r#"新闻\"联播"#)); // 断言校验结果
+        assert!(script.contains("yspSetGuide")); // 断言校验结果
+    } // 结束代码块
+} // 结束代码块

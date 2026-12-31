@@ -2,11 +2,11 @@
 //!
 //! 零 UI / OS / 推理 / WebView 依赖，作为整个 Workspace Layer 0 的共享底座。
 
-pub mod android_bridge;
-pub mod config;
-pub mod contracts;
-pub mod diag;
-pub mod domain;
-pub mod paths;
-pub mod tab;
-pub mod util;
+pub mod android_bridge; // 声明子模块 android_bridge
+pub mod config; // 声明子模块 config
+pub mod contracts; // 声明子模块 contracts
+pub mod diag; // 声明子模块 diag
+pub mod domain; // 声明子模块 domain
+pub mod paths; // 声明子模块 paths
+pub mod tab; // 声明子模块 tab
+pub mod util; // 声明子模块 util

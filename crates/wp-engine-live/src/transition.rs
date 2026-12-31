@@ -1,5 +1,5 @@
-//! Full-screen placeholder shown while a different channel is being prepared.
-//! It covers the previous player / official page so raw frames are never shown.
+//! Full-screen placeholder shown while a different channel is being prepared.（中文说明：通道、屏幕）
+//! It covers the previous player / official page so raw frames are never shown.（中文说明：帧）
 
 const TRANSITION_TEMPLATE: &str = r#"<!doctype html>
 <html lang="zh-CN">
@@ -156,34 +156,34 @@ document.addEventListener("keydown", function (event) {
 </script>
 </body>
 </html>
-"#;
+"#; // 执行语句
 
-pub fn build_html() -> &'static str {
-    TRANSITION_TEMPLATE
-}
+pub fn build_html() -> &'static str { // 定义公开函数 build_html
+    TRANSITION_TEMPLATE // 执行语句
+} // 结束代码块
 
-pub fn channel_script(channel_name: &str) -> String {
-    let quoted =
-        serde_json::to_string(channel_name).unwrap_or_else(|_| "\"正在连接直播源\"".to_string());
-    format!("window.yspSetTransition&&window.yspSetTransition({quoted});")
-}
+pub fn channel_script(channel_name: &str) -> String { // 定义公开函数 channel_script
+    let quoted = // 绑定变量 quoted
+        serde_json::to_string(channel_name).unwrap_or_else(|_| "\"正在连接直播源\"".to_string()); // 字段/参数 serde_json
+    format!("window.yspSetTransition&&window.yspSetTransition({quoted});") // 格式化字符串
+} // 结束代码块
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(test)] // 仅测试环境编译
+mod tests { // 声明子模块 tests
+    use super::*; // 引入模块 super::*
 
-    #[test]
-    fn transition_page_has_loading_content() {
-        let html = build_html();
-        assert!(html.contains("正在切换频道"));
-        assert!(html.contains("正在准备画面与声音"));
-        assert!(html.contains("yspSetTransition"));
-        assert!(html.contains("host_escape"));
-    }
+    #[test] // 单元测试用例标记
+    fn transition_page_has_loading_content() { // 定义函数 transition_page_has_loading_content
+        let html = build_html(); // 绑定变量 html
+        assert!(html.contains("正在切换频道")); // 断言校验结果
+        assert!(html.contains("正在准备画面与声音")); // 断言校验结果
+        assert!(html.contains("yspSetTransition")); // 断言校验结果
+        assert!(html.contains("host_escape")); // 断言校验结果
+    } // 结束代码块
 
-    #[test]
-    fn transition_script_escapes_channel_name() {
-        let script = channel_script("CCTV \"1\"");
-        assert!(script.contains(r#"CCTV \"1\""#));
-    }
-}
+    #[test] // 单元测试用例标记
+    fn transition_script_escapes_channel_name() { // 定义函数 transition_script_escapes_channel_name
+        let script = channel_script("CCTV \"1\""); // 绑定变量 script
+        assert!(script.contains(r#"CCTV \"1\""#)); // 断言校验结果
+    } // 结束代码块
+} // 结束代码块

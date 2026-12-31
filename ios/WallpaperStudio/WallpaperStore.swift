@@ -1,73 +1,73 @@
-import Combine
-import Foundation
+import Combine // 引入依赖 Combine
+import Foundation // 引入依赖 Foundation
 
-@MainActor
-final class WallpaperStore: ObservableObject {
-    @Published private(set) var daily: [DailyWallpaper] = []
-    @Published private(set) var gallery: [GalleryItem] = []
-    @Published var query = ""
-    @Published private(set) var isLoading = false
-    @Published private(set) var isLoadingMore = false
-    @Published private(set) var hasMore = false
-    @Published var errorMessage: String?
+@MainActor // 注解/属性标记
+final class WallpaperStore: ObservableObject { // 定义类 WallpaperStore
+    @Published private(set) var daily: [DailyWallpaper] = [] // 注解/属性标记
+    @Published private(set) var gallery: [GalleryItem] = [] // 注解/属性标记
+    @Published var query = "" // 注解/属性标记
+    @Published private(set) var isLoading = false // 注解/属性标记
+    @Published private(set) var isLoadingMore = false // 注解/属性标记
+    @Published private(set) var hasMore = false // 注解/属性标记
+    @Published var errorMessage: String? // 注解/属性标记
 
-    private let dailyService = BingDailyService()
-    private let galleryService = BingGalleryService()
-    private var dailyLoaded = false
-    private var nextPage = 1
+    private let dailyService = BingDailyService() // 声明常量 dailyService
+    private let galleryService = BingGalleryService() // 声明常量 galleryService
+    private var dailyLoaded = false // 声明变量 dailyLoaded
+    private var nextPage = 1 // 声明变量 nextPage
 
-    func loadDailyIfNeeded() async {
-        guard !dailyLoaded else { return }
-        await refreshDaily()
-    }
+    func loadDailyIfNeeded() async { // 定义函数 loadDailyIfNeeded
+        guard !dailyLoaded else { return } // 前置条件守卫
+        await refreshDaily() // 执行语句
+    } // 结束代码块
 
-    func refreshDaily() async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            daily = try await dailyService.fetch(count: 8)
-            dailyLoaded = true
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
+    func refreshDaily() async { // 定义函数 refreshDaily
+        isLoading = true // 赋值 isLoading
+        defer { isLoading = false } // 延迟清理逻辑
+        do { // 执行循环体
+            daily = try await dailyService.fetch(count: 8) // 赋值 daily
+            dailyLoaded = true // 赋值 dailyLoaded
+        } catch { // 捕获并处理异常
+            errorMessage = error.localizedDescription // 赋值 errorMessage
+        } // 结束代码块
+    } // 结束代码块
 
-    func loadGalleryIfNeeded() async {
-        guard gallery.isEmpty else { return }
-        await search()
-    }
+    func loadGalleryIfNeeded() async { // 定义函数 loadGalleryIfNeeded
+        guard gallery.isEmpty else { return } // 前置条件守卫
+        await search() // 执行语句
+    } // 结束代码块
 
-    func search() async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            let page = try await galleryService.list(
-                page: 1,
-                query: query.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            gallery = page.items
-            nextPage = page.page + 1
-            hasMore = page.hasMore
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
+    func search() async { // 定义函数 search
+        isLoading = true // 赋值 isLoading
+        defer { isLoading = false } // 延迟清理逻辑
+        do { // 执行循环体
+            let page = try await galleryService.list( // 声明常量 page
+                page: 1, // 执行语句
+                query: query.trimmingCharacters(in: .whitespacesAndNewlines) // 执行语句
+            ) // 结束代码块
+            gallery = page.items // 赋值 gallery
+            nextPage = page.page + 1 // 赋值 nextPage
+            hasMore = page.hasMore // 赋值 hasMore
+        } catch { // 捕获并处理异常
+            errorMessage = error.localizedDescription // 赋值 errorMessage
+        } // 结束代码块
+    } // 结束代码块
 
-    func loadMore() async {
-        guard hasMore, !isLoading, !isLoadingMore else { return }
-        isLoadingMore = true
-        defer { isLoadingMore = false }
-        do {
-            let page = try await galleryService.list(
-                page: nextPage,
-                query: query.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            let known = Set(gallery.map(\.id))
-            gallery.append(contentsOf: page.items.filter { !known.contains($0.id) })
-            nextPage = page.page + 1
-            hasMore = page.hasMore
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-}
+    func loadMore() async { // 定义函数 loadMore
+        guard hasMore, !isLoading, !isLoadingMore else { return } // 前置条件守卫
+        isLoadingMore = true // 赋值 isLoadingMore
+        defer { isLoadingMore = false } // 延迟清理逻辑
+        do { // 执行循环体
+            let page = try await galleryService.list( // 声明常量 page
+                page: nextPage, // 执行语句
+                query: query.trimmingCharacters(in: .whitespacesAndNewlines) // 执行语句
+            ) // 结束代码块
+            let known = Set(gallery.map(\.id)) // 声明常量 known
+            gallery.append(contentsOf: page.items.filter { !known.contains($0.id) }) // 执行语句
+            nextPage = page.page + 1 // 赋值 nextPage
+            hasMore = page.hasMore // 赋值 hasMore
+        } catch { // 捕获并处理异常
+            errorMessage = error.localizedDescription // 赋值 errorMessage
+        } // 结束代码块
+    } // 结束代码块
+} // 结束代码块
