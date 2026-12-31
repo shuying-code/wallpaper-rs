@@ -27,9 +27,9 @@ pub fn android_main(app: AndroidApp) {
     })); // 语句
     if let Err(e) = eframe::run_native(
         // 条件分支
-        "wallpaper-rs",                                 // 语句
-        native,                                         // 语句
-        Box::new(|cc| Ok(Box::new(app::App::new(cc)))), // 字段 Box
+        "wallpaper-rs",                                         // 语句
+        native,                                                 // 语句
+        Box::new(|cc| Ok(Box::new(application::App::new(cc)))), // 字段 Box
     ) {
         // 语句
         log::error!("eframe run_native failed: {e}"); // 语句
