@@ -1,5 +1,6 @@
 //! 硬件域：控制面板 / 设备 / 灯效 & Aura Sync / Fan Xpert / 键盘 / 鼠标。
 
+pub mod adu_guard;
 pub mod dashboard;
 pub mod devices;
 pub mod fan;
@@ -59,6 +60,10 @@ pub fn mobile_notice(ui: &mut egui::Ui, tab: crate::app::Tab) {
         crate::app::Tab::Dashboard => (
             "控制面板仅在桌面端提供",
             "温度 / 转速来自主板驱动与 ASUS 服务，手机端读不到这些传感器。",
+        ),
+        crate::app::Tab::AduGuard => (
+            "ADU 句柄守护仅在桌面端提供",
+            "ADU.exe 是 Windows 华硕驱动中心进程，手机端不存在该进程。",
         ),
         _ => (
             "设备清单仅在桌面端提供",

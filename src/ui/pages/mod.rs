@@ -85,6 +85,12 @@ pub enum PageAction {
     SetFaceModel(FaceModelKind),
     /// 通过 UAC 以管理员权限重启应用，用于受限硬件通道。
     RestartElevated,
+    /// 立即检测一次 `ADU.exe` 句柄状态。
+    AduGuardCheckNow,
+    /// 立即强制结束指定 PID（或全部）的 `ADU.exe`。
+    AduGuardKillNow(Option<u32>),
+    /// 清空已强制结束的 `ADU.exe` 历史记录。
+    AduGuardClearHistory,
 }
 
 /// 感知页需要的全部只读数据。
@@ -191,6 +197,7 @@ pub struct HardwareView {
     pub keyboard: KeyboardSnapshot,
     pub mouse: MouseSnapshot,
     pub system: crate::service::hardware::SystemSnapshot,
+    pub adu_guard: crate::service::hardware::adu_guard::AduGuardSnapshot,
     /// 当前进程是否已获得管理员权限（非 Windows 恒为 true）。
     pub elevated: bool,
 }
