@@ -39,7 +39,7 @@ fn app_snapshot() -> Option<AndroidApp> {
 ///
 /// Android 进程没有桌面意义上的 `HOME` / `XDG_CONFIG_HOME`，若沿用桌面的
 /// 目录约定，配置、缩略图缓存与原图下载会写到不可写路径并全部失败。这里用
-/// Activity 提供的真实私有目录，保证 [`crate::infrastructure::config::config_dir`] 可写。
+/// Activity 提供的真实私有目录，保证 [`wp_domain::config::config_dir`] 可写。
 pub fn internal_data_dir() -> Option<std::path::PathBuf> {
     app_snapshot().and_then(|app| app.internal_data_path())
 }

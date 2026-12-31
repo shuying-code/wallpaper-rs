@@ -23,7 +23,7 @@ platform="$sdk/platforms/android-34/android.jar"
 work="$repo_root/target/release/apk/service-work"
 
 if [[ ! -f "$input_apk" ]]; then
-    echo "找不到输入 APK：$input_apk（先运行 cargo apk build --release --lib）" >&2
+    echo "找不到输入 APK：$input_apk（先运行 cargo apk build --release --lib -p wallpaper-android）" >&2
     exit 1
 fi
 : "${CARGO_APK_RELEASE_KEYSTORE:?需要 CARGO_APK_RELEASE_KEYSTORE 指定签名密钥}"

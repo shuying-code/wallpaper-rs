@@ -6,7 +6,7 @@
 $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 if (-not (Test-Path $InputApk)) {
-    throw "找不到输入 APK：$InputApk（先运行 `cargo apk build --release --lib` 构建）"
+    throw "找不到输入 APK：$InputApk（先运行 `cargo apk build --release --lib -p wallpaper-android` 构建）"
 }
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "C:\Android\sdk" }
 $buildTools = Join-Path $sdk "build-tools\34.0.0"
