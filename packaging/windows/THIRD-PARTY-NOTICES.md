@@ -30,8 +30,8 @@ wallpaper-rs 可从上游官方发行版**按需下载**便携版 mpv（`.7z`）
 - 使用位置：
   - `assets/live/channels.json`：64 路频道种子；
   - `assets/live/auth_bridge.js`：官方页面鉴权桥脚本；
-  - `src/live/{bridge,error,model}.rs`：桥协议、错误类型与频道模型；
-  - `src/live/{host,session}.rs`：针对 wallpaper-rs 进程模型的 Windows 宿主与回退实现。
+  - `src/service/live/{bridge,error,model}.rs`：桥协议、错误类型与频道模型；
+  - `src/service/live/{host,session}.rs`：针对 wallpaper-rs 进程模型的 Windows 宿主与回退实现。
 - 许可：MIT。
 - 版权：Copyright (c) 2026 ysp-live contributors。
 

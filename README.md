@@ -210,21 +210,21 @@ cargo run --release -- --shots ./shots
 ```
 wallpaper-rs/
 ├─ src/
-│  ├─ main.rs        # 入口、--selftest、窗口参数
-│  ├─ app.rs         # GUI 外壳：五个一级菜单 / 二级页路由 / 媒体与硬件后台线程
-│  ├─ pages/         # 页面层：壁纸之外的音乐 / 视频 / 硬件 / 感知页（只画 UI，不碰硬件）
-│  ├─ armoury/       # 华硕硬件域：Aura 灯效（官方 COM）、Fan Xpert（只读 XML）、设备清单
-│  ├─ sense/         # 本地人脸识别、摄像头采集、多脸巡检、模型下载、离开虚化与统计
-│  ├─ media.rs       # 音乐 / 视频媒体库扫描与 mpv JSON IPC 播放控制
-│  ├─ live/          # 电视直播：频道目录、WebView2 鉴权宿主、mpv / 官方播放器回退
-│  ├─ ui_kit.rs      # 跨页共享控件（卡片、分段选择、滑块、空状态等）
-│  ├─ theme.rs       # 配色、样式、系统 CJK 字体加载
-│  ├─ config.rs      # 配置结构、跨平台配置目录
-│  ├─ wallpaper.rs   # 各平台设置壁纸实现
-│  ├─ autostart.rs   # 开机自启（Windows 注册表 / LaunchAgent / autostart）
-│  ├─ thumbs.rs      # 缩略图工作线程
-│  ├─ report.rs      # 问题看门狗：卡死 / 崩溃 / 异常自动上报到 GitHub Issues
-│  └─ 其他模块：websrc / bing / netbian / moewalls / motionbgs（网上壁纸库）、livewall（动态壁纸）、albums / diskscan / hotkey / tray / elevate / permissions / platform / shot / online / android / instances / winhide
+│  ├─ main.rs        # 桌面端入口、--selftest、命令行诊断参数
+│  ├─ lib.rs         # 库根模块（按 Java 分层包规范组织）
+│  ├─ app/           # 应用层：主窗口外壳（application）、单实例协调（instances）、Android 入口（android）
+│  ├─ config/        # 配置层：持久化配置与目录（settings）、公共 GitHub 镜像源（mirrors）
+│  ├─ service/       # 业务服务层（按领域分包）
+│  │  ├─ wallpaper/  # 壁纸域：设置引擎（engine）、动态壁纸（livewall）、相册（albums）、扫描（diskscan）、缩略图（thumbs）
+│  │  ├─ media/      # 媒体域：媒体库扫描与 mpv 控制（player）、在线音乐库聚合（musiclib）
+│  │  ├─ live/       # 直播域：频道目录、WebView2 鉴权宿主、mpv / 官方播放器回退
+│  │  ├─ sense/      # 感知域：人脸识别、摄像头采集、多脸巡检、模型下载、离开虚化与统计
+│  │  ├─ hardware/   # 硬件域：Aura 灯效（官方 COM）、Fan Xpert（只读 XML）、键鼠与设备清单
+│  │  └─ report.rs   # 问题看门狗：卡死 / 崩溃 / 异常自动上报到 GitHub Issues
+│  ├─ provider/      # 外部数据源层：websrc / bing / netbian / moewalls / motionbgs / online
+│  ├─ platform/      # 平台基础设施层：capability / autostart / elevate / hotkey / permissions / power / tray / window_material / winhide / android_jni
+│  ├─ ui/            # 视图界面层：主题（theme）、共享控件库（kit）、适配截图（shot）、页面层（pages/）
+│  └─ util/          # 公共工具层：安全打开外链（url_open）
 ├─ tests/            # 集成测试
 ├─ packaging/        # Windows / macOS / Linux 打包脚本与资源
 ├─ docs/             # 用户操作手册、使用反馈与文档索引
