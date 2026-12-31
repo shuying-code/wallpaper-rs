@@ -8,6 +8,7 @@
 //!
 //! 站点顺序即 `Item::src`（见 `SRC_*` 常量），UI 依赖该顺序。
 
+pub use crate::config::{ResolutionTag, WebResFilter};
 use crate::service::wallpaper::thumbs::{self, Thumb};
 use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
@@ -108,12 +109,18 @@ pub struct Item {
     pub page: String,
     /// 所属站点下标。
     pub src: usize,
-    /// 已知的原图（封面）直链；未知时由 `full()` 现取。
+    /// 已知的原图（封面 / 4K）直链；未知时由 `full()` 现取。
     pub full_url: Option<String>,
-    /// 已知的动态壁纸直链（mp4）。
+    /// 已知的 1080P 静态原图直链。
+    pub full_url_1080: Option<String>,
+    /// 已知的动态壁纸直链（mp4 / 1080P）。
     pub video_url: Option<String>,
+    /// 已知的 4K 动态壁纸直链（mp4）。
+    pub video_url_4k: Option<String>,
     /// 该条目是否为动态壁纸（列表阶段即可判定）。
     pub is_video: bool,
+    /// 该条目的清晰度标记（1080P / 2K / 4K / 双版本 / 未知）。
+    pub resolution: ResolutionTag,
 }
 
 impl Item {
@@ -164,10 +171,20 @@ pub struct Full {
     pub url: String,
     /// 本地缓存文件路径。
     pub path: PathBuf,
-    /// 动态壁纸（mp4）直链。
+    /// 动态壁纸（mp4）直链（按当前清晰度偏好选定）。
     pub video: Option<String>,
     /// 动态壁纸保存时的文件名。
     pub video_name: Option<String>,
+    /// 清晰度标记。
+    pub resolution: ResolutionTag,
+    /// 4K 静态原图直链（若提供）。
+    pub url_4k: Option<String>,
+    /// 1080P 静态原图直链（若提供）。
+    pub url_1080: Option<String>,
+    /// 4K 动态壁纸 MP4 直链（若提供）。
+    pub video_4k: Option<String>,
+    /// 1080P 动态壁纸 MP4 直链（若提供）。
+    pub video_1080: Option<String>,
 }
 
 /// 统一 UA。
@@ -459,21 +476,22 @@ pub fn max_number_after(s: &str, marker: &str) -> u32 {
     maxn
 }
 
-/// 浏览/搜索统一入口：`src` 是站点下标，`cat` 是分类下标。
+/// 浏览/搜索统一入口：`src` 是站点下标，`cat` 是分类下标，`res` 是清晰度筛选。
 pub fn fetch(
     src: usize,
     cat: usize,
     page: u32,
     keyword: &str,
     search_id: Option<u32>,
+    res: WebResFilter,
 ) -> Result<Page, String> {
     let s = &SOURCES[src.min(SOURCES.len() - 1)];
     let cat = cat.min(s.cats.len().saturating_sub(1));
     match s.key {
         "bing" => crate::provider::bing::list(page, keyword),
         "netbian" => crate::provider::netbian::list(&s.cats[cat].path, page, keyword, search_id),
-        "moewalls" => crate::provider::moewalls::list(&s.cats[cat].path, page, keyword),
-        "motionbgs" => crate::provider::motionbgs::list(&s.cats[cat].path, page, keyword),
+        "moewalls" => crate::provider::moewalls::list(&s.cats[cat].path, page, keyword, res),
+        "motionbgs" => crate::provider::motionbgs::list(&s.cats[cat].path, page, keyword, res),
         _ => Err("未知站点".to_string()),
     }
 }
@@ -484,12 +502,24 @@ pub fn fetch(
 /// 例如选「动漫」时，只向提供该分类的站点请求；选「全部」时每个站点
 /// 都取自己的默认（最新）列表。
 pub fn merged_categories(dynamic: bool) -> Vec<&'static str> {
+    merged_categories_for(dynamic, WebResFilter::All)
+}
+
+/// 按大类与清晰度筛选返回的分类列表。
+///
+/// 选中 `1080P` 时隐藏明确只含 4K/5K 的分类（保留「全部」在首位），减少空结果。
+pub fn merged_categories_for(dynamic: bool, res: WebResFilter) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for s in SOURCES {
         if s.video != dynamic {
             continue;
         }
         for c in s.cats {
+            if res == WebResFilter::P1080
+                && (c.name == "4K" || c.name.starts_with("4K") || c.name.starts_with("5K"))
+            {
+                continue;
+            }
             if !out.iter().any(|n| *n == c.name) {
                 out.push(c.name);
             }
@@ -498,15 +528,18 @@ pub fn merged_categories(dynamic: bool) -> Vec<&'static str> {
     if let Some(pos) = out.iter().position(|n| *n == "全部") {
         let all = out.remove(pos);
         out.insert(0, all);
+    } else if !out.iter().any(|n| *n == "全部") {
+        out.insert(0, "全部");
     }
     out
 }
 
 /// 汇总查询：并行请求所有站点同一页，按站点轮询交错合并。
 ///
-/// - `category` 为 [`merged_categories`] 中的分类名；「全部」表示每站默认列表。
+/// - `category` 为 [`merged_categories_for`] 中的分类名；「全部」表示每站默认列表。
 /// - `keyword` 非空时忽略分类，向所有站点搜索同一个关键词。
 /// - `dynamic` 为 `true` 时只查动态壁纸站点，`false` 时只查静态壁纸站点。
+/// - `res` 为清晰度筛选（全部 / 4K / 1080P）。
 /// - 单个站点失败不会影响其它站点；只有全部失败才返回 `Err`。
 pub fn fetch_all(
     page: u32,
@@ -514,6 +547,7 @@ pub fn fetch_all(
     category: &str,
     search_ids: &[Option<u32>],
     dynamic: bool,
+    res: WebResFilter,
 ) -> Result<MergedPage, String> {
     let page = page.max(1);
     let kw = keyword.trim().to_string();
@@ -546,7 +580,7 @@ pub fn fetch_all(
         let tx = tx.clone();
         let kw = kw.clone();
         thread::spawn(move || {
-            let r = fetch(i, cat, page, &kw, sid);
+            let r = fetch(i, cat, page, &kw, sid, res);
             let _ = tx.send((i, r));
         });
     }
@@ -613,6 +647,9 @@ pub fn fetch_all(
     if dynamic {
         items.retain(|it| it.is_video);
     }
+    if res != WebResFilter::All {
+        items.retain(|it| it.resolution.matches(res));
+    }
 
     Ok(MergedPage {
         items,
@@ -630,12 +667,12 @@ pub fn source_index_by_key(key: &str) -> usize {
 }
 
 /// 解析并下载某张壁纸的原图（封面），必要时附带动态壁纸直链。
-pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
+pub fn full(item: &Item, cache: &Path, prefer: WebResFilter) -> Result<Full, String> {
     match SOURCES[item.src.min(SOURCES.len() - 1)].key {
-        "bing" => crate::provider::bing::full(item, cache),
-        "netbian" => crate::provider::netbian::full(item, cache),
-        "moewalls" => crate::provider::moewalls::full(item, cache),
-        "motionbgs" => crate::provider::motionbgs::full(item, cache),
+        "bing" => crate::provider::bing::full(item, cache, prefer),
+        "netbian" => crate::provider::netbian::full(item, cache, prefer),
+        "moewalls" => crate::provider::moewalls::full(item, cache, prefer),
+        "motionbgs" => crate::provider::motionbgs::full(item, cache, prefer),
         _ => Err("未知站点".to_string()),
     }
 }
@@ -778,6 +815,18 @@ mod tests {
     }
 
     #[test]
+    fn merged_categories_for_hides_4k_only_in_1080p() {
+        let s1080 = merged_categories_for(false, WebResFilter::P1080);
+        assert_eq!(s1080.first().copied(), Some("全部"));
+        assert!(!s1080.iter().any(|c| c.starts_with("4K") || c.starts_with("5K")));
+
+        let d1080 = merged_categories_for(true, WebResFilter::P1080);
+        assert_eq!(d1080.first().copied(), Some("全部"));
+        assert!(!d1080.contains(&"4K"));
+        assert!(d1080.contains(&"动漫"));
+    }
+
+    #[test]
     fn item_uid_keeps_sources_apart() {
         let item = |src, id| Item {
             id,
@@ -786,8 +835,11 @@ mod tests {
             page: String::new(),
             src,
             full_url: None,
+            full_url_1080: None,
             video_url: None,
+            video_url_4k: None,
             is_video: false,
+            resolution: ResolutionTag::Unknown,
         };
         assert_ne!(item(SRC_BING, 42).uid(), item(SRC_NETBIAN, 42).uid());
         assert_eq!(item(SRC_BING, 42).uid(), item(SRC_BING, 42).uid());
@@ -799,15 +851,15 @@ mod tests {
     #[ignore]
     fn fetch_all_live_smoke() {
         let ids = vec![None; SOURCES.len()];
-        let search = fetch_all(1, "风景", "全部", &ids, false).expect("静态汇总搜索");
+        let search = fetch_all(1, "风景", "全部", &ids, false, WebResFilter::All).expect("静态汇总搜索");
         assert!(!search.items.is_empty());
         println!("汇总搜索：本页 {} 张，失败站点 {:?}", search.items.len(), search.failed);
         let cats = merged_categories(true);
         let anime = cats.iter().position(|c| *c == "动漫").expect("动漫分类");
-        let p = fetch_all(1, "", cats[anime], &ids, true).expect("动态分类汇总");
+        let p = fetch_all(1, "", cats[anime], &ids, true, WebResFilter::All).expect("动态分类汇总");
         assert!(!p.items.is_empty());
         println!("动漫分类：本页 {} 张，失败站点 {:?}", p.items.len(), p.failed);
-        let all = fetch_all(1, "", "全部", &ids, true).expect("动态全部汇总");
+        let all = fetch_all(1, "", "全部", &ids, true, WebResFilter::All).expect("动态全部汇总");
         assert!(all.items.iter().all(|it| it.is_video), "动态分类混入静态条目");
         println!("动态全部：本页 {} 张，失败站点 {:?}", all.items.len(), all.failed);
     }

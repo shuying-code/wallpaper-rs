@@ -13,7 +13,7 @@
 
 use crate::provider::websrc::{
     absolute_join, download_to, ext_of, get_text, urlencode, Category, Full, Item, Page,
-    SRC_MOTIONBGS,
+    ResolutionTag, WebResFilter, SRC_MOTIONBGS,
 };
 use std::path::Path;
 use std::time::Duration;
@@ -157,6 +157,24 @@ fn list_url(path: &str, page: u32, keyword: &str) -> String {
     }
 }
 
+/// 解析卡片清晰度：4K 条目同时提供 `/dl/4k/{id}/` 和 `/dl/hd/{id}/`。
+fn parse_resolution(seg: &str, thumb: &str) -> ResolutionTag {
+    let thumb_lower = thumb.to_ascii_lowercase();
+    let frm_4k = seg.contains("<span class=frm>")
+        && seg
+            .split("<span class=frm>")
+            .nth(1)
+            .and_then(|r| r.split("</span>").next())
+            .is_some_and(|t| t.to_ascii_uppercase().contains("4K"));
+    if frm_4k || thumb_lower.contains(".3840x2160.") || thumb_lower.contains(".5120x") {
+        ResolutionTag::Both1080And4k
+    } else if thumb_lower.contains(".2560x1440.") {
+        ResolutionTag::Qhd2k
+    } else {
+        ResolutionTag::P1080
+    }
+}
+
 /// 解析卡片列表。
 fn parse_items(html: &str) -> Vec<Item> {
     let mut out = Vec::new();
@@ -192,6 +210,12 @@ fn parse_items(html: &str) -> Vec<Item> {
                     let lower = title.to_lowercase();
                     let is_video =
                         lower.contains("live wallpaper") || lower.contains("animated wallpaper");
+                    let resolution = parse_resolution(seg, &thumb);
+                    let video_url_4k = matches!(
+                        resolution,
+                        ResolutionTag::Uhd4k | ResolutionTag::Both1080And4k
+                    )
+                    .then(|| format!("{BASE}/dl/4k/{id}/"));
                     out.push(Item {
                         id: if id == 0 {
                             crate::provider::websrc::fnv(&href)
@@ -202,9 +226,12 @@ fn parse_items(html: &str) -> Vec<Item> {
                         thumb: absolute(&thumb),
                         page: absolute(&href),
                         src: SRC_MOTIONBGS,
+                        full_url_1080: full_url.clone(),
                         full_url,
                         video_url: Some(format!("{BASE}/dl/hd/{id}/")),
+                        video_url_4k,
                         is_video,
+                        resolution,
                     });
                 }
             }
@@ -214,9 +241,23 @@ fn parse_items(html: &str) -> Vec<Item> {
     out
 }
 
+/// 根据清晰度筛选选择 MotionBGs 真实服务端列表（仅「全部」分类且非搜索时生效）。
+fn effective_path<'a>(path: &'a str, keyword: &str, res: WebResFilter) -> &'a str {
+    if keyword.trim().is_empty() && path.is_empty() {
+        match res {
+            WebResFilter::Uhd4k => "/4k/",
+            WebResFilter::P1080 => "/hd/",
+            WebResFilter::All => "",
+        }
+    } else {
+        path
+    }
+}
+
 /// 浏览/搜索第 `page` 页。
-pub fn list(path: &str, page: u32, keyword: &str) -> Result<Page, String> {
+pub fn list(path: &str, page: u32, keyword: &str, res: WebResFilter) -> Result<Page, String> {
     let page = page.max(1);
+    let path = effective_path(path, keyword, res);
     let html = get_text(&list_url(path, page, keyword), REFERER)?;
     let has_more = has_next_page(&html);
     Ok(Page {
@@ -229,8 +270,8 @@ pub fn list(path: &str, page: u32, keyword: &str) -> Result<Page, String> {
     })
 }
 
-/// 取 1920x1080 封面并下载，同时带回 HD MP4 直链。
-pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
+/// 取 1920x1080 封面并下载，同时按 `prefer` 选择 4K 或 1080P MP4 直链。
+pub fn full(item: &Item, cache: &Path, prefer: WebResFilter) -> Result<Full, String> {
     let url = item
         .full_url
         .clone()
@@ -244,14 +285,38 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
     if need {
         download_to(&url, &dest, REFERER)?;
     }
+    let video_4k = item.video_url_4k.clone();
+    let video_1080 = item.video_url.clone();
+    let (video, video_name) = if prefer == WebResFilter::P1080 {
+        if let Some(u) = video_1080.clone() {
+            (Some(u), Some(format!("{}_1080p.mp4", item.id)))
+        } else {
+            (
+                video_4k.clone(),
+                video_4k.as_ref().map(|_| format!("{}_4k.mp4", item.id)),
+            )
+        }
+    } else if let Some(u) = video_4k.clone() {
+        (Some(u), Some(format!("{}_4k.mp4", item.id)))
+    } else {
+        (
+            video_1080.clone(),
+            video_1080.as_ref().map(|_| format!("{}_1080p.mp4", item.id)),
+        )
+    };
     Ok(Full {
         id: item.id,
         src: item.src,
         title: item.title.clone(),
         url,
         path: dest,
-        video_name: item.video_url.as_ref().map(|_| format!("{}.mp4", item.id)),
-        video: item.video_url.clone(),
+        video_name,
+        video,
+        resolution: item.resolution,
+        url_4k: None,
+        url_1080: item.full_url_1080.clone(),
+        video_4k,
+        video_1080,
     })
 }
 
@@ -279,8 +344,34 @@ mod tests {
             it.video_url.as_deref(),
             Some("https://motionbgs.com/dl/hd/10270/")
         );
+        assert_eq!(
+            it.video_url_4k.as_deref(),
+            Some("https://motionbgs.com/dl/4k/10270/")
+        );
+        assert_eq!(it.resolution, ResolutionTag::Both1080And4k);
         assert_eq!(it.src, SRC_MOTIONBGS);
         assert!(it.is_video);
+    }
+
+    #[test]
+    fn parses_hd_card_and_resolution_list_urls() {
+        let html = r#"<section class=tmb><a title="Calm Lake live wallpaper" href=/calm-lake> <figure><img src=/i/c/364x205/media/9999/calm-lake.1920x1080.jpg width=364></figure> <span class=ttl>Calm Lake</span> <span class=frm> HD </span> </a></section>"#;
+        let items = parse_items(html);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].resolution, ResolutionTag::P1080);
+        assert!(items[0].video_url_4k.is_none());
+        assert_eq!(
+            items[0].video_url.as_deref(),
+            Some("https://motionbgs.com/dl/hd/9999/")
+        );
+        assert_eq!(
+            list_url(effective_path("", "", WebResFilter::Uhd4k), 1, ""),
+            "https://motionbgs.com/4k/"
+        );
+        assert_eq!(
+            list_url(effective_path("", "", WebResFilter::P1080), 2, ""),
+            "https://motionbgs.com/hd/2/"
+        );
     }
 
     #[test]
@@ -325,23 +416,23 @@ mod tests {
     #[ignore]
     fn motionbgs_live_smoke() {
         // 「全部」首页只有 htmx 懒加载，必须仍能翻到第 2 页。
-        let home = list("", 1, "").expect("home");
+        let home = list("", 1, "", WebResFilter::All).expect("home");
         assert!(!home.items.is_empty());
         assert!(home.has_more, "home page must report a next page");
-        let next = list("", 2, "").expect("home page 2");
+        let next = list("", 2, "", WebResFilter::All).expect("home page 2");
         assert_eq!(next.page, 2);
         assert!(!next.items.is_empty());
 
-        let p = list("/tag:anime/", 1, "").expect("tag page");
+        let p = list("/tag:anime/", 1, "", WebResFilter::All).expect("tag page");
         assert!(!p.items.is_empty());
-        let s = list("", 1, "galaxy").expect("search");
+        let s = list("", 1, "galaxy", WebResFilter::All).expect("search");
         assert!(!s.items.is_empty());
         assert!(s.has_more, "search page must report a next page");
-        let s2 = list("", 2, "galaxy").expect("search page 2");
+        let s2 = list("", 2, "galaxy", WebResFilter::All).expect("search page 2");
         assert!(!s2.items.is_empty());
         let first = p.items[0].clone();
         let dir = std::env::temp_dir().join("wp_mbgs_live");
-        let f = full(&first, &dir).expect("poster");
+        let f = full(&first, &dir, WebResFilter::All).expect("poster");
         let dim = crate::service::wallpaper::thumbs::image_dimensions(&f.path);
         println!(
             "motionbgs ok id={} title={:?} dim={:?} video={:?}",

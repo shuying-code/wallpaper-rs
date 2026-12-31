@@ -12,7 +12,7 @@
 
 use crate::provider::websrc::{
     absolute_join, attr_after, download_to, ext_of, get_text, max_number_after, urlencode,
-    Category, Full, Item, Page, SRC_MOEWALLS,
+    Category, Full, Item, Page, ResolutionTag, WebResFilter, SRC_MOEWALLS,
 };
 use std::path::Path;
 
@@ -111,6 +111,46 @@ fn post_id(chunk: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// 从 `<article class="... resolutions-3840x2160 ...">` 或标题中提取清晰度标记。
+fn parse_resolution(chunk: &str, title: &str) -> ResolutionTag {
+    let mut best = ResolutionTag::Unknown;
+    let mut rest = chunk;
+    while let Some(i) = rest.find("resolutions-") {
+        let after = &rest[i + "resolutions-".len()..];
+        let token: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == 'x' || *c == 'X')
+            .collect();
+        if let Some((ws, hs)) = token.split_once(['x', 'X']) {
+            if let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) {
+                let tag = ResolutionTag::from_dimensions(w, h);
+                if matches!(tag, ResolutionTag::Uhd4k) {
+                    return tag;
+                }
+                if best == ResolutionTag::Unknown
+                    || (matches!(best, ResolutionTag::P1080) && matches!(tag, ResolutionTag::Qhd2k))
+                {
+                    best = tag;
+                }
+            }
+        }
+        rest = after;
+    }
+    if best != ResolutionTag::Unknown {
+        return best;
+    }
+    let lower = title.to_ascii_lowercase();
+    if lower.contains("4k") || lower.contains("3840x2160") {
+        ResolutionTag::Uhd4k
+    } else if lower.contains("2k") || lower.contains("2560x1440") {
+        ResolutionTag::Qhd2k
+    } else if lower.contains("1080p") || lower.contains("1920x1080") {
+        ResolutionTag::P1080
+    } else {
+        ResolutionTag::Unknown
+    }
+}
+
 /// 解析列表里的壁纸卡片。
 fn parse_items(html: &str) -> Vec<Item> {
     let mut out = Vec::new();
@@ -134,6 +174,7 @@ fn parse_items(html: &str) -> Vec<Item> {
             None
         };
         let is_video = title.to_lowercase().contains("live wallpaper");
+        let resolution = parse_resolution(chunk, &title);
         out.push(Item {
             id,
             title,
@@ -141,8 +182,11 @@ fn parse_items(html: &str) -> Vec<Item> {
             page: absolute(&href),
             src: SRC_MOEWALLS,
             full_url,
+            full_url_1080: None,
             video_url: None,
+            video_url_4k: None,
             is_video,
+            resolution,
         });
     }
     out
@@ -157,9 +201,23 @@ fn parse_total_pages(html: &str) -> u32 {
     max_number_after(region, "/page/").max(1)
 }
 
+/// 根据清晰度筛选选择 MoeWalls 真实服务端分辨率入口（仅「全部」分类且非搜索时生效）。
+fn effective_path<'a>(path: &'a str, keyword: &str, res: WebResFilter) -> &'a str {
+    if keyword.trim().is_empty() && path.is_empty() {
+        match res {
+            WebResFilter::Uhd4k => "/resolution/3840x2160/",
+            WebResFilter::P1080 => "/resolution/1920x1080/",
+            WebResFilter::All => "",
+        }
+    } else {
+        path
+    }
+}
+
 /// 浏览/搜索第 `page` 页。
-pub fn list(path: &str, page: u32, keyword: &str) -> Result<Page, String> {
+pub fn list(path: &str, page: u32, keyword: &str, res: WebResFilter) -> Result<Page, String> {
     let page = page.max(1);
+    let path = effective_path(path, keyword, res);
     let html = get_text(&list_url(path, page, keyword), REFERER)?;
     let total = parse_total_pages(&html).max(1);
     let items = parse_items(&html);
@@ -193,7 +251,7 @@ fn slug_of(page: &str) -> String {
 }
 
 /// 取详情页封面并下载，同时带回 MP4 直链。
-pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
+pub fn full(item: &Item, cache: &Path, _prefer: WebResFilter) -> Result<Full, String> {
     let html = get_text(&item.page, REFERER)?;
     let poster = item
         .full_url
@@ -210,6 +268,11 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
     if need {
         download_to(&poster, &dest, REFERER)?;
     }
+    let (video_4k, video_1080) = match item.resolution {
+        ResolutionTag::Uhd4k => (video.clone(), None),
+        ResolutionTag::P1080 => (None, video.clone()),
+        _ => (None, None),
+    };
     Ok(Full {
         id: item.id,
         src: item.src,
@@ -220,6 +283,11 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
             .as_ref()
             .map(|_| format!("{}.mp4", slug_of(&item.page))),
         video,
+        resolution: item.resolution,
+        url_4k: None,
+        url_1080: None,
+        video_4k,
+        video_1080,
     })
 }
 
@@ -249,6 +317,31 @@ mod tests {
         );
         assert_eq!(items[0].src, SRC_MOEWALLS);
         assert!(items[0].is_video);
+        assert_eq!(items[0].resolution, ResolutionTag::Uhd4k);
+    }
+
+    #[test]
+    fn parses_resolution_classes_and_list_urls() {
+        assert_eq!(
+            parse_resolution("post type-post resolutions-1920x1080", "Test Live Wallpaper"),
+            ResolutionTag::P1080
+        );
+        assert_eq!(
+            parse_resolution("post type-post resolutions-2560x1440", "Test Live Wallpaper"),
+            ResolutionTag::Qhd2k
+        );
+        assert_eq!(
+            parse_resolution("post type-post resolutions-3840x2160", "Test Live Wallpaper"),
+            ResolutionTag::Uhd4k
+        );
+        assert_eq!(
+            list_url(effective_path("", "", WebResFilter::Uhd4k), 1, ""),
+            "https://moewalls.com/resolution/3840x2160/"
+        );
+        assert_eq!(
+            list_url(effective_path("", "", WebResFilter::P1080), 2, ""),
+            "https://moewalls.com/resolution/1920x1080/page/2/"
+        );
     }
 
     #[test]
@@ -274,12 +367,12 @@ mod tests {
     #[test]
     #[ignore]
     fn moewalls_live_smoke() {
-        let p = list("/category/anime/", 1, "").expect("category");
+        let p = list("/category/anime/", 1, "", WebResFilter::All).expect("category");
         assert!(!p.items.is_empty());
         assert!(p.total_pages > 1);
         let first = p.items[0].clone();
         let dir = std::env::temp_dir().join("wp_moewalls_live");
-        let f = full(&first, &dir).expect("detail");
+        let f = full(&first, &dir, WebResFilter::All).expect("detail");
         println!(
             "moewalls ok id={} title={:?} poster={} video={:?}",
             f.id, f.title, f.url, f.video

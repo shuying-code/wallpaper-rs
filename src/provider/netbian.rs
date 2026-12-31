@@ -11,7 +11,7 @@
 
 use crate::provider::websrc::{
     absolute_join, attr_after, download_to, ext_of, urlencode, Category, Full, Item, Page,
-    SRC_NETBIAN,
+    ResolutionTag, WebResFilter, SRC_NETBIAN,
 };
 use std::path::Path;
 
@@ -118,8 +118,45 @@ fn extract_id(chunk: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// 推断彼岸图网条目的清晰度：优先 `data-w` / `data-h`，其次标题关键词，再按分类路径回退。
+fn infer_resolution(li_attrs: &str, title: &str, cat_path: &str) -> ResolutionTag {
+    if let (Some(ws), Some(hs)) = (attr_after(li_attrs, "data-w=\""), attr_after(li_attrs, "data-h=\"")) {
+        if let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) {
+            let tag = ResolutionTag::from_dimensions(w, h);
+            if tag != ResolutionTag::Unknown {
+                return tag;
+            }
+        }
+    }
+    let lower = title.to_ascii_lowercase();
+    if lower.contains("1920x1080") || lower.contains("1920*1080") || lower.contains("1080p") {
+        return ResolutionTag::P1080;
+    }
+    if lower.contains("2560x1440") || lower.contains("2560*1440") || lower.contains("2k") {
+        return ResolutionTag::Qhd2k;
+    }
+    if lower.contains("4k")
+        || lower.contains("5k")
+        || lower.contains("8k")
+        || lower.contains("3840x2160")
+        || lower.contains("3840*2160")
+        || lower.contains("5120x")
+    {
+        return ResolutionTag::Uhd4k;
+    }
+    if cat_path.is_empty()
+        || cat_path.starts_with("/4k")
+        || cat_path.starts_with("/s/4K")
+        || cat_path == "/5120x2160/"
+    {
+        ResolutionTag::Uhd4k
+    } else {
+        ResolutionTag::Unknown
+    }
+}
+
 /// 解析列表页里的所有壁纸卡片。
-fn parse_items(html: &str) -> Vec<Item> {
+fn parse_items(html: &str, cat_path: &str) -> Vec<Item> {
     // 优先只取列表容器（`class="slist"`，手机壁纸页是 `class="alist"`）到第一个
     // `</ul>` 之间的条目，避开友情链接等无关内容。
     let start = html
@@ -139,6 +176,7 @@ fn parse_items(html: &str) -> Vec<Item> {
     // 以 `<li` 切分，兼容 `<li>` 与 `<li data-w="…" data-h="…">` 两种写法。
     for raw in region.split("<li") {
         let Some(gt) = raw.find('>') else { continue };
+        let li_attrs = &raw[..gt];
         let body = &raw[gt + 1..];
         let chunk = match body.find("</li>") {
             Some(j) => &body[..j],
@@ -151,6 +189,7 @@ fn parse_items(html: &str) -> Vec<Item> {
             continue;
         };
         let title = attr_after(chunk, "alt=\"").unwrap_or_default();
+        let resolution = infer_resolution(li_attrs, &title, cat_path);
         out.push(Item {
             id,
             title,
@@ -158,8 +197,11 @@ fn parse_items(html: &str) -> Vec<Item> {
             page: format!("{BASE}/tupian/{id}.html"),
             src: SRC_NETBIAN,
             full_url: None,
+            full_url_1080: None,
             video_url: None,
+            video_url_4k: None,
             is_video: false,
+            resolution,
         });
     }
     out
@@ -274,11 +316,12 @@ fn html_title(html: &str) -> Option<String> {
 /// 浏览某个分类的第 `page` 页（1 基）。
 fn fetch_category(path: &str, page: u32) -> Result<Page, String> {
     let html = get(&category_url(path, page.max(1)))?;
+    let total = parse_total_pages(&html, false).max(1);
     Ok(Page {
-        items: parse_items(&html),
+        items: parse_items(&html, path),
         page,
-        total_pages: parse_total_pages(&html, false).max(1),
-        has_more: page < parse_total_pages(&html, false),
+        total_pages: total,
+        has_more: page < total,
         search_id: None,
     })
 }
@@ -291,7 +334,7 @@ fn fetch_search(keyword: &str, page: u32, id: Option<u32>) -> Result<Page, Strin
         let html = get(&url)?;
         let total = parse_total_pages(&html, true).max(1);
         return Ok(Page {
-            items: parse_items(&html),
+            items: parse_items(&html, ""),
             page,
             total_pages: total,
             has_more: page < total,
@@ -321,7 +364,7 @@ fn fetch_search(keyword: &str, page: u32, id: Option<u32>) -> Result<Page, Strin
 
     let total = parse_total_pages(&html, true).max(1);
     Ok(Page {
-        items: parse_items(&html),
+        items: parse_items(&html, ""),
         page: 1,
         total_pages: total,
         has_more: 1 < total,
@@ -340,7 +383,7 @@ pub fn list(path: &str, page: u32, keyword: &str, search_id: Option<u32>) -> Res
 }
 
 /// 取详情页原图地址并下载到 `cache_dir`，返回原图元信息。
-pub fn full(item: &Item, cache_dir: &Path) -> Result<Full, String> {
+pub fn full(item: &Item, cache_dir: &Path, _prefer: WebResFilter) -> Result<Full, String> {
     let html = get(&item.page)?;
     let (url, alt) = parse_detail_image(&html).ok_or_else(|| "未找到原图地址".to_string())?;
     std::fs::create_dir_all(cache_dir).ok();
@@ -352,6 +395,18 @@ pub fn full(item: &Item, cache_dir: &Path) -> Result<Full, String> {
     if need {
         download_to(&url, &dest, REFERER)?;
     }
+    let resolution = if item.resolution == ResolutionTag::Unknown {
+        crate::service::wallpaper::thumbs::image_dimensions(&dest)
+            .map(|(w, h)| ResolutionTag::from_dimensions(w, h))
+            .unwrap_or(ResolutionTag::Unknown)
+    } else {
+        item.resolution
+    };
+    let (url_4k, url_1080) = match resolution {
+        ResolutionTag::Uhd4k => (Some(url.clone()), None),
+        ResolutionTag::P1080 => (None, Some(url.clone())),
+        _ => (None, None),
+    };
     let title = if alt.trim().is_empty() {
         html_title(&html).unwrap_or_else(|| item.title.clone())
     } else {
@@ -365,6 +420,11 @@ pub fn full(item: &Item, cache_dir: &Path) -> Result<Full, String> {
         path: dest,
         video: None,
         video_name: None,
+        resolution,
+        url_4k,
+        url_1080,
+        video_4k: None,
+        video_1080: None,
     })
 }
 
@@ -378,15 +438,44 @@ mod tests {
         <li><a href="/tupian/44679.html" target="_blank"><img src="/uploads/allimg/261104/122549-179376634911c8.jpg" alt="天空云朵 山脉 极简4K壁纸" /><b>天空云朵</b></a></li>
         <li><a href="/tupian/44394.html" target="_blank"><img src="/uploads/allimg/261018/080747-17922820678d67.jpg" alt="内藏山秋景4k壁纸" /><b>内藏山</b></a></li>
         </ul></div>"#;
-        let items = parse_items(html);
+        let items = parse_items(html, "/4kfengjing/");
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].id, 44679);
         assert_eq!(items[0].title, "天空云朵 山脉 极简4K壁纸");
+        assert_eq!(items[0].resolution, ResolutionTag::Uhd4k);
         assert!(items[0]
             .thumb
             .starts_with("https://pic.netbian.com/uploads/"));
         assert_eq!(items[0].page, "https://pic.netbian.com/tupian/44679.html");
         assert_eq!(items[0].src, SRC_NETBIAN);
+    }
+
+    #[test]
+    fn infers_resolution_from_attrs_title_and_category() {
+        assert_eq!(
+            infer_resolution(r#" data-w="1920" data-h="1080""#, "风景壁纸", "/4kfengjing/"),
+            ResolutionTag::P1080
+        );
+        assert_eq!(
+            infer_resolution(r#" data-w="3840" data-h="2160""#, "风景壁纸", "/shoujibizhi/"),
+            ResolutionTag::Uhd4k
+        );
+        assert_eq!(
+            infer_resolution("", "星空 1920x1080 壁纸", ""),
+            ResolutionTag::P1080
+        );
+        assert_eq!(
+            infer_resolution("", "海岸线4K壁纸", ""),
+            ResolutionTag::Uhd4k
+        );
+        assert_eq!(
+            infer_resolution("", "带鱼屏", "/5120x2160/"),
+            ResolutionTag::Uhd4k
+        );
+        assert_eq!(
+            infer_resolution("", "手机壁纸", "/shoujibizhi/"),
+            ResolutionTag::Unknown
+        );
     }
 
     #[test]
@@ -429,7 +518,7 @@ mod tests {
         assert!(!s1.items.is_empty(), "search should return items");
 
         let dir = std::env::temp_dir().join("wp_netbian_live");
-        let full = full(&first, &dir).expect("detail + download");
+        let full = full(&first, &dir, WebResFilter::Uhd4k).expect("detail + download");
         let bytes = std::fs::metadata(&full.path).expect("file exists").len();
         assert!(bytes > 10_000, "downloaded image should be non-trivial");
         println!(

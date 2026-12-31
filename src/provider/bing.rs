@@ -9,7 +9,10 @@
 //! - **缩略图**：`GET https://cn.bing.com/th?id=<urlbase>_1920x1080.jpg&w=800&h=450`。
 //! - **详情页**：`GET /wallpapers/{slug}`。
 
-use crate::provider::websrc::{download_to, ext_of, fnv, urlencode, Category, Full, Item, Page, SRC_BING};
+use crate::provider::websrc::{
+    download_to, ext_of, fnv, urlencode, Category, Full, Item, Page, ResolutionTag, WebResFilter,
+    SRC_BING,
+};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -99,6 +102,18 @@ fn image_url(urlbase: &str, full: bool) -> Option<String> {
     })
 }
 
+/// 生成 1920×1080（1080P）静态原图地址。
+fn image_url_1080(urlbase: &str) -> Option<String> {
+    if urlbase.is_empty() {
+        return None;
+    }
+    if urlbase.starts_with("OHR.") {
+        Some(format!("{CDN}/th?id={urlbase}_1920x1080.jpg"))
+    } else {
+        Some(format!("{CDN}/th?id={urlbase}&rs=2&c=1&w=1920&h=1080"))
+    }
+}
+
 /// 带挑战重试的 API GET。
 fn api_get(url: &str) -> Result<String, String> {
     let agent = crate::provider::websrc::agent();
@@ -174,8 +189,11 @@ fn parse_page(body: &str, page: u32) -> Result<Page, String> {
                 page: format!("{BASE}/wallpapers/{slug}"),
                 src: SRC_BING,
                 full_url: image_url(urlbase, true),
+                full_url_1080: image_url_1080(urlbase),
                 video_url: None,
+                video_url_4k: None,
                 is_video: false,
+                resolution: ResolutionTag::Both1080And4k,
             }
         })
         .collect();
@@ -200,14 +218,18 @@ pub fn list(page: u32, keyword: &str) -> Result<Page, String> {
     parse_page(&body, page)
 }
 
-/// 下载必应原图（UHD 4K）。
-pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
-    let url = item
-        .full_url
-        .clone()
-        .ok_or_else(|| "缺少原图地址".to_string())?;
+/// 下载必应原图（按 `prefer` 选择 1080P 或 UHD 4K，默认 4K）。
+pub fn full(item: &Item, cache: &Path, prefer: WebResFilter) -> Result<Full, String> {
+    let use_1080 = prefer == WebResFilter::P1080 && item.full_url_1080.is_some();
+    let url = if use_1080 {
+        item.full_url_1080.clone()
+    } else {
+        item.full_url.clone()
+    }
+    .ok_or_else(|| "缺少原图地址".to_string())?;
+    let suffix = if use_1080 { "1080p" } else { "4k" };
     std::fs::create_dir_all(cache).ok();
-    let dest = cache.join(format!("bing_{}.{}", item.id, ext_of(&url)));
+    let dest = cache.join(format!("bing_{}_{suffix}.{}", item.id, ext_of(&url)));
     let need = match std::fs::metadata(&dest) {
         Ok(m) => m.len() < 1024,
         Err(_) => true,
@@ -223,6 +245,11 @@ pub fn full(item: &Item, cache: &Path) -> Result<Full, String> {
         path: dest,
         video: None,
         video_name: None,
+        resolution: ResolutionTag::Both1080And4k,
+        url_4k: item.full_url.clone(),
+        url_1080: item.full_url_1080.clone(),
+        video_4k: None,
+        video_1080: None,
     })
 }
 
@@ -258,6 +285,18 @@ mod tests {
     }
 
     #[test]
+    fn builds_1080p_image_urls() {
+        assert_eq!(
+            image_url_1080("OHR.Example_ZH-CN1234"),
+            Some("https://cn.bing.com/th?id=OHR.Example_ZH-CN1234_1920x1080.jpg".to_string())
+        );
+        assert_eq!(
+            image_url_1080("OBTQ.BT1234"),
+            Some("https://cn.bing.com/th?id=OBTQ.BT1234&rs=2&c=1&w=1920&h=1080".to_string())
+        );
+    }
+
+    #[test]
     fn parses_list_json() {
         let body = r#"{"items":[
             {"slug":"abc123","title":"大西洋森林，巴西","urlbase":"OHR.Atlantica_ZH-CN6593995386"},
@@ -269,6 +308,7 @@ mod tests {
         assert!(p.has_more);
         assert_eq!(p.total_pages, (4310 + 23) / 24);
         assert_eq!(p.items[0].src, SRC_BING);
+        assert_eq!(p.items[0].resolution, ResolutionTag::Both1080And4k);
         assert_eq!(
             p.items[0].thumb,
             "https://cn.bing.com/th?id=OHR.Atlantica_ZH-CN6593995386_1920x1080.jpg&w=800&h=450"
@@ -276,6 +316,10 @@ mod tests {
         assert_eq!(
             p.items[0].full_url.as_deref(),
             Some("https://cn.bing.com/th?id=OHR.Atlantica_ZH-CN6593995386_UHD.jpg")
+        );
+        assert_eq!(
+            p.items[0].full_url_1080.as_deref(),
+            Some("https://cn.bing.com/th?id=OHR.Atlantica_ZH-CN6593995386_1920x1080.jpg")
         );
         assert_eq!(p.items[0].page, "https://bing.ioliu.cn/wallpapers/abc123");
         assert_eq!(p.items[0].title, "大西洋森林，巴西");
@@ -302,7 +346,7 @@ mod tests {
             s.items.len()
         );
         let dir = std::env::temp_dir().join("wp_bing_live");
-        let full = full(&p1.items[0], &dir).expect("uhd download");
+        let full = full(&p1.items[0], &dir, WebResFilter::Uhd4k).expect("uhd download");
         let dim = crate::service::wallpaper::thumbs::image_dimensions(&full.path);
         let bytes = std::fs::metadata(&full.path).map(|m| m.len()).unwrap_or(0);
         println!("bing uhd {:?} bytes={}", dim, bytes);

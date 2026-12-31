@@ -8,6 +8,77 @@ use std::collections::BTreeSet; // 引入依赖
 use std::env; // 引入依赖
 use std::path::PathBuf; // 引入依赖
 
+/// 网上壁纸库清晰度筛选（静态 / 动态壁纸共用）。
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum WebResFilter {
+    #[default]
+    All,
+    Uhd4k,
+    P1080,
+}
+
+impl WebResFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            WebResFilter::All => "全部",
+            WebResFilter::Uhd4k => "4K",
+            WebResFilter::P1080 => "1080P",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        self.label()
+    }
+}
+
+/// 单条网上壁纸的清晰度标记。
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ResolutionTag {
+    #[default]
+    Unknown,
+    P1080,
+    Qhd2k,
+    Uhd4k,
+    /// 原生同时提供 1080P 与 4K 两个版本（如必应每日壁纸、MotionBGs 4K 条目）。
+    Both1080And4k,
+}
+
+impl ResolutionTag {
+    pub fn matches(self, filter: WebResFilter) -> bool {
+        match filter {
+            WebResFilter::All => true,
+            WebResFilter::Uhd4k => matches!(self, Self::Uhd4k | Self::Both1080And4k),
+            WebResFilter::P1080 => matches!(self, Self::P1080 | Self::Both1080And4k),
+        }
+    }
+
+    pub fn badge(self, active_filter: WebResFilter) -> Option<&'static str> {
+        match self {
+            Self::Uhd4k => Some("4K"),
+            Self::P1080 => Some("1080P"),
+            Self::Qhd2k => Some("2K"),
+            Self::Both1080And4k => match active_filter {
+                WebResFilter::P1080 => Some("1080P"),
+                WebResFilter::Uhd4k => Some("4K"),
+                WebResFilter::All => Some("4K·1080P"),
+            },
+            Self::Unknown => None,
+        }
+    }
+
+    pub fn from_dimensions(w: u32, h: u32) -> Self {
+        if w >= 3200 || h >= 2000 {
+            Self::Uhd4k
+        } else if w >= 2400 || h >= 1350 {
+            Self::Qhd2k
+        } else if w >= 1800 || h >= 1000 {
+            Self::P1080
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
 /// 网上壁纸库的一条收藏（可跨站点，持久化保存）。
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)] // 语句
 pub struct FavItem {
@@ -21,15 +92,24 @@ pub struct FavItem {
     pub thumb: String, // 字段 thumb
     /// 详情页地址。
     pub page: String, // 字段 page
-    /// 已知原图（封面）直链。
+    /// 已知原图（封面 / 4K）直链。
     #[serde(default)] // 语句
     pub full_url: Option<String>, // 字段 full_url
-    /// 已知动态壁纸（mp4）直链。
+    /// 已知 1080P 静态原图直链。
+    #[serde(default)]
+    pub full_url_1080: Option<String>,
+    /// 已知动态壁纸（mp4 / 1080P）直链。
     #[serde(default)] // 语句
     pub video_url: Option<String>, // 字段 video_url
+    /// 已知 4K 动态壁纸（mp4）直链。
+    #[serde(default)]
+    pub video_url_4k: Option<String>,
     /// 是否为动态壁纸（旧收藏没有该字段时按来源推断）。
     #[serde(default)] // 语句
     pub is_video: bool, // 字段 is_video
+    /// 清晰度标记（旧收藏默认 `Unknown`）。
+    #[serde(default)]
+    pub resolution: ResolutionTag,
 } // 块结束
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)] // 语句
@@ -980,6 +1060,9 @@ pub struct Config {
     /// 网上壁纸库：浏览大类（false = 静态壁纸，true = 动态壁纸）。
     #[serde(default)] // 语句
     pub web_dynamic: bool, // 字段 web_dynamic
+    /// 网上壁纸库：清晰度筛选（全部 / 4K / 1080P）。
+    #[serde(default)]
+    pub web_resolution: WebResFilter,
     /// 网上壁纸库：上次使用的分类下标。
     #[serde(default)] // 语句
     pub web_category: usize, // 字段 web_category
@@ -1244,6 +1327,7 @@ impl Default for Config {
             slideshow: Vec::new(),              // 字段 slideshow
             web_source_key: String::new(),      // 字段 web_source_key
             web_dynamic: false,                 // 字段 web_dynamic
+            web_resolution: WebResFilter::All,
             web_category: 0,                    // 字段 web_category
             web_query: String::new(),           // 字段 web_query
             web_search_active: false,           // 字段 web_search_active
@@ -1851,6 +1935,54 @@ mod tests {
         assert_eq!(back.media.volume_for(crate::service::media::Kind::Video), 95.0);
         assert!(back.media.repeat_for(crate::service::media::Kind::Audio));
         assert!(!back.media.repeat_for(crate::service::media::Kind::Video));
+    }
+
+    #[test]
+    fn web_resolution_defaults_and_roundtrip() {
+        let legacy = r#"{"folder":null,"recursive":true,"mode":"Fixed",
+            "interval_secs":60,"shuffle":false,"fit":"Fill","theme":0,
+            "last_path":null,"running":false,"search":"",
+            "web_favorites":[{"key":"bing","id":1,"title":"t","thumb":"u","page":"p"}]}"#;
+        let c: Config = serde_json::from_str(legacy).expect("legacy config should parse");
+        assert_eq!(c.web_resolution, WebResFilter::All);
+        assert_eq!(c.web_favorites[0].resolution, ResolutionTag::Unknown);
+        assert!(c.web_favorites[0].full_url_1080.is_none());
+        assert!(c.web_favorites[0].video_url_4k.is_none());
+
+        assert!(ResolutionTag::Both1080And4k.matches(WebResFilter::Uhd4k));
+        assert!(ResolutionTag::Both1080And4k.matches(WebResFilter::P1080));
+        assert!(!ResolutionTag::Uhd4k.matches(WebResFilter::P1080));
+        assert!(!ResolutionTag::P1080.matches(WebResFilter::Uhd4k));
+        assert_eq!(ResolutionTag::Both1080And4k.badge(WebResFilter::All), Some("4K·1080P"));
+        assert_eq!(ResolutionTag::Both1080And4k.badge(WebResFilter::Uhd4k), Some("4K"));
+        assert_eq!(ResolutionTag::Both1080And4k.badge(WebResFilter::P1080), Some("1080P"));
+        assert_eq!(ResolutionTag::from_dimensions(3840, 2160), ResolutionTag::Uhd4k);
+        assert_eq!(ResolutionTag::from_dimensions(2560, 1440), ResolutionTag::Qhd2k);
+        assert_eq!(ResolutionTag::from_dimensions(1920, 1080), ResolutionTag::P1080);
+
+        let mut c2 = Config::default();
+        c2.web_resolution = WebResFilter::Uhd4k;
+        c2.web_favorites.push(FavItem {
+            key: "motionbgs".to_string(),
+            id: 10270,
+            title: "Galaxy".to_string(),
+            thumb: "https://motionbgs.com/t.jpg".to_string(),
+            page: "https://motionbgs.com/g".to_string(),
+            full_url: Some("https://motionbgs.com/f.jpg".to_string()),
+            full_url_1080: Some("https://motionbgs.com/f1080.jpg".to_string()),
+            video_url: Some("https://motionbgs.com/dl/hd/10270/".to_string()),
+            video_url_4k: Some("https://motionbgs.com/dl/4k/10270/".to_string()),
+            is_video: true,
+            resolution: ResolutionTag::Both1080And4k,
+        });
+        let s = serde_json::to_string(&c2).expect("serialize");
+        let back: Config = serde_json::from_str(&s).expect("deserialize");
+        assert_eq!(back.web_resolution, WebResFilter::Uhd4k);
+        assert_eq!(back.web_favorites[0].resolution, ResolutionTag::Both1080And4k);
+        assert_eq!(
+            back.web_favorites[0].video_url_4k.as_deref(),
+            Some("https://motionbgs.com/dl/4k/10270/")
+        );
     }
 
     #[test]

@@ -749,6 +749,8 @@ pub struct App {
     // 网上壁纸库（多站点汇总：必应 / 彼岸图网 / MoeWalls / MotionBGs）状态。
     /// 浏览大类：`false` = 静态壁纸，`true` = 动态壁纸。
     web_dynamic: bool, // 字段 web_dynamic
+    /// 清晰度筛选（全部 / 4K / 1080P）。
+    web_resolution: crate::config::WebResFilter,
     web_items: Vec<crate::provider::websrc::Item>, // 字段 web_items
     web_page: u32,                       // 字段 web_page
     web_has_more: bool,                  // 字段 web_has_more
@@ -973,6 +975,7 @@ impl App {
         }); // 语句
             // 恢复上次「网上壁纸库」的分类 / 关键词 / 收藏筛选。
         let web_dynamic = cfg.web_dynamic; // 变量 web_dynamic
+        let web_resolution = cfg.web_resolution;
         let web_cat = cfg.web_category; // 变量 web_cat
         let web_query = cfg.web_query.clone(); // 变量 web_query
         let web_search_active = cfg.web_search_active; // 变量 web_search_active
@@ -1063,13 +1066,14 @@ impl App {
             online_boot_checked: false, // 字段 online_boot_checked
             last_online_auto: Instant::now(), // 字段 last_online_auto
             web_dynamic, // 字段 web_dynamic
+            web_resolution,
             web_items: Vec::new(), // 字段 web_items
             web_page: 1, // 字段 web_page
             web_has_more: false, // 字段 web_has_more
             web_only_fav, // 只看收藏
             web_error: None, // 上次列表加载错误
             web_category: web_cat
-                .min(crate::provider::websrc::merged_categories(web_dynamic).len().saturating_sub(1)),
+                .min(crate::provider::websrc::merged_categories_for(web_dynamic, web_resolution).len().saturating_sub(1)),
             web_query, // 字段 web_query
             web_search_active, // 字段 web_search_active
             web_search_ids: vec![None; crate::provider::websrc::SOURCES.len()], // 字段 web_search_ids
@@ -2881,7 +2885,7 @@ impl App {
         } else {
             String::new()
         };
-        let cats = crate::provider::websrc::merged_categories(self.web_dynamic);
+        let cats = crate::provider::websrc::merged_categories_for(self.web_dynamic, self.web_resolution);
         let category = cats
             .get(self.web_category.min(cats.len().saturating_sub(1)))
             .copied()
@@ -2889,16 +2893,22 @@ impl App {
             .to_string();
         let sids = self.web_search_ids.clone();
         let dynamic = self.web_dynamic;
+        let res = self.web_resolution;
         let kind = if dynamic {
             "动态壁纸"
         } else {
             "静态壁纸"
         };
-        self.status = format!("正在汇总查询{kind}（第 {page} 页）…");
+        let res_note = if res == crate::config::WebResFilter::All {
+            String::new()
+        } else {
+            format!(" · {}", res.label())
+        };
+        self.status = format!("正在汇总查询{kind}{res_note}（第 {page} 页）…");
         let (tx, rx) = std::sync::mpsc::channel();
         self.web_list_rx = Some(rx);
         std::thread::spawn(move || {
-            let r = crate::provider::websrc::fetch_all(page, &keyword, &category, &sids, dynamic);
+            let r = crate::provider::websrc::fetch_all(page, &keyword, &category, &sids, dynamic, res);
             let _ = tx.send(r);
         });
         self.web_persist();
@@ -2920,6 +2930,23 @@ impl App {
         self.web_persist();
     }
 
+    /// 切换「全部 / 4K / 1080P」清晰度筛选：清空已解析缓存以便按新清晰度重新获取。
+    fn web_switch_resolution(&mut self, res: crate::config::WebResFilter) {
+        if self.web_resolution == res {
+            return;
+        }
+        self.web_resolution = res;
+        self.web_category = 0;
+        self.web_search_ids = vec![None; crate::provider::websrc::SOURCES.len()];
+        self.web_error = None;
+        self.web_preview_id = None;
+        self.web_preview_tex = None;
+        self.web_preview_want = None;
+        self.web_full.clear();
+        self.web_load(1);
+        self.web_persist();
+    }
+
     /// 后台取某张壁纸的原图（详情页 → 原图直链 → 下载到缓存）。
     fn web_prepare(&mut self, uid: u64) {
         if self.web_busy || matches!(self.web_full.get(&uid), Some(Some(_))) {
@@ -2930,13 +2957,14 @@ impl App {
         };
         self.web_busy = true;
         self.web_pending_item = Some(item.clone());
+        let res = self.web_resolution;
         self.status = format!("正在解析原图（#{}）…", item.id);
         let cache = self.web_thumb.cache_dir().to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         self.web_full_rx = Some(rx);
         std::thread::spawn(move || {
             crate::service::report::thread_state("web-full", "解析 / 下载原图", true);
-            let r = crate::provider::websrc::full(&item, &cache);
+            let r = crate::provider::websrc::full(&item, &cache, res);
             let _ = tx.send((uid, r));
             crate::service::report::thread_state("web-full", "解析 / 下载原图", false);
         });
@@ -3197,6 +3225,7 @@ impl App {
                 String::new()
             };
             let dynamic = self.web_dynamic;
+            let res = self.web_resolution;
             self.cfg
                 .web_favorites
                 .iter()
@@ -3212,11 +3241,14 @@ impl App {
                         page: f.page.clone(),
                         src,
                         full_url: f.full_url.clone(),
+                        full_url_1080: f.full_url_1080.clone(),
                         video_url: f.video_url.clone(),
+                        video_url_4k: f.video_url_4k.clone(),
                         is_video,
+                        resolution: f.resolution,
                     }
                 })
-                .filter(|it| it.is_video == dynamic)
+                .filter(|it| it.is_video == dynamic && it.resolution.matches(res))
                 .collect()
         } else {
             self.web_items.clone()
@@ -3251,8 +3283,11 @@ impl App {
                 thumb: it.thumb.clone(),
                 page: it.page.clone(),
                 full_url: it.full_url.clone(),
+                full_url_1080: it.full_url_1080.clone(),
                 video_url: it.video_url.clone(),
+                video_url_4k: it.video_url_4k.clone(),
                 is_video: it.is_video,
+                resolution: it.resolution,
             });
             self.status = format!(
                 "已收藏（共 {} 条）：{}",
@@ -3314,6 +3349,7 @@ impl App {
     /// 持久化网上壁纸库的浏览状态。
     fn web_persist(&mut self) {
         self.cfg.web_dynamic = self.web_dynamic;
+        self.cfg.web_resolution = self.web_resolution;
         self.cfg.web_category = self.web_category;
         self.cfg.web_query = self.web_query.clone();
         self.cfg.web_search_active = self.web_search_active;
@@ -6711,7 +6747,7 @@ impl App {
         ); // 块结束
         ui.add_space(8.0); // 语句
 
-        // 静态 / 动态两大类 ------------------------------------------------
+        // 静态 / 动态两大类 + 清晰度筛选 -------------------------------
         ui.horizontal_wrapped(|ui| {
             if segment(ui, !self.web_dynamic, "🖼 静态壁纸") {
                 self.web_switch_kind(false);
@@ -6719,15 +6755,22 @@ impl App {
             if segment(ui, self.web_dynamic, "🎬 动态壁纸") {
                 self.web_switch_kind(true);
             }
+            ui.add_space(10.0);
+            ui.label(RichText::new("清晰度").size(10.5).color(theme::subtext()));
+            for (rf, label) in [
+                (crate::config::WebResFilter::All, "全部"),
+                (crate::config::WebResFilter::Uhd4k, "4K"),
+                (crate::config::WebResFilter::P1080, "1080P"),
+            ] {
+                if segment(ui, self.web_resolution == rf, label) {
+                    self.web_switch_resolution(rf);
+                }
+            }
             ui.add_space(6.0);
             ui.label(
-                RichText::new(if self.web_dynamic {
-                    "只汇总动态壁纸站点"
-                } else {
-                    "只汇总静态壁纸站点"
-                })
-                .size(10.0)
-                .color(theme::faint()),
+                RichText::new("静态与动态壁纸均支持按 1080P / 4K 区分筛选与下载")
+                    .size(10.0)
+                    .color(theme::faint()),
             );
         });
         ui.add_space(10.0); // 语句
@@ -6836,7 +6879,10 @@ impl App {
                     // 条件分支
                     ui.horizontal_wrapped(|ui| {
                         // 语句
-                        let cats = crate::provider::websrc::merged_categories(self.web_dynamic); // 变量 cats
+                        let cats = crate::provider::websrc::merged_categories_for(
+                            self.web_dynamic,
+                            self.web_resolution,
+                        ); // 变量 cats
                         let cur = cats
                             .get(self.web_category.min(cats.len().saturating_sub(1)))
                             .copied()
@@ -6966,11 +7012,19 @@ impl App {
                     // 语句
                     "还没有收藏，点卡片上的 ☆ 即可添加" // 语句
                 } // 块结束
+            } else if self.web_resolution != crate::config::WebResFilter::All {
+                "当前清晰度筛选下本页暂无匹配壁纸"
             } else {
                 // 语句
                 "没有结果，换个关键词或分类试试" // 语句
             }; // 块结束
             ui.label(RichText::new(msg).size(13.0).color(theme::subtext())); // 语句
+            if !self.web_loading && self.web_resolution != crate::config::WebResFilter::All {
+                ui.add_space(6.0);
+                if ghost_button(ui, "切到「全部」清晰度").clicked() {
+                    self.web_switch_resolution(crate::config::WebResFilter::All);
+                }
+            }
             return; // 返回
         } // 块结束
 
@@ -7120,6 +7174,33 @@ impl App {
                     } else {
                         chip(ui, "🖼 静态壁纸", theme::extreme(), theme::text());
                     }
+                    let res_tag = full
+                        .as_ref()
+                        .map(|f| f.resolution)
+                        .or_else(|| item.as_ref().map(|i| i.resolution))
+                        .unwrap_or(crate::config::ResolutionTag::Unknown);
+                    if let Some(badge) = res_tag.badge(self.web_resolution) {
+                        let is_4k = matches!(
+                            res_tag,
+                            crate::config::ResolutionTag::Uhd4k
+                                | crate::config::ResolutionTag::Both1080And4k
+                        ) && self.web_resolution != crate::config::WebResFilter::P1080;
+                        let (bg, fg) = if is_4k {
+                            (theme::accent_soft(), theme::accent())
+                        } else {
+                            (theme::extreme(), theme::text())
+                        };
+                        chip(ui, badge, bg, fg);
+                    }
+                    if let Some(f) = &full {
+                        if let Some((dw, dh)) = crate::service::wallpaper::thumbs::image_dimensions(&f.path) {
+                            ui.label(
+                                RichText::new(format!("{dw}×{dh}"))
+                                    .size(10.5)
+                                    .color(theme::subtext()),
+                            );
+                        }
+                    }
                 }); // 语句
                 ui.add_space(8.0); // 语句
                 ui.horizontal_wrapped(|ui| {
@@ -7146,7 +7227,19 @@ impl App {
                             self.web_prepare(id); // 语句
                         } // 块结束
                     } // 块结束
-                    if ghost_button(ui, "下载静态原图").clicked() {
+                    let static_save_lbl = match full.as_ref().map(|f| (f.url_4k.is_some(), f.url_1080.is_some())) {
+                        Some((true, true)) => {
+                            if self.web_resolution == crate::config::WebResFilter::P1080 {
+                                "下载静态原图 (1080P)"
+                            } else {
+                                "下载静态原图 (4K)"
+                            }
+                        }
+                        Some((true, false)) => "下载静态原图 (4K)",
+                        Some((false, true)) => "下载静态原图 (1080P)",
+                        _ => "下载静态原图",
+                    };
+                    if ghost_button(ui, static_save_lbl).clicked() {
                         // 条件分支
                         if full.is_some() {
                             // 条件分支
@@ -7158,10 +7251,46 @@ impl App {
                         } // 块结束
                     } // 块结束
                     if let Some(f) = &full {
+                        if f.url_4k.is_some() && f.url_1080.is_some() {
+                            let (alt_res, alt_lbl) = if self.web_resolution == crate::config::WebResFilter::P1080 {
+                                (crate::config::WebResFilter::Uhd4k, "切换 4K 原图")
+                            } else {
+                                (crate::config::WebResFilter::P1080, "切换 1080P 原图")
+                            };
+                            if ghost_button(ui, alt_lbl).clicked() {
+                                self.web_resolution = alt_res;
+                                self.web_full.remove(&id);
+                                self.web_preview_tex = None;
+                                self.web_preview_want = None;
+                                self.web_pending = Some((id, WebApply::Save));
+                                self.web_prepare(id);
+                                self.web_persist();
+                            }
+                        }
+                    }
+                    if let Some(f) = &full {
                         // 条件分支
                         if let (Some(url), Some(name)) = (f.video.clone(), f.video_name.clone()) {
+                            let active_is_4k = f.video_4k.as_deref() == Some(url.as_str());
+                            let active_tag = if active_is_4k {
+                                "4K"
+                            } else if f.video_1080.as_deref() == Some(url.as_str()) {
+                                "1080P"
+                            } else {
+                                ""
+                            };
+                            let dl_lbl = if active_tag.is_empty() {
+                                "下载动态壁纸 MP4".to_string()
+                            } else {
+                                format!("下载 {active_tag} MP4")
+                            };
+                            let live_lbl = if active_tag.is_empty() {
+                                "设为动态壁纸（MP4）".to_string()
+                            } else {
+                                format!("设为 {active_tag} 动态壁纸")
+                            };
                             // 条件分支
-                            if primary_button(ui, "下载动态壁纸 MP4").clicked() {
+                            if primary_button(ui, &dl_lbl).clicked() {
                                 // 条件分支
                                 self.web_video_download(
                                     src_idx,
@@ -7171,7 +7300,7 @@ impl App {
                                 ); // 语句
                             } // 块结束
                               // 设为动态壁纸：已下载过就直接设置，否则先下载再自动设置。
-                            if ghost_button(ui, "设为动态壁纸（MP4）").clicked() {
+                            if ghost_button(ui, &live_lbl).clicked() {
                                 // 条件分支
                                 let dest = self.web_save_dir_for(src_idx).join(&name); // 变量 dest
                                 if dest.is_file() {
@@ -7188,6 +7317,39 @@ impl App {
                                     ); // 语句
                                 } // 块结束
                             } // 块结束
+                            // 双分辨率动态壁纸（如 MotionBGs 4K）：直接给出另一档 MP4 的下载与设置按钮。
+                            let alt_pair = if active_is_4k {
+                                f.video_1080
+                                    .clone()
+                                    .map(|u| (u, format!("{}_1080p.mp4", f.id), "1080P"))
+                            } else {
+                                f.video_4k
+                                    .clone()
+                                    .map(|u| (u, format!("{}_4k.mp4", f.id), "4K"))
+                            };
+                            if let Some((alt_url, alt_name, alt_tag)) = alt_pair {
+                                if ghost_button(ui, &format!("下载 {alt_tag} MP4")).clicked() {
+                                    self.web_video_download(
+                                        src_idx,
+                                        alt_url.clone(),
+                                        alt_name.clone(),
+                                        WebVideoAfter::Save,
+                                    );
+                                }
+                                if ghost_button(ui, &format!("设为 {alt_tag} 动态壁纸")).clicked() {
+                                    let dest = self.web_save_dir_for(src_idx).join(&alt_name);
+                                    if dest.is_file() {
+                                        self.with_mpv_or_download(AfterMpv::LiveWallpaper(dest));
+                                    } else {
+                                        self.web_video_download(
+                                            src_idx,
+                                            alt_url,
+                                            alt_name,
+                                            WebVideoAfter::Live,
+                                        );
+                                    }
+                                }
+                            }
                               // 设为锁屏：Windows 锁屏只能设置静态图片，这里从视频截取一帧作为锁屏海报。
                             if ghost_button(ui, "设为静态锁屏帧").clicked() {
                                 // 条件分支
@@ -7437,6 +7599,31 @@ impl App {
                                 Color32::WHITE,
                             ); // 语句
                         } // 块结束
+                        if let Some(res_label) = it.resolution.badge(self.web_resolution) {
+                            let badge_w = if res_label.len() > 6 { 64.0 } else { 48.0 };
+                            let rbadge = egui::Rect::from_min_size(
+                                egui::pos2(rect.right() - badge_w - 6.0, rect.top() + 6.0),
+                                Vec2::new(badge_w, 20.0),
+                            );
+                            let is_4k = matches!(
+                                it.resolution,
+                                crate::config::ResolutionTag::Uhd4k
+                                    | crate::config::ResolutionTag::Both1080And4k
+                            ) && self.web_resolution != crate::config::WebResFilter::P1080;
+                            let bg = if is_4k {
+                                theme::accent()
+                            } else {
+                                Color32::from_rgba_unmultiplied(24, 30, 44, 210)
+                            };
+                            painter.rect_filled(rbadge, Rounding::same(9.0), bg);
+                            painter.text(
+                                rbadge.center(),
+                                egui::Align2::CENTER_CENTER,
+                                res_label,
+                                egui::FontId::proportional(10.0),
+                                Color32::WHITE,
+                            );
+                        }
                         if resp.hovered() {
                             // 条件分支
                             painter.rect_filled(
