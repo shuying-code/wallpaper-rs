@@ -1,52 +1,16 @@
 //! wallpaper-rs library root.
 //!
 //! Shared by the desktop binary (`src/main.rs`) and the Android `cdylib`
-//! (`src/android.rs`). Keeping the UI/logic in a library crate is what lets the
+//! (`src/app/android.rs`). Keeping the UI/logic in a library crate is what lets the
 //! same code be packaged as a desktop app and as an Android APK via `cargo-apk`.
 
-pub mod albums; // 模块 albums
-pub mod app; // 模块 app
-pub mod armoury; // 华硕硬件域：Aura 灯效 / Fan Xpert / 设备
-pub mod autostart; // 模块 autostart
-pub mod bing; // 模块 bing
-pub mod config; // 模块 config
-pub mod diskscan; // 模块 diskscan
-pub mod elevate; // 模块 elevate
-pub mod hotkey; // 模块 hotkey
-pub mod instances; // 模块 instances
-pub mod live; // 视频分区：央视 / 卫视直播（隐藏 WebView2 + mpv）
-pub mod livewall; // 模块 livewall
-pub mod media; // 音乐 / 视频媒体库与 mpv 播放控制
-pub mod mirrors; // 运行时依赖的公共 GitHub 加速渠道
-pub mod moewalls; // 模块 moewalls
-pub mod motionbgs; // 模块 motionbgs
-pub mod musiclib; // 音乐分区：咪咕音乐分类歌曲（仅免费曲目，mpv 播放）
-pub mod netbian; // 模块 netbian
-pub mod online; // 模块 online
-pub mod pages; // v2 页面层：感知 / 硬件
-pub mod permissions; // 模块 permissions
-pub mod platform; // 模块 platform
-pub mod power; // 模块 power：系统休眠 / 唤醒 / 合盖 / 显示变化监听
-pub mod report; // 模块 report
-pub mod sense; // 人脸感知状态机
-pub mod shot; // 模块 shot
-pub mod theme; // 模块 theme
-pub mod thumbs; // 模块 thumbs
-pub mod tray; // 模块 tray
-pub mod ui_kit; // v2 共享控件库
-pub mod url_open; // 安全打开外部链接：不经过 cmd / shell
-pub mod wallpaper; // 模块 wallpaper
-pub mod websrc; // 模块 websrc
-pub mod window_material; // Windows DWM Mica / Acrylic 可选增强
-
-#[cfg(windows)] // 语句
-pub mod winhide; // 模块 winhide
-
-#[cfg(target_os = "android")] // 语句
-mod android; // 模块 android
-
-#[cfg(target_os = "android")] // 语句
-pub mod android_jni; // Android JNI 桥接：系统栏安全区 + WallpaperManager
+pub mod app; // 应用层：主窗口外壳、单实例协调与移动端入口
+pub mod config; // 配置层：持久化设置与公共镜像源
+pub mod platform; // 平台基础设施层：OS 集成、托盘、快捷键、提权、电源与原生桥接
+pub mod provider; // 外部数据源层：多站点在线壁纸客户端
+pub mod service; // 业务服务层：壁纸、媒体、直播、感知、硬件与上报
+pub mod ui; // 视图界面层：主题、共享控件、截图与页面
+pub mod util; // 公共工具层：安全打开外链等通用工具
 
 pub use eframe::egui; // 语句
 

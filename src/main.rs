@@ -7,22 +7,24 @@
 // Debug builds keep the console for `--selftest` / `--shots` / diagnostics.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")] // 语句
 
-use wallpaper_rs::{app, config, wallpaper}; // 引入依赖
+use wallpaper_rs::app;
+use wallpaper_rs::config;
+use wallpaper_rs::service::wallpaper; // 引入依赖
 
 fn main() -> eframe::Result<()> {
     // 函数 main
     let args: Vec<String> = std::env::args().collect(); // 变量 args
                                                         // Internal WebView2 helper: must run before the single-instance lock and
                                                         // before eframe starts its own event loop.
-    if let Some(code) = wallpaper_rs::live::handle_internal_args(&args) {
+    if let Some(code) = wallpaper_rs::service::live::handle_internal_args(&args) {
         std::process::exit(code);
     }
     // Elevated helper: this copy was launched through the UAC prompt by
     // `elevate::run_elevated`. Do the privileged work, exit with a status code,
     // and never open a window.
-    if let Some((action, rest)) = wallpaper_rs::elevate::pending_helper_call(&args) {
+    if let Some((action, rest)) = wallpaper_rs::platform::elevate::pending_helper_call(&args) {
         // 条件分支
-        std::process::exit(wallpaper_rs::elevate::run_helper_action(&action, &rest));
+        std::process::exit(wallpaper_rs::platform::elevate::run_helper_action(&action, &rest));
         // 调用 exit
     } // 块结束
     if args.iter().any(|a| a == "--selftest") {
@@ -85,15 +87,15 @@ fn main() -> eframe::Result<()> {
         } // 块结束
     } // 块结束
 
-    if let Some(pid) = wallpaper_rs::elevate::pending_relaunch_pid(&args) {
-        wallpaper_rs::elevate::wait_for_relaunch_handoff(pid);
+    if let Some(pid) = wallpaper_rs::platform::elevate::pending_relaunch_pid(&args) {
+        wallpaper_rs::platform::elevate::wait_for_relaunch_handoff(pid);
     }
 
     // 截图 / 自动化渲染模式允许与正在运行的桌面实例并存，否则单实例锁会让
     // `--shots` 在用户已打开应用时静默退出。
     if std::env::var_os("WP_SHOT_DIR").is_none() {
-        let show_existing = !wallpaper_rs::autostart::started_from_autostart();
-        if !wallpaper_rs::instances::claim_single_instance(env!("CARGO_PKG_VERSION"), show_existing)
+        let show_existing = !wallpaper_rs::platform::autostart::started_from_autostart();
+        if !wallpaper_rs::app::instances::claim_single_instance(env!("CARGO_PKG_VERSION"), show_existing)
         {
             return Ok(());
         }
