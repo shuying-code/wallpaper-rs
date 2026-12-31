@@ -8,5 +8,6 @@ pub mod livewall;
 pub(crate) mod mf_live;
 pub mod thumbs;
 
+#[cfg(windows)]
 pub(crate) use engine::for_each_running_process;
 pub use engine::*;
