@@ -585,8 +585,70 @@ pub mod live_stub { // 声明子模块 live_stub
         pub fn set_volume(&mut self, _vol: f64) {} // 定义公开函数 set_volume
         pub fn toggle_mute(&mut self) {} // 定义公开函数 toggle_mute
         pub fn set_fullscreen(&mut self, _fs: bool) {} // 定义公开函数 set_fullscreen
+        pub fn sync_embed_viewport(&mut self, _vp: wp_domain::contracts::live::LiveEmbedViewport) {}
+        pub fn is_embedded(&self) -> bool {
+            false
+        }
     } // 结束代码块
 } // 结束代码块
+
+#[cfg(not(feature = "remote"))]
+pub mod remote_stub {
+    use eframe::egui;
+    use std::path::PathBuf;
+
+    #[derive(Clone, Debug, Default)]
+    pub struct RemoteSettings {
+        pub relay_url: String,
+        pub p2p_server: String,
+        pub display_name: String,
+        pub target_fps: u8,
+        pub auto_reconnect: bool,
+        pub start_host_on_launch: bool,
+        pub keep_share_session: bool,
+        pub file_download_dir: String,
+        pub file_share_dir: String,
+        pub file_receive_quota_gb: u32,
+    }
+
+    #[derive(Default)]
+    pub struct RemoteController {
+        pub settings: RemoteSettings,
+        pub share_running: bool,
+        pub fullscreen: bool,
+    }
+
+    impl RemoteController {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn attach_window(&mut self, _hwnd: isize) {}
+        pub fn is_live(&self) -> bool {
+            false
+        }
+        pub fn is_connecting(&self) -> bool {
+            false
+        }
+        pub fn is_busy(&self) -> bool {
+            false
+        }
+        pub fn save_settings(&mut self) {}
+        pub fn connect(
+            &mut self,
+            _code: &str,
+            _password: &str,
+            _repaint: impl Fn() + Send + Sync + 'static,
+        ) -> Result<(), String> {
+            Err("当前构建未启用 remote 特性".into())
+        }
+        pub fn disconnect(&mut self) {}
+        pub fn send_file(&mut self, _path: PathBuf) {}
+        pub fn start_host(&mut self) {}
+        pub fn stop_host(&mut self) {}
+        pub fn tick(&mut self, _ctx: &egui::Context) {}
+        pub fn shutdown(&mut self) {}
+    }
+}
 
 #[cfg(not(feature = "peripherals"))] // 条件编译属性
 pub mod report_stub { // 声明子模块 report_stub
@@ -626,6 +688,8 @@ pub mod pages_stub { // 声明子模块 pages_stub
     pub use wp_ui_pages::sense; // 引入模块 wp_ui_pages::sense
     #[cfg(feature = "live")] // 条件编译属性
     pub use wp_ui_pages::live; // 引入模块 wp_ui_pages::live
+    #[cfg(feature = "remote")] // 条件编译属性
+    pub use wp_ui_pages::remote; // 引入模块 wp_ui_pages::remote
 
     #[cfg(not(feature = "peripherals"))] // 条件编译属性
     pub mod hardware { // 声明子模块 hardware
@@ -834,8 +898,59 @@ pub mod pages_stub { // 声明子模块 pages_stub
             _state: &mut LiveUiState, // 字段/参数 _state
             _actions: &mut Vec<LiveAction>, // 字段/参数 _actions
             _compact: bool, // 字段/参数 _compact
-        ) { // 执行语句
+        ) -> Option<egui::Rect> { // 执行语句
             ui.label("当前构建未启用 live 特性。"); // 执行语句
+            None
         } // 结束代码块
     } // 结束代码块
+
+    #[cfg(not(feature = "remote"))]
+    pub mod remote {
+        use eframe::egui;
+
+        #[derive(Clone, Debug, Default)]
+        pub struct RemoteUiState;
+
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub enum RemoteAction {
+            Connect { code: String, password: String },
+            Disconnect,
+            ToggleFullscreen,
+            PickSendFile,
+            PickDownloadDir,
+            PickShareDir,
+            OpenHostTab,
+            OpenSettingsTab,
+            RestartElevated,
+            CopyText(String),
+        }
+
+        pub fn connect_ui(
+            ui: &mut egui::Ui,
+            _remote: &mut crate::remote_api::RemoteController,
+            _state: &mut RemoteUiState,
+            _actions: &mut Vec<RemoteAction>,
+            _compact: bool,
+        ) {
+            ui.label("当前构建未启用 remote 特性。");
+        }
+
+        pub fn host_ui(
+            ui: &mut egui::Ui,
+            _remote: &mut crate::remote_api::RemoteController,
+            _state: &mut RemoteUiState,
+            _actions: &mut Vec<RemoteAction>,
+            _compact: bool,
+        ) {
+            ui.label("当前构建未启用 remote 特性。");
+        }
+
+        pub fn settings_ui(
+            ui: &mut egui::Ui,
+            _remote: &mut crate::remote_api::RemoteController,
+            _actions: &mut Vec<RemoteAction>,
+        ) {
+            ui.label("当前构建未启用 remote 特性。");
+        }
+    }
 } // 结束代码块

@@ -8,6 +8,7 @@ pub enum Section { // 定义枚举 Section
     Video, // 构造或分支 Video
     Hardware, // 构造或分支 Hardware
     Sense, // 构造或分支 Sense
+    Remote, // 构造或分支 Remote
 } // 结束代码块
 
 impl Section { // 实现方法或特征
@@ -19,6 +20,7 @@ impl Section { // 实现方法或特征
             Section::Video => "视频", // 匹配分支处理
             Section::Hardware => "硬件", // 匹配分支处理
             Section::Sense => "智能感知", // 匹配分支处理
+            Section::Remote => "远程桌面", // 匹配分支处理
         } // 结束代码块
     } // 结束代码块
 
@@ -45,6 +47,7 @@ impl Section { // 实现方法或特征
                 Tab::HardwareSettings, // 执行语句
             ], // 结束代码块
             Section::Sense => &[Tab::Sense, Tab::Policy, Tab::SenseSettings], // 匹配分支处理
+            Section::Remote => &[Tab::RemoteConnect, Tab::RemoteHost, Tab::RemoteSettings], // 匹配分支处理
         } // 结束代码块
     } // 结束代码块
 
@@ -54,12 +57,13 @@ impl Section { // 实现方法或特征
     } // 结束代码块
 
     /// 依次排列，侧栏按这个顺序画。
-    pub const ALL: [Section; 5] = [ // 定义常量 ALL
+    pub const ALL: [Section; 6] = [ // 定义常量 ALL
         Section::Wallpaper, // 执行语句
         Section::Music, // 执行语句
         Section::Video, // 执行语句
         Section::Hardware, // 执行语句
         Section::Sense, // 执行语句
+        Section::Remote, // 执行语句
     ]; // 执行语句
 } // 结束代码块
 
@@ -87,6 +91,9 @@ pub enum Tab { // 定义枚举 Tab
     VideoSettings, // 构造或分支 VideoSettings
     HardwareSettings, // 构造或分支 HardwareSettings
     SenseSettings, // 构造或分支 SenseSettings
+    RemoteConnect, // 构造或分支 RemoteConnect
+    RemoteHost, // 构造或分支 RemoteHost
+    RemoteSettings, // 构造或分支 RemoteSettings
     Settings, // 构造或分支 Settings
     About, // 构造或分支 About
 } // 结束代码块
@@ -109,6 +116,7 @@ impl Tab { // 实现方法或特征
             | Tab::AduGuard // 执行语句
             | Tab::HardwareSettings => Section::Hardware, // 匹配分支处理
             Tab::Sense | Tab::Policy | Tab::SenseSettings => Section::Sense, // 匹配分支处理
+            Tab::RemoteConnect | Tab::RemoteHost | Tab::RemoteSettings => Section::Remote, // 匹配分支处理
             Tab::Settings | Tab::About => Section::Wallpaper, // 匹配分支处理
         } // 结束代码块
     } // 结束代码块
@@ -122,6 +130,7 @@ impl Tab { // 实现方法或特征
                 | Tab::VideoSettings // 执行语句
                 | Tab::HardwareSettings // 执行语句
                 | Tab::SenseSettings // 执行语句
+                | Tab::RemoteSettings // 执行语句
         ) // 结束代码块
     } // 结束代码块
 
@@ -155,6 +164,9 @@ impl Tab { // 实现方法或特征
             Tab::VideoSettings => "视频设置", // 匹配分支处理
             Tab::HardwareSettings => "硬件设置", // 匹配分支处理
             Tab::SenseSettings => "识别设置", // 匹配分支处理
+            Tab::RemoteConnect => "远程连接", // 匹配分支处理
+            Tab::RemoteHost => "本机共享", // 匹配分支处理
+            Tab::RemoteSettings => "远程设置", // 匹配分支处理
             Tab::Settings => "通用设置", // 匹配分支处理
             Tab::About => "关于", // 匹配分支处理
         } // 结束代码块
@@ -200,8 +212,29 @@ impl Tab { // 实现方法或特征
             Tab::VideoSettings => "视频设置", // 匹配分支处理
             Tab::HardwareSettings => "硬件设置", // 匹配分支处理
             Tab::SenseSettings => "识别设置", // 匹配分支处理
+            Tab::RemoteConnect => "远程连接", // 匹配分支处理
+            Tab::RemoteHost => "本机共享", // 匹配分支处理
+            Tab::RemoteSettings => "远程设置", // 匹配分支处理
             Tab::Settings => "通用设置", // 匹配分支处理
             Tab::About => "关于", // 匹配分支处理
         } // 结束代码块
     } // 结束代码块
 } // 结束代码块
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_section_follows_sense() {
+        let sense_idx = Section::ALL.iter().position(|s| *s == Section::Sense).unwrap();
+        let remote_idx = Section::ALL.iter().position(|s| *s == Section::Remote).unwrap();
+        assert_eq!(remote_idx, sense_idx + 1);
+        assert_eq!(
+            Section::Remote.children(),
+            &[Tab::RemoteConnect, Tab::RemoteHost, Tab::RemoteSettings]
+        );
+        assert_eq!(Tab::RemoteConnect.section(), Section::Remote);
+        assert!(Tab::RemoteSettings.is_section_settings());
+    }
+}

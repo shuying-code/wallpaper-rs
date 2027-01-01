@@ -1,0 +1,25 @@
+[package]
+name = "wp-engine-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wp_engine_remote"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[dependencies]
+aurora-proto.workspace = true
+aurora-p2p.workspace = true
+aurora-client-core.workspace = true
+aurora-video.workspace = true
+aurora-viewer.workspace = true
+aurora-host.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+log.workspace = true
+tokio.workspace = true
+zeroize.workspace = true

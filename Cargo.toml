@@ -8,6 +8,13 @@ members = [
     "crates/wp-engine-sense",
     "crates/wp-engine-peripherals",
     "crates/wp-engine-live",
+    "crates/aurora-proto",
+    "crates/aurora-p2p",
+    "crates/aurora-client-core",
+    "crates/aurora-video",
+    "crates/aurora-viewer",
+    "crates/aurora-host",
+    "crates/wp-engine-remote",
     "crates/wp-ui-pages",
     "crates/wallpaper-app",
     "crates/wallpaper-android",
@@ -28,6 +35,13 @@ wp-engine-wallpaper = { path = "crates/wp-engine-wallpaper" }
 wp-engine-sense = { path = "crates/wp-engine-sense" }
 wp-engine-peripherals = { path = "crates/wp-engine-peripherals" }
 wp-engine-live = { path = "crates/wp-engine-live" }
+wp-engine-remote = { path = "crates/wp-engine-remote" }
+aurora-proto = { path = "crates/aurora-proto" }
+aurora-p2p = { path = "crates/aurora-p2p" }
+aurora-client-core = { path = "crates/aurora-client-core" }
+aurora-video = { path = "crates/aurora-video" }
+aurora-viewer = { path = "crates/aurora-viewer" }
+aurora-host = { path = "crates/aurora-host" }
 wp-ui-pages = { path = "crates/wp-ui-pages" }
 wallpaper-rs = { path = "crates/wallpaper-app" }
 
@@ -59,6 +73,33 @@ winit = { version = "0.30", features = ["android-native-activity"] }
 android_logger = "0.13"
 log = "0.4"
 jni = "0.22"
+
+anyhow = "1.0"
+thiserror = "2"
+async-trait = "0.1"
+bytes = "1"
+base64 = "0.22"
+bincode = "1.3"
+hex = "0.4"
+rand = "0.8"
+snow = "0.10.2"
+argon2 = "0.5"
+zeroize = { version = "1.9", features = ["derive"] }
+parking_lot = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "io-util", "signal"] }
+quinn = { version = "0.11.12", default-features = false, features = ["log", "runtime-tokio", "rustls-ring"] }
+fast_image_resize = "6"
+mozjpeg = "0.10"
+enigo = "0.6.1"
+xcap = "0.9.11"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zune-jpeg = "0.4.14"
+wgpu = { version = "24.0", default-features = false, features = ["dx12", "wgsl"] }
+windows-sys-59 = { package = "windows-sys", version = "0.59" }
 
 [profile.dev]
 debug = "line-tables-only"

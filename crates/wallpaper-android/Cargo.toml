@@ -11,7 +11,7 @@ path = "src/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-wallpaper-rs.workspace = true
+wallpaper-rs = { path = "../wallpaper-app", default-features = false, features = ["sense", "peripherals", "live"] }
 wp-domain.workspace = true
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
 

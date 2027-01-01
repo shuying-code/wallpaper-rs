@@ -6,11 +6,14 @@
 //! WebView2 的消息泵阻塞，退出直播时也能可靠回收子进程。
 
 mod bridge; // 声明子模块 bridge
+mod embed; // 声明子模块 embed
 mod guide; // 声明子模块 guide
 mod host; // 声明子模块 host
 mod overlay; // 声明子模块 overlay
 mod session; // 声明子模块 session
 mod transition; // 声明子模块 transition
+
+pub use wp_domain::contracts::live::LiveEmbedViewport; // 引入内嵌视口契约
 
 pub use wp_domain::domain::live::error::CoreError; // 引入模块 wp_domain::domain::live::error::CoreE...
 pub use wp_domain::domain::live::model::{ // 引入模块 wp_domain::domain::live::model::

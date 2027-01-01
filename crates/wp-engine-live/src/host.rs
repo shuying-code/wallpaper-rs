@@ -3,6 +3,7 @@
 
 use super::guide::{self, EpgProgram}; // 引入模块 super::guide::
 use super::{overlay, transition, BridgeEvent, ChannelCatalog, OverlayState}; // 引入模块 super::
+use wp_domain::contracts::live::LiveEmbedViewport; // 引入内嵌视口契约
 use std::io::{BufRead, BufReader, Write}; // 引入模块 std::io::
 use std::path::PathBuf; // 引入模块 std::path::PathBuf
 use std::process::{Child, ChildStdin, Command, Stdio}; // 引入模块 std::process::
@@ -33,6 +34,7 @@ pub(crate) enum HostCommand { // 定义枚举 HostCommand
     TransitionDone, // 构造或分支 TransitionDone
     Fullscreen, // 构造或分支 Fullscreen
     Windowed, // 构造或分支 Windowed
+    EmbedBounds(LiveEmbedViewport), // 同步主窗口内嵌舞台位置与显隐
     Volume(f64), // 调用 Volume
     Mute(bool), // 调用 Mute
     Stop, // 构造或分支 Stop
@@ -124,6 +126,15 @@ impl LiveHost { // 实现方法或特征
             HostCommand::TransitionDone => serde_json::json!({ "cmd": "transition_done" }), // 匹配分支处理
             HostCommand::Fullscreen => serde_json::json!({ "cmd": "fullscreen" }), // 匹配分支处理
             HostCommand::Windowed => serde_json::json!({ "cmd": "windowed" }), // 匹配分支处理
+            HostCommand::EmbedBounds(vp) => serde_json::json!({
+                "cmd": "embed_bounds",
+                "parent_hwnd": vp.parent_hwnd,
+                "x": vp.x,
+                "y": vp.y,
+                "width": vp.width,
+                "height": vp.height,
+                "visible": vp.visible,
+            }),
             HostCommand::Volume(volume) => { // 匹配分支处理
                 serde_json::json!({ "cmd": "volume", "volume": volume }) // 字段/参数 serde_json
             } // 结束代码块
@@ -267,6 +278,7 @@ mod windows_impl { // 声明子模块 windows_impl
         TransitionDone, // 构造或分支 TransitionDone
         Fullscreen, // 构造或分支 Fullscreen
         Windowed, // 构造或分支 Windowed
+        EmbedBounds(LiveEmbedViewport), // 同步主窗口内嵌舞台位置与显隐
         Volume(f64), // 调用 Volume
         Mute(bool), // 调用 Mute
         Stop, // 构造或分支 Stop
@@ -366,6 +378,32 @@ mod windows_impl { // 声明子模块 windows_impl
                     Some("transition_done") => Some(HelperCommand::TransitionDone), // 构造有值选项
                     Some("fullscreen") => Some(HelperCommand::Fullscreen), // 构造有值选项
                     Some("windowed") => Some(HelperCommand::Windowed), // 构造有值选项
+                    Some("embed_bounds") => Some(HelperCommand::EmbedBounds(LiveEmbedViewport {
+                        parent_hwnd: value
+                            .get("parent_hwnd")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0) as isize,
+                        x: value
+                            .get("x")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0) as i32,
+                        y: value
+                            .get("y")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0) as i32,
+                        width: value
+                            .get("width")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0) as i32,
+                        height: value
+                            .get("height")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0) as i32,
+                        visible: value
+                            .get("visible")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                    })),
                     Some("volume") => Some(HelperCommand::Volume( // 构造有值选项
                         value // 执行语句
                             .get("volume") // 调用方法 get
@@ -532,6 +570,9 @@ mod windows_impl { // 声明子模块 windows_impl
         emit(&serde_json::json!({ "type": "host_ready" })); // 调用 emit
         let mut got_info = false; // 声明可变变量 got_info
         let mut official = false; // 声明可变变量 official
+        let mut official_fullscreen = false; // 官方播放器是否处于全屏模式
+        let mut embed_vp = LiveEmbedViewport::default(); // 主窗口内嵌舞台区域
+        let mut last_applied_embed: Option<(i32, i32, i32, i32, bool)> = None; // 上次应用的屏幕坐标
         let mut deadline = Instant::now() + AUTH_TIMEOUT; // 声明可变变量 deadline
         let mut quality_deadline: Option<Instant> = None; // 声明可变变量 quality_deadline
         let mut exiting = false; // 声明可变变量 exiting
@@ -622,6 +663,18 @@ mod windows_impl { // 声明子模块 windows_impl
             for control in pending_controls { // 遍历循环
                 match control { // 模式匹配分支
                     HostControl::Escape => { // 匹配分支处理
+                        // 全屏时按 Esc 先退回内嵌窗口，不直接结束直播会话。
+                        if official && official_fullscreen && embed_vp.parent_hwnd != 0 {
+                            official_fullscreen = false;
+                            last_applied_embed = None;
+                            hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
+                            sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            emit(&serde_json::json!({
+                                "type": "host_official",
+                                "fullscreen": false,
+                            }));
+                            continue;
+                        }
                         if !exiting { // 条件判断
                             exiting = true; // 赋值 exiting
                             emit(&serde_json::json!({ "type": "host_exit" })); // 调用 emit
@@ -681,7 +734,14 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     overlay::OverlayMessage::Windowed => { // 匹配分支处理
                         if official { // 条件判断
-                            show_official(&window, &webview, false); // 调用 show_official
+                            official_fullscreen = false;
+                            last_applied_embed = None;
+                            hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
+                            if embed_vp.parent_hwnd != 0 {
+                                sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            } else {
+                                show_official(&window, &webview, false);
+                            }
                             emit(&serde_json::json!({ // 调用 emit
                                 "type": "host_official", // 执行语句
                                 "fullscreen": false, // 执行语句
@@ -695,6 +755,8 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     overlay::OverlayMessage::Fullscreen => { // 匹配分支处理
                         if official { // 条件判断
+                            official_fullscreen = true;
+                            last_applied_embed = None;
                             show_official(&window, &webview, true); // 调用 show_official
                             emit(&serde_json::json!({ // 调用 emit
                                 "type": "host_official", // 执行语句
@@ -738,6 +800,8 @@ mod windows_impl { // 声明子模块 windows_impl
                 Event::UserEvent(command) => match command { // 匹配分支处理
                     HelperCommand::Native => { // 匹配分支处理
                         official = false; // 赋值 official
+                        official_fullscreen = false;
+                        last_applied_embed = None;
                         window.set_fullscreen(None); // 执行语句
                         window.set_decorations(true); // 执行语句
                         window.set_visible(false); // 执行语句
@@ -745,7 +809,17 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     HelperCommand::Official { fullscreen: want } => { // 匹配分支处理
                         official = true; // 赋值 official
-                        show_official(&window, &webview, want); // 调用 show_official
+                        official_fullscreen = want;
+                        last_applied_embed = None;
+                        if want || embed_vp.parent_hwnd == 0 {
+                            show_official(&window, &webview, want);
+                        } else {
+                            sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            let script = "window.__yspSetNativeMode&&window.__yspSetNativeMode(false);\
+                                          window.__yspUseOfficialPlayer&&window.__yspUseOfficialPlayer();\
+                                          window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();";
+                            let _ = webview.evaluate_script(script);
+                        }
                         emit(&serde_json::json!({ // 调用 emit
                             "type": "host_official", // 执行语句
                             "fullscreen": want, // 执行语句
@@ -753,13 +827,15 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     HelperCommand::LoadChannel(target_pid) => { // 匹配分支处理
                         if let Some(channel) = catalog.find_pid(&target_pid) { // 模式匹配条件分支
-                            show_transition( // 调用 show_transition
-                                &transition_window, // 执行语句
-                                &transition_webview, // 执行语句
-                                &channel.name, // 执行语句
-                                screen, // 传入或列举 screen
-                                &mut transition, // 执行语句
-                            ); // 执行语句
+                            if overlay_state.fullscreen {
+                                show_transition(
+                                    &transition_window,
+                                    &transition_webview,
+                                    &channel.name,
+                                    screen,
+                                    &mut transition,
+                                );
+                            }
                             official_info_seen = false; // 赋值 official_info_seen
                             official_ready = false; // 赋值 official_ready
                             match channel.page_url() { // 模式匹配分支
@@ -847,6 +923,8 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     HelperCommand::Fullscreen => { // 匹配分支处理
                         if official { // 条件判断
+                            official_fullscreen = true;
+                            last_applied_embed = None;
                             show_official(&window, &webview, true); // 调用 show_official
                             emit(&serde_json::json!({ // 调用 emit
                                 "type": "host_official", // 执行语句
@@ -861,7 +939,14 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     HelperCommand::Windowed => { // 匹配分支处理
                         if official { // 条件判断
-                            show_official(&window, &webview, false); // 调用 show_official
+                            official_fullscreen = false;
+                            last_applied_embed = None;
+                            hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
+                            if embed_vp.parent_hwnd != 0 {
+                                sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            } else {
+                                show_official(&window, &webview, false);
+                            }
                             emit(&serde_json::json!({ // 调用 emit
                                 "type": "host_official", // 执行语句
                                 "fullscreen": false, // 执行语句
@@ -873,6 +958,12 @@ mod windows_impl { // 声明子模块 windows_impl
                             })); // 执行语句
                         } // 结束代码块
                     } // 结束代码块
+                    HelperCommand::EmbedBounds(vp) => {
+                        embed_vp = vp;
+                        if official && !official_fullscreen {
+                            sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                        }
+                    }
                     HelperCommand::Volume(volume) => { // 匹配分支处理
                         let volume = volume.clamp(0.0, 100.0) / 100.0; // 绑定变量 volume
                         let script = format!( // 绑定变量 script
@@ -962,19 +1053,30 @@ mod windows_impl { // 声明子模块 windows_impl
                 } // 结束代码块
             } // 结束代码块
 
-            let playback_bounds = match overlay_state.mode.as_deref() { // 绑定变量 playback_bounds
-                Some("native") => overlay_state // 构造有值选项
-                    .player_pid // 调用方法 player_pid
-                    .and_then(|pid| process_window_rect(pid, screen_scale)), // 映射转换值
-                Some("official") => { // 构造有值选项
-                    if official && window.is_visible() { // 条件判断
-                        window_rect(&window) // 调用 window_rect
-                    } else { // 否则分支
-                        None // 空选项值
-                    } // 结束代码块
-                } // 结束代码块
-                _ => None, // 匹配分支处理
-            }; // 结束代码块
+            // 内嵌模式下以高频率跟随主窗口移动/缩放/最小化，避免跨进程 SetParent 导致 COM 死锁。
+            if official && !official_fullscreen && embed_vp.parent_hwnd != 0 {
+                sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16));
+            }
+
+            // 仅在全屏模式下启用悬浮控制面板，内嵌模式使用主界面自带控制坞。
+            let playback_bounds = if !overlay_state.fullscreen {
+                None
+            } else {
+                match overlay_state.mode.as_deref() {
+                    Some("native") => overlay_state
+                        .player_pid
+                        .and_then(|pid| process_window_rect(pid, screen_scale)),
+                    Some("official") => {
+                        if official && window.is_visible() {
+                            window_rect(&window)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            };
             let foreground_ok = foreground_pid().is_some_and(|pid| { // 绑定变量 foreground_ok
                 pid == std::process::id() || Some(pid) == overlay_state.player_pid // 执行语句
             }); // 结束代码块
@@ -1065,6 +1167,12 @@ mod windows_impl { // 声明子模块 windows_impl
     } // 结束代码块
 
     fn show_official(window: &tao::window::Window, webview: &wry::WebView, fullscreen: bool) { // 定义函数 show_official
+        let hwnd = window.hwnd() as Hwnd;
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_TOOLWINDOW) as isize);
+        }
         window.set_visible(true); // 执行语句
         if fullscreen { // 条件判断
             window.set_decorations(false); // 执行语句
@@ -1080,6 +1188,66 @@ mod windows_impl { // 声明子模块 windows_impl
                       window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();"; // 执行语句
         let _ = webview.evaluate_script(script); // 绑定变量 _
     } // 结束代码块
+
+    const GWLP_HWNDPARENT: i32 = -8;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+
+    /// 将官方 WebView2 宿主窗口作为主窗口的 owned popup 精确贴合到内嵌舞台。
+    fn sync_official_embed(
+        window: &tao::window::Window,
+        _webview: &wry::WebView,
+        vp: LiveEmbedViewport,
+        last: &mut Option<(i32, i32, i32, i32, bool)>,
+    ) {
+        if vp.parent_hwnd == 0 {
+            window.set_visible(false);
+            return;
+        }
+        let parent_visible = unsafe {
+            IsWindowVisible(vp.parent_hwnd) != 0 && IsIconic(vp.parent_hwnd) == 0
+        };
+        let want_visible = vp.visible && parent_visible && vp.width > 1 && vp.height > 1;
+        if !want_visible {
+            if last.is_none_or(|(_, _, _, _, vis)| vis) {
+                window.set_visible(false);
+                *last = Some((0, 0, 0, 0, false));
+            }
+            return;
+        }
+        let mut origin = Point { x: vp.x, y: vp.y };
+        let ok = unsafe { ClientToScreen(vp.parent_hwnd, &mut origin) != 0 };
+        if !ok {
+            return;
+        }
+        let key = (origin.x, origin.y, vp.width, vp.height, true);
+        if *last == Some(key) {
+            return;
+        }
+        window.set_fullscreen(None);
+        window.set_decorations(false);
+        let hwnd = window.hwnd() as Hwnd;
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, vp.parent_hwnd);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TOOLWINDOW == 0 {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) as isize);
+            }
+            SetWindowPos(
+                hwnd as *mut std::ffi::c_void,
+                std::ptr::null_mut(),
+                origin.x,
+                origin.y,
+                vp.width,
+                vp.height,
+                0x0010 | 0x0020 | 0x0040, // SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+            );
+        }
+        if !window.is_visible() {
+            window.set_visible(true);
+        }
+        *last = Some(key);
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq)] // 派生常用特征实现
     struct ScreenRect { // 定义结构体 ScreenRect
@@ -1294,6 +1462,10 @@ mod windows_impl { // 声明子模块 windows_impl
         fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process_id: *mut u32) -> u32; // 定义函数 GetWindowThreadProcessId
         fn GetWindowRect(window: *mut std::ffi::c_void, rect: *mut Rect) -> i32; // 定义函数 GetWindowRect
         fn IsWindowVisible(window: Hwnd) -> i32; // 定义函数 IsWindowVisible
+        fn IsIconic(window: Hwnd) -> i32; // 判断窗口是否最小化
+        fn ClientToScreen(window: Hwnd, point: *mut Point) -> i32; // 客户区坐标转屏幕坐标
+        fn GetWindowLongPtrW(window: Hwnd, index: i32) -> isize;
+        fn SetWindowLongPtrW(window: Hwnd, index: i32, new_long: isize) -> isize;
         fn EnumWindows( // 定义函数 EnumWindows
             callback: Option<unsafe extern "system" fn(Hwnd, isize) -> i32>, // 字段/参数 callback
             lparam: isize, // 字段/参数 lparam

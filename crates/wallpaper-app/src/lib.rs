@@ -3,7 +3,7 @@
 pub mod application; // 声明子模块 application
 pub mod instances; // 声明子模块 instances
 
-#[cfg(any(not(feature = "sense"), not(feature = "peripherals"), not(feature = "live")))] // 条件编译属性
+#[cfg(any(not(feature = "sense"), not(feature = "peripherals"), not(feature = "live"), not(feature = "remote")))] // 条件编译属性
 mod stubs; // 声明子模块 stubs
 
 #[cfg(feature = "sense")] // 条件编译属性
@@ -31,9 +31,14 @@ pub use wp_engine_live as live_api; // 引入模块 wp_engine_live as live_api
 #[cfg(not(feature = "live"))] // 条件编译属性
 pub use stubs::live_stub as live_api; // 引入模块 stubs::live_stub as live_api
 
-#[cfg(all(feature = "sense", feature = "peripherals", feature = "live"))] // 条件编译属性
+#[cfg(feature = "remote")] // 条件编译属性
+pub use wp_engine_remote as remote_api; // 引入模块 wp_engine_remote as remote_api
+#[cfg(not(feature = "remote"))] // 条件编译属性
+pub use stubs::remote_stub as remote_api; // 引入模块 stubs::remote_stub as remote_api
+
+#[cfg(all(feature = "sense", feature = "peripherals", feature = "live", feature = "remote"))] // 条件编译属性
 pub use wp_ui_pages as pages_api; // 引入模块 wp_ui_pages as pages_api
-#[cfg(not(all(feature = "sense", feature = "peripherals", feature = "live")))] // 条件编译属性
+#[cfg(not(all(feature = "sense", feature = "peripherals", feature = "live", feature = "remote")))] // 条件编译属性
 pub use stubs::pages_stub as pages_api; // 引入模块 stubs::pages_stub as pages_api
 
 pub use eframe::egui; // 引入模块 eframe::egui

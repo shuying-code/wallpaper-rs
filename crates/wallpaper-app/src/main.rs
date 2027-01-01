@@ -15,6 +15,11 @@ fn main() -> eframe::Result<()> { // 定义函数 main
         std::process::exit(code); // 字段/参数 std
     } // 结束代码块
 
+    #[cfg(feature = "remote")] // 条件编译属性
+    if let Some(code) = wp_engine_remote::handle_internal_args(&args) { // 模式匹配条件分支
+        std::process::exit(code); // 字段/参数 std
+    } // 结束代码块
+
     if let Some((action, rest)) = wp_infra_platform::platform::elevate::pending_helper_call(&args) { // 模式匹配条件分支
         std::process::exit(wp_infra_platform::platform::elevate::run_helper_action( // 字段/参数 std
             &action, // 执行语句

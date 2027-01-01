@@ -265,15 +265,26 @@ impl Mpv { // 实现方法或特征
         volume: f64, // 字段/参数 volume
         muted: bool, // 字段/参数 muted
     ) -> Result<Self, String> { // 执行语句
+        Self::start_live_embedded(stream_url, title, volume, muted, None) // 执行语句
+    } // 结束代码块
+
+    /// 启动可内嵌到桌面窗口（`--wid=<hwnd>`）的直播 mpv。
+    pub fn start_live_embedded( // 定义公开函数 start_live_embedded
+        stream_url: &str, // 字段/参数 stream_url
+        title: &str, // 字段/参数 title
+        volume: f64, // 字段/参数 volume
+        muted: bool, // 字段/参数 muted
+        wid: Option<isize>, // 字段/参数 wid
+    ) -> Result<Self, String> { // 执行语句
         if !safe_live_url(stream_url) { // 条件判断
             return Err("直播地址不是安全的 HTTPS HLS".to_string()); // 返回结果
         } // 结束代码块
-        Self::start_impl(true, Some((stream_url, title)), volume, muted) // 执行语句
+        Self::start_impl(true, Some((stream_url, title, wid)), volume, muted) // 执行语句
     } // 结束代码块
 
     fn start_impl( // 定义函数 start_impl
         video: bool, // 字段/参数 video
-        live: Option<(&str, &str)>, // 字段/参数 live
+        live: Option<(&str, &str, Option<isize>)>, // 字段/参数 live
         initial_volume: f64, // 字段/参数 initial_volume
         initial_muted: bool, // 字段/参数 initial_muted
     ) -> Result<Self, String> { // 执行语句
@@ -300,7 +311,7 @@ impl Mpv { // 实现方法或特征
                 std::path::PathBuf::from(log).display() // 字段/参数 std
             )); // 执行语句
         } // 结束代码块
-        if let Some((_, title)) = live { // 模式匹配条件分支
+        if let Some((_, title, wid)) = live { // 模式匹配条件分支
             cmd.arg("--idle=no") // 执行语句
                 .arg("--cache=yes") // 调用方法 arg
                 .arg("--demuxer-max-bytes=128MiB") // 调用方法 arg
@@ -312,6 +323,12 @@ impl Mpv { // 实现方法或特征
                      AppleWebKit/537.36 (KHTML, like Gecko) \
                      Chrome/131.0.0.0 Safari/537.36", // 执行语句
                 ); // 执行语句
+            if let Some(hwnd) = wid.filter(|h| *h != 0) { // 模式匹配条件分支
+                cmd.arg(format!("--wid={hwnd}")) // 调用方法 arg
+                    .arg("--osc=no") // 调用方法 arg
+                    .arg("--osd-bar=no") // 调用方法 arg
+                    .arg("--keepaspect=yes"); // 调用方法 arg
+            } // 结束代码块
         } else { // 否则分支
             cmd.arg("--idle=yes") // 执行语句
                 .arg("--title=Wallpaper Studio · 媒体播放器"); // 调用方法 arg
@@ -321,7 +338,7 @@ impl Mpv { // 实现方法或特征
         } else { // 否则分支
             cmd.arg("--force-window=yes"); // 执行语句
         } // 结束代码块
-        if let Some((stream_url, _)) = live { // 模式匹配条件分支
+        if let Some((stream_url, _, _)) = live { // 模式匹配条件分支
             cmd.arg(stream_url); // 执行语句
         } // 结束代码块
         #[cfg(windows)] // 条件编译属性
@@ -364,7 +381,7 @@ impl Mpv { // 实现方法或特征
             next_id: 1, // 字段/参数 next_id
             state: State { // 字段/参数 state
                 active: true, // 字段/参数 active
-                title: live.map(|(_, title)| title.to_string()).unwrap_or_default(), // 字段/参数 title
+                title: live.map(|(_, title, _)| title.to_string()).unwrap_or_default(), // 字段/参数 title
                 volume: initial_volume, // 字段/参数 volume
                 muted: initial_muted, // 字段/参数 muted
                 ..State::default() // 链式调用

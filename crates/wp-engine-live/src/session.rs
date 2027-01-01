@@ -4,8 +4,10 @@
 //! mpv 子进程命令行中；失败提示只包含频道与原因，不包含 token / query。
 
 use super::bridge::{formats_high_to_low, BridgeEvent, LiveInfo, StreamFormat}; // 引入模块 super::bridge::
+use super::embed::{EmbedEvent, LiveEmbedHost}; // 引入模块 super::embed::
 use super::host::{HostCommand, HostEvent, LiveHost}; // 引入模块 super::host::
 use wp_engine_peripherals::media::Mpv; // 引入模块 wp_engine_peripherals::media::Mpv
+use wp_domain::contracts::live::LiveEmbedViewport; // 引入模块 wp_domain::contracts::live::LiveEmbedViewport
 use wp_domain::domain::live::model::{Channel, ChannelCatalog, OverlayState, QualityOption}; // 引入模块 wp_domain::domain::live::model::
 use std::sync::mpsc::{self, Receiver}; // 引入模块 std::sync::mpsc::
 use std::time::{Duration, Instant}; // 引入模块 std::time::
@@ -38,6 +40,9 @@ pub struct LiveController { // 定义结构体 LiveController
     route_note: Option<String>, // 字段/参数 route_note
     last_overlay: OverlayState, // 字段/参数 last_overlay
     transition_pending: bool, // 字段/参数 transition_pending
+    embed_host: Option<LiveEmbedHost>, // 字段/参数 embed_host
+    embed_viewport: LiveEmbedViewport, // 字段/参数 embed_viewport
+    last_sent_embed: Option<LiveEmbedViewport>, // 字段/参数 last_sent_embed
 } // 结束代码块
 
 impl Default for LiveController { // 实现方法或特征
@@ -69,12 +74,15 @@ impl LiveController { // 实现方法或特征
             volume: VOLUME_DEFAULT, // 字段/参数 volume
             muted: false, // 字段/参数 muted
             native_fullscreen: false, // 字段/参数 native_fullscreen
-            official_fullscreen: true, // 字段/参数 official_fullscreen
+            official_fullscreen: false, // 字段/参数 official_fullscreen
             started_at: None, // 字段/参数 started_at
             error: None, // 字段/参数 error
             route_note: None, // 字段/参数 route_note
             last_overlay: OverlayState::default(), // 字段/参数 last_overlay
             transition_pending: false, // 字段/参数 transition_pending
+            embed_host: None, // 字段/参数 embed_host
+            embed_viewport: LiveEmbedViewport::default(), // 字段/参数 embed_viewport
+            last_sent_embed: None, // 字段/参数 last_sent_embed
         } // 结束代码块
     } // 结束代码块
 
@@ -101,6 +109,7 @@ impl LiveController { // 实现方法或特征
                 LivePhase::Official => self.official_fullscreen, // 匹配分支处理
                 _ => false, // 匹配分支处理
             }, // 结束代码块
+            embedded: self.is_embedded(), // 字段/参数 embedded
             host_ready: self.host_ready, // 字段/参数 host_ready
             supported: super::supported(), // 字段/参数 supported
             elapsed: self.started_at.map(|started| started.elapsed()), // 字段/参数 elapsed
@@ -121,6 +130,37 @@ impl LiveController { // 实现方法或特征
             }) // 结束代码块
             .collect() // 收集为集合
     } // 结束代码块
+
+    pub fn is_embedded(&self) -> bool {
+        match self.phase {
+            LivePhase::Playing => !self.native_fullscreen && self.embed_host.is_some(),
+            LivePhase::Official => !self.official_fullscreen && self.embed_viewport.parent_hwnd != 0,
+            _ => false,
+        }
+    }
+
+    /// 每帧同步桌面端内嵌视频舞台的物理像素区域。
+    pub fn sync_embed_viewport(&mut self, viewport: LiveEmbedViewport) {
+        self.embed_viewport = viewport;
+        if let Some(host) = self.embed_host.as_mut() {
+            let show_embed = matches!(
+                self.phase,
+                LivePhase::Playing | LivePhase::StartingPlayer
+            );
+            let mut vp = viewport;
+            if !show_embed {
+                vp.visible = false;
+            }
+            host.sync(vp, self.native_fullscreen && show_embed);
+        }
+        if let Some(host) = self.host.as_mut() {
+            if self.last_sent_embed != Some(viewport) {
+                if host.send(HostCommand::EmbedBounds(viewport)).is_ok() {
+                    self.last_sent_embed = Some(viewport);
+                }
+            }
+        }
+    }
 
     fn overlay_state(&self) -> OverlayState { // 定义函数 overlay_state
         let (mode, fullscreen) = match self.phase { // 解构绑定变量
@@ -185,10 +225,15 @@ impl LiveController { // 实现方法或特征
         self.error = None; // 赋值 self.error
         self.route_note = Some("正在由官方页面完成鉴权，请稍候".to_string()); // 赋值 self.route_note
         self.last_overlay = OverlayState::default(); // 赋值 self.last_overlay
+        self.last_sent_embed = None; // 赋值 self.last_sent_embed
         self.transition_pending = false; // 赋值 self.transition_pending
 
         match LiveHost::spawn(&channel.pid) { // 模式匹配分支
-            Ok(host) => self.host = Some(host), // 返回成功结果
+            Ok(mut host) => {
+                let _ = host.send(HostCommand::EmbedBounds(self.embed_viewport));
+                self.last_sent_embed = Some(self.embed_viewport);
+                self.host = Some(host);
+            }
             Err(error) => { // 返回错误结果
                 self.fail_with(format!("无法启动直播宿主：{error}")); // 调用 fail_with
             } // 结束代码块
@@ -334,11 +379,13 @@ impl LiveController { // 实现方法或特征
                         self.mpv = Some(mpv); // 赋值 self.mpv
                         self.phase = LivePhase::Playing; // 赋值 self.phase
                         self.started_at = Some(Instant::now()); // 赋值 self.started_at
-                        if self.native_fullscreen { // 条件判断
-                            if let Some(mpv) = self.mpv.as_mut() { // 模式匹配条件分支
-                                let _ = mpv.set_fullscreen(true); // 绑定变量 _
-                            } // 结束代码块
-                        } // 结束代码块
+                        if let Some(embed) = self.embed_host.as_mut() {
+                            embed.sync(self.embed_viewport, self.native_fullscreen);
+                        } else if self.native_fullscreen {
+                            if let Some(mpv) = self.mpv.as_mut() {
+                                let _ = mpv.set_fullscreen(true);
+                            }
+                        }
                         self.finish_transition(); // 调用 finish_transition
                     } // 结束代码块
                 } // 结束代码块
@@ -347,6 +394,20 @@ impl LiveController { // 实现方法或特征
                 } // 结束代码块
             } // 结束代码块
         } // 结束代码块
+
+        if let Some(embed_ev) = self.embed_host.as_ref().and_then(LiveEmbedHost::poll_event) {
+            match embed_ev {
+                EmbedEvent::ToggleFullscreen => {
+                    let want = !self.native_fullscreen;
+                    self.set_fullscreen(want);
+                }
+                EmbedEvent::ExitFullscreen => {
+                    if self.native_fullscreen {
+                        self.set_fullscreen(false);
+                    }
+                }
+            }
+        }
 
         self.poll_mpv(); // 调用 poll_mpv
         if self // 条件判断
@@ -385,9 +446,11 @@ impl LiveController { // 实现方法或特征
         match self.phase { // 模式匹配分支
             LivePhase::Playing => { // 匹配分支处理
                 self.native_fullscreen = fullscreen; // 赋值 self.native_fullscreen
-                if let Some(mpv) = self.mpv.as_mut() { // 模式匹配条件分支
-                    let _ = mpv.set_fullscreen(fullscreen); // 绑定变量 _
-                } // 结束代码块
+                if let Some(embed) = self.embed_host.as_mut() {
+                    embed.sync(self.embed_viewport, fullscreen);
+                } else if let Some(mpv) = self.mpv.as_mut() {
+                    let _ = mpv.set_fullscreen(fullscreen);
+                }
             } // 结束代码块
             LivePhase::StartingPlayer => { // 匹配分支处理
                 self.native_fullscreen = fullscreen; // 赋值 self.native_fullscreen
@@ -542,7 +605,25 @@ impl LiveController { // 实现方法或特征
         self.phase = LivePhase::StartingPlayer; // 赋值 self.phase
         self.started_at = Some(Instant::now()); // 赋值 self.started_at
         self.error = None; // 赋值 self.error
-        self.route_note = Some("清晰流交给独立 mpv 窗口播放".to_string()); // 赋值 self.route_note
+
+        // 优先尝试创建内嵌 WS_CHILD 宿主窗口，让 mpv 渲染在主窗口舞台内。
+        let mut embed_wid = None;
+        if self.embed_viewport.parent_hwnd != 0 {
+            if self.embed_host.is_none() {
+                if let Ok(embed) = LiveEmbedHost::ensure(self.embed_viewport.parent_hwnd) {
+                    self.embed_host = Some(embed);
+                }
+            }
+            if let Some(embed) = self.embed_host.as_mut() {
+                embed.sync(self.embed_viewport, self.native_fullscreen);
+                embed_wid = Some(embed.hwnd());
+            }
+        }
+        self.route_note = Some(if embed_wid.is_some() {
+            "清晰流已内嵌到桌面播放器（点击全屏可切换整屏）".to_string()
+        } else {
+            "清晰流交给独立 mpv 窗口播放".to_string()
+        });
 
         let url = info.play_url.as_str().to_string(); // 绑定变量 url
         let volume = self.volume; // 绑定变量 volume
@@ -552,7 +633,8 @@ impl LiveController { // 实现方法或特征
         std::thread::spawn(move || { // 字段/参数 std
             let started = Instant::now(); // 绑定变量 started
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { // 绑定变量 result
-                let mut mpv = Mpv::start_live(&url, &title, volume, muted)?; // 声明可变变量 mpv
+                let mut mpv =
+                    Mpv::start_live_embedded(&url, &title, volume, muted, embed_wid)?; // 声明可变变量 mpv
                 // 给 mpv 一小段时间报告“立即退出”。HLS 正常加载时进程会
                 // 持续存活，不需要等视频真正出帧。
                 while started.elapsed() < Duration::from_millis(180) { // 条件循环
@@ -575,10 +657,15 @@ impl LiveController { // 实现方法或特征
     fn fallback_official(&mut self, note: String) { // 定义函数 fallback_official
         self.mpv_start = None; // 赋值 self.mpv_start
         self.mpv = None; // 赋值 self.mpv
+        if let Some(embed) = self.embed_host.as_mut() {
+            embed.hide();
+        }
         let Some(host) = self.host.as_mut() else { // 绑定变量 Some
             self.fail_with("直播宿主已结束，无法打开官方播放器".to_string()); // 调用 fail_with
             return; // 返回结果
         }; // 结束代码块
+        let _ = host.send(HostCommand::EmbedBounds(self.embed_viewport));
+        self.last_sent_embed = Some(self.embed_viewport);
         let fullscreen = self.official_fullscreen; // 绑定变量 fullscreen
         if let Err(error) = host.send(HostCommand::Official { fullscreen }) { // 模式匹配条件分支
             self.fail_with(error); // 调用 fail_with
@@ -644,9 +731,13 @@ impl LiveController { // 实现方法或特征
         if let Some(mut host) = self.host.take() { // 模式匹配条件分支
             host.stop(); // 执行语句
         } // 结束代码块
+        if let Some(mut embed) = self.embed_host.take() {
+            embed.hide();
+        }
+        self.last_sent_embed = None;
         self.host_ready = false; // 赋值 self.host_ready
         self.native_fullscreen = false; // 赋值 self.native_fullscreen
-        self.official_fullscreen = true; // 赋值 self.official_fullscreen
+        self.official_fullscreen = false; // 赋值 self.official_fullscreen
         self.started_at = None; // 赋值 self.started_at
         if mark_stopped { // 条件判断
             self.phase = LivePhase::Stopped; // 赋值 self.phase

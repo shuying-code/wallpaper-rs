@@ -7,6 +7,10 @@
 pub mod hardware; // 声明子模块 hardware
 #[cfg(feature = "live")] // 条件编译属性
 pub mod live; // 声明子模块 live
+#[cfg(feature = "remote")] // 条件编译属性
+pub mod remote; // 声明子模块 remote
+#[cfg(feature = "remote")] // 条件编译属性
+mod remote_input; // 声明子模块 remote_input
 #[cfg(feature = "peripherals")] // 条件编译属性
 pub mod media; // 声明子模块 media
 #[cfg(feature = "sense")] // 条件编译属性

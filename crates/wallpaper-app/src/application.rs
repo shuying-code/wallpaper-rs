@@ -148,6 +148,8 @@ enum Action { // 定义枚举 Action
     Media(crate::pages_api::media::MediaAction), // 调用 Media
     /// 电视直播页请求：开始 / 停止 / 窗口控制。
     Live(crate::pages_api::live::LiveAction), // 调用 Live
+    /// 远程桌面页请求：连接 / 断开 / 全屏 / 文件与目录选择。
+    Remote(crate::pages_api::remote::RemoteAction), // 调用 Remote
     ExpandAllAlbums,    // 语句
     CollapseAllAlbums,  // 语句
     RetryPermissions,   // 语句
@@ -750,6 +752,11 @@ pub struct App { // 定义结构体 App
     live: crate::live_api::LiveController, // 字段/参数 live
     /// 直播页的筛选、搜索与选中频道（不持久化）。
     live_ui: crate::pages_api::live::LiveUiState, // 字段/参数 live_ui
+    // ---- 远程桌面分区（Aurora Desk） ----
+    remote: crate::remote_api::RemoteController, // 字段/参数 remote
+    remote_ui: crate::pages_api::remote::RemoteUiState, // 字段/参数 remote_ui
+    /// 本帧电视直播内嵌舞台矩形（逻辑坐标），每帧计算后同步给宿主窗口。
+    live_stage_rect: Option<egui::Rect>, // 字段/参数 live_stage_rect
     /// 音乐库：咪咕音乐分类歌曲（只保留免费完整曲目，由本程序 mpv 播放）。
     music_library: crate::media_api::musiclib::MusicLibrary, // 字段/参数 music_library
     /// 音乐库专用播放器：与本地音乐播放器完全隔离。
@@ -1007,6 +1014,9 @@ impl App { // 实现方法或特征
             media_state: crate::media_api::State::default(), // 字段/参数 media_state
             live: crate::live_api::LiveController::new(), // 字段/参数 live
             live_ui: crate::pages_api::live::LiveUiState::default(), // 字段/参数 live_ui
+            remote: crate::remote_api::RemoteController::new(), // 字段/参数 remote
+            remote_ui: crate::pages_api::remote::RemoteUiState::default(), // 字段/参数 remote_ui
+            live_stage_rect: None, // 字段/参数 live_stage_rect
             music_library: crate::media_api::musiclib::MusicLibrary::new(), // 字段/参数 music_library
             library_mpv: None, // 字段/参数 library_mpv
             library_state: crate::media_api::State::default(), // 字段/参数 library_state
@@ -1041,6 +1051,9 @@ impl App { // 实现方法或特征
                     "music-library" | "musiclibrary" | "migu" => Tab::MusicLibrary, // 咪咕音乐库
                     "video" | "videos" => Tab::Video,     // 视频
                     "live" | "tv" | "television" => Tab::Live, // 电视直播
+                    "remote" | "aurora" => Tab::RemoteConnect, // 远程连接
+                    "remote-host" | "host" => Tab::RemoteHost, // 本机共享
+                    "remote-settings" => Tab::RemoteSettings, // 远程设置
                     "settings" => Tab::Settings,          // 匹配分支
                     "about" => Tab::About,                // 匹配分支
                     _ => Tab::Library,                    // 匹配分支
@@ -1644,6 +1657,7 @@ impl App { // 实现方法或特征
                 } // 块结束
                 Action::Media(a) => self.run_media_action(ctx, a), // 匹配分支处理
                 Action::Live(a) => self.run_live_action(a), // 匹配分支处理
+                Action::Remote(a) => self.run_remote_action(ctx, a), // 匹配分支处理
                 Action::ToggleMode => { // 匹配分支处理
                     if self.cfg.mode == Mode::Slideshow { // 条件判断
                         self.cfg.mode = Mode::Fixed; // 赋值 self.cfg.mode
@@ -2107,6 +2121,7 @@ impl App { // 实现方法或特征
         self.cfg.save(); // 执行语句
         let _ = wp_engine_wallpaper::wallpaper::livewall::stop(); // 绑定变量 _
         self.live.stop(); // 执行语句
+        self.remote.shutdown(); // 执行语句
         self.media_mpv = None; // 赋值 self.media_mpv
         self.library_mpv = None; // 赋值 self.library_mpv
         self.tray = None; // 赋值 self.tray
@@ -4518,7 +4533,7 @@ impl App { // 实现方法或特征
     fn ui_live(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) { // 定义函数 ui_live
         let snapshot = self.live.snapshot(); // 绑定变量 snapshot
         let mut page_actions = Vec::new(); // 声明可变变量 page_actions
-        crate::pages_api::live::ui( // 字段/参数 crate
+        self.live_stage_rect = crate::pages_api::live::ui( // 字段/参数 crate
             ui, // 传入或列举 ui
             &snapshot, // 执行语句
             self.live.channels(), // 执行语句
@@ -4528,6 +4543,145 @@ impl App { // 实现方法或特征
         ); // 执行语句
         actions.extend(page_actions.into_iter().map(Action::Live)); // 执行语句
     } // 结束代码块
+
+    fn ui_remote(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let mut page_actions = Vec::new();
+        match self.tab {
+            Tab::RemoteConnect => crate::pages_api::remote::connect_ui(
+                ui,
+                &mut self.remote,
+                &mut self.remote_ui,
+                &mut page_actions,
+                self.compact,
+            ),
+            Tab::RemoteHost => crate::pages_api::remote::host_ui(
+                ui,
+                &mut self.remote,
+                &mut self.remote_ui,
+                &mut page_actions,
+                self.compact,
+            ),
+            Tab::RemoteSettings => crate::pages_api::remote::settings_ui(
+                ui,
+                &mut self.remote,
+                &mut page_actions,
+            ),
+            _ => {}
+        }
+        actions.extend(page_actions.into_iter().map(Action::Remote));
+    }
+
+    fn run_remote_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: crate::pages_api::remote::RemoteAction,
+    ) {
+        use crate::pages_api::remote::RemoteAction;
+        match action {
+            RemoteAction::Connect { code, password } => {
+                self.remote.attach_window(self.window_hwnd);
+                let repaint_ctx = ctx.clone();
+                if let Err(err) = self.remote.connect(&code, &password, move || {
+                    repaint_ctx.request_repaint();
+                }) {
+                    self.status = format!("远程连接失败：{err}");
+                } else {
+                    self.status = "正在连接远程桌面…".to_string();
+                }
+            }
+            RemoteAction::Disconnect => {
+                if self.remote.fullscreen {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                }
+                self.remote.disconnect();
+                self.status = "已断开远程桌面".to_string();
+            }
+            RemoteAction::ToggleFullscreen => {
+                let want = !self.remote.fullscreen;
+                self.remote.fullscreen = want;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(want));
+            }
+            RemoteAction::PickSendFile => {
+                #[cfg(not(target_os = "android"))]
+                if let Some(path) = rfd::FileDialog::new().pick_file() {
+                    self.remote.send_file(path);
+                }
+            }
+            RemoteAction::PickDownloadDir => {
+                #[cfg(not(target_os = "android"))]
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.remote.settings.file_download_dir = dir.display().to_string();
+                    self.remote.save_settings();
+                }
+            }
+            RemoteAction::PickShareDir => {
+                #[cfg(not(target_os = "android"))]
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.remote.settings.file_share_dir = dir.display().to_string();
+                    self.remote.save_settings();
+                }
+            }
+            RemoteAction::OpenHostTab => {
+                self.tab = Tab::RemoteHost;
+            }
+            RemoteAction::OpenSettingsTab => {
+                self.tab = Tab::RemoteSettings;
+            }
+            RemoteAction::RestartElevated => {
+                match wp_infra_platform::platform::elevate::relaunch_elevated() {
+                    Ok(true) => self.exit_for_elevated_restart(),
+                    Ok(false) => self.status = "当前已经是管理员权限".to_string(),
+                    Err(error) => self.status = error,
+                }
+            }
+            RemoteAction::CopyText(text) => {
+                ctx.copy_text(text);
+                self.status = "已复制共享会话码与密码".to_string();
+            }
+        }
+    }
+
+    fn tick_remote(&mut self, ctx: &egui::Context) {
+        self.remote.attach_window(self.window_hwnd);
+        self.remote.tick(ctx);
+        if self.remote.is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(
+                if self.remote.is_live() { 16 } else { 150 },
+            ));
+        }
+    }
+
+    fn sync_live_embed_viewport(&mut self, ctx: &egui::Context) {
+        let modal_open = self.quit_prompt || self.sense_lock_ui || self.sense_enroll.is_some();
+        let on_live_tab = self.tab == Tab::Live;
+        let visible = on_live_tab && !modal_open && !self.window_hidden && !self.window_minimized(ctx);
+        let ppp = ctx.pixels_per_point();
+        let vp = if visible {
+            if let Some(rect) = self.live_stage_rect {
+                wp_domain::contracts::live::LiveEmbedViewport {
+                    parent_hwnd: self.window_hwnd,
+                    x: (rect.left() * ppp).round() as i32,
+                    y: (rect.top() * ppp).round() as i32,
+                    width: (rect.width() * ppp).round().max(1.0) as i32,
+                    height: (rect.height() * ppp).round().max(1.0) as i32,
+                    visible: true,
+                }
+            } else {
+                wp_domain::contracts::live::LiveEmbedViewport {
+                    parent_hwnd: self.window_hwnd,
+                    visible: false,
+                    ..Default::default()
+                }
+            }
+        } else {
+            wp_domain::contracts::live::LiveEmbedViewport {
+                parent_hwnd: self.window_hwnd,
+                visible: false,
+                ..Default::default()
+            }
+        };
+        self.live.sync_embed_viewport(vp);
+    }
 
     fn run_live_action(&mut self, action: crate::pages_api::live::LiveAction) { // 定义函数 run_live_action
         use crate::pages_api::live::LiveAction; // 引入模块 crate::pages_api::live::LiveAction
@@ -8099,6 +8253,23 @@ impl App { // 实现方法或特征
                                     ui_kit::status_pill(ui, "待播放", theme::faint()); // 字段/参数 ui_kit
                                 } // 结束代码块
                             } // 结束代码块
+                            Section::Remote => {
+                                if self.remote.is_live() {
+                                    ui_kit::status_pill(ui, "远控已连接", theme::mint());
+                                } else if self.remote.is_connecting() {
+                                    ui_kit::status_pill(ui, "正在连接…", theme::amber());
+                                } else {
+                                    ui_kit::status_pill(ui, "未连接", theme::faint());
+                                }
+                                if self.remote.share_running {
+                                    ui_kit::badge(
+                                        ui,
+                                        "本机共享中",
+                                        theme::accent_soft(),
+                                        theme::accent(),
+                                    );
+                                }
+                            }
                         } // 结束代码块
                     } // 结束代码块
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { // 执行语句
@@ -8793,11 +8964,20 @@ impl App { // 实现方法或特征
                         }); // 结束代码块
                     } // 结束代码块
                     Tab::Live => { // 匹配分支处理
-                        vscroll().show(ui, |ui| { // 调用 vscroll
-                            self.ui_live(ui, actions); // 调用 ui_live
-                            ui.add_space(24.0); // 执行语句
-                        }); // 结束代码块
+                        if self.compact {
+                            vscroll().show(ui, |ui| {
+                                self.ui_live(ui, actions);
+                                ui.add_space(24.0);
+                            });
+                        } else {
+                            // 桌面端影院式内嵌布局：不包外层滚动，确保视频舞台与子窗口严丝合缝。
+                            self.ui_live(ui, actions);
+                        }
                     } // 结束代码块
+                    Tab::RemoteConnect if self.remote.is_live() => {
+                        // 远控活跃会话使用铺满画布，不包外层滚动。
+                        self.ui_remote(ui, actions);
+                    }
                     // 移动端 / 窄窗：硬件四页不在移动端实现（没有 Aura COM 与设备
                     // 通道）。这里给一张说明卡，而不是灰掉假装存在。
                     Tab::Dashboard // 执行语句
@@ -8855,6 +9035,9 @@ impl App { // 实现方法或特征
                                             self.ui_hardware_settings(ui, actions) // 调用 ui_hardware_settings
                                         } // 结束代码块
                                         Tab::SenseSettings => self.ui_sense_settings(ui, actions), // 匹配分支处理
+                                        Tab::RemoteConnect | Tab::RemoteHost | Tab::RemoteSettings => {
+                                            self.ui_remote(ui, actions)
+                                        }
                                         Tab::About => self.ui_about(ui), // 匹配分支
                                         Tab::Web4k => {}                 // 已在上面单独渲染
                                     } // 块结束
@@ -12976,22 +13159,28 @@ impl eframe::App for App { // 实现方法或特征
         self.tick_media(ctx); // 调用 tick_media
         self.tick_music_library(ctx); // 调用 tick_music_library
         self.tick_live(ctx); // 调用 tick_live
-        self.draw_header(ctx, &mut actions); // 语句
-        if self.compact { // 条件判断
-            // 条件分支
-            if self.nav_from_mobile { // 条件判断
-                if self.draw_mobile_page_header(ctx, &mut actions) { // 条件判断
-                    self.nav_from_mobile = false; // 赋值 self.nav_from_mobile
+        self.tick_remote(ctx); // 调用 tick_remote
+        let remote_fs = self.tab == Tab::RemoteConnect && self.remote.is_live() && self.remote.fullscreen;
+        if !remote_fs {
+            self.draw_header(ctx, &mut actions); // 语句
+            if self.compact { // 条件判断
+                // 条件分支
+                if self.nav_from_mobile { // 条件判断
+                    if self.draw_mobile_page_header(ctx, &mut actions) { // 条件判断
+                        self.nav_from_mobile = false; // 赋值 self.nav_from_mobile
+                    } // 结束代码块
+                } else { // 否则分支
+                    self.draw_bottom_nav(ctx); // 语句
                 } // 结束代码块
             } else { // 否则分支
-                self.draw_bottom_nav(ctx); // 语句
-            } // 结束代码块
-        } else { // 否则分支
-            // 语句
-            self.draw_sidebar(ctx); // 语句
-        } // 块结束
-        self.draw_status_bar(ctx); // 语句
+                // 语句
+                self.draw_sidebar(ctx); // 语句
+            } // 块结束
+            self.draw_status_bar(ctx); // 语句
+        }
+        self.live_stage_rect = None;
         self.draw_center(ctx, &mut actions); // 语句
+        self.sync_live_embed_viewport(ctx); // 同步内嵌直播子窗口矩形与显隐
         self.draw_face_enroll_overlay(ctx); // 调用 draw_face_enroll_overlay
         self.apply(ctx, actions); // 语句
         self.draw_quit_prompt(ctx); // 智能感知开启时，关窗先确认是否彻底退出
@@ -13049,6 +13238,7 @@ impl eframe::App for App { // 实现方法或特征
         self.shutdown_sense(); // 调用 shutdown_sense
         self.cfg.save(); // 语句
         self.live.stop(); // 执行语句
+        self.remote.shutdown(); // 执行语句
         self.media_mpv = None; // 赋值 self.media_mpv
         self.library_mpv = None; // 赋值 self.library_mpv
     } // 块结束
@@ -13152,6 +13342,9 @@ fn tab_from_index(i: usize) -> Tab { // 定义函数 tab_from_index
         22 => Tab::Keyboard, // 匹配分支处理
         23 => Tab::Mouse, // 匹配分支处理
         24 => Tab::AduGuard, // 匹配分支处理
+        25 => Tab::RemoteConnect, // 匹配分支处理
+        26 => Tab::RemoteHost, // 匹配分支处理
+        27 => Tab::RemoteSettings, // 匹配分支处理
         _ => Tab::Web4k, // 匹配分支
     } // 块结束
 } // 块结束
@@ -13322,12 +13515,15 @@ fn tab_subtitle(tab: Tab) -> &'static str { // 定义函数 tab_subtitle
         Tab::Music => "本地音乐库 · 后台播放", // 匹配分支处理
         Tab::MusicLibrary => "全渠道在线乐库 · 分类歌曲 · 仅免费曲目", // 匹配分支处理
         Tab::Video => "本地视频库 · 独立播放窗口", // 匹配分支处理
-        Tab::Live => "央视 / 卫视 · 官方鉴权 · 独立播放窗口", // 匹配分支处理
+        Tab::Live => "央视 / 卫视 · 官方鉴权 · 桌面内嵌播放", // 匹配分支处理
         Tab::WallpaperSettings => "显示方式 · 扫描 · 每日壁纸", // 匹配分支处理
         Tab::MusicSettings => "音乐目录 · 音乐音量 · 音乐循环", // 匹配分支处理
         Tab::VideoSettings => "视频目录 · 视频音量 · 视频循环", // 匹配分支处理
         Tab::HardwareSettings => "服务 · 灯效 · 风扇", // 匹配分支处理
         Tab::SenseSettings => "感知开关 · 摄像头 · 隐私", // 匹配分支处理
+        Tab::RemoteConnect => "Aurora Desk · 远程连接与控制", // 匹配分支处理
+        Tab::RemoteHost => "本机共享会话码 · 密码管理", // 匹配分支处理
+        Tab::RemoteSettings => "中继 / P2P · 帧率 · 文件传输目录", // 匹配分支处理
         Tab::Settings => "外观 · 行为 · 托盘 · 上报", // 匹配分支处理
         Tab::About => "版本 · 平台能力 · 反馈", // 匹配分支处理
     } // 结束代码块
@@ -13647,7 +13843,8 @@ fn paint_tab_icon(p: &egui::Painter, rect: egui::Rect, tab: Tab, color: Color32)
         | Tab::MusicSettings // 执行语句
         | Tab::VideoSettings // 执行语句
         | Tab::HardwareSettings // 执行语句
-        | Tab::SenseSettings => { // 匹配分支处理
+        | Tab::SenseSettings // 执行语句
+        | Tab::RemoteSettings => { // 匹配分支处理
             p.circle_stroke(c, r * 0.42, s); // 执行语句
             p.circle_stroke(c, r * 0.78, Stroke::new(1.3_f32, color)); // 执行语句
             for i in 0..8 { // 遍历循环
@@ -13655,6 +13852,36 @@ fn paint_tab_icon(p: &egui::Painter, rect: egui::Rect, tab: Tab, color: Color32)
                 line(polar(a, 0.78), polar(a, 0.98)); // 调用 line
             } // 结束代码块
         } // 结束代码块
+        // 远程连接 / 本机共享：屏幕 + 双向连接线。
+        Tab::RemoteConnect | Tab::RemoteHost => {
+            let screen = egui::Rect::from_center_size(
+                egui::pos2(c.x, c.y - r * 0.14),
+                Vec2::new(r * 1.55, r * 1.1),
+            );
+            p.rect_stroke(screen, Rounding::same(2.2), s);
+            line(
+                egui::pos2(c.x - r * 0.45, c.y + r * 0.62),
+                egui::pos2(c.x + r * 0.45, c.y + r * 0.62),
+            );
+            line(
+                egui::pos2(c.x, screen.bottom()),
+                egui::pos2(c.x, c.y + r * 0.62),
+            );
+            let arrow_dir = if tab == Tab::RemoteConnect { 1.0 } else { -1.0 };
+            let ay = screen.center().y;
+            line(
+                egui::pos2(c.x - r * 0.34, ay),
+                egui::pos2(c.x + r * 0.34, ay),
+            );
+            line(
+                egui::pos2(c.x + r * 0.34 * arrow_dir, ay),
+                egui::pos2(c.x + r * 0.1 * arrow_dir, ay - r * 0.22),
+            );
+            line(
+                egui::pos2(c.x + r * 0.34 * arrow_dir, ay),
+                egui::pos2(c.x + r * 0.1 * arrow_dir, ay + r * 0.22),
+            );
+        }
         // 信息：关于。
         Tab::About => { // 匹配分支处理
             p.circle_stroke(c, r * 0.8, s); // 执行语句
@@ -13801,6 +14028,27 @@ fn paint_section_icon(p: &egui::Painter, rect: egui::Rect, s: Section, color: Co
                 Stroke::new(1.3_f32, color), // 执行语句
             ); // 执行语句
         } // 结束代码块
+        // 远程桌面：双显示器互联图标。
+        Section::Remote => {
+            let back = egui::Rect::from_center_size(
+                egui::pos2(c.x + r * 0.24, c.y - r * 0.22),
+                Vec2::new(r * 1.1, r * 0.78),
+            );
+            let front = egui::Rect::from_center_size(
+                egui::pos2(c.x - r * 0.2, c.y + r * 0.18),
+                Vec2::new(r * 1.18, r * 0.84),
+            );
+            p.rect_stroke(back, Rounding::same(2.0), Stroke::new(1.25_f32, color));
+            p.rect_filled(front, Rounding::same(2.0), theme::bg());
+            p.rect_stroke(front, Rounding::same(2.0), stroke);
+            p.line_segment(
+                [
+                    egui::pos2(front.center().x - r * 0.3, front.bottom() + r * 0.2),
+                    egui::pos2(front.center().x + r * 0.3, front.bottom() + r * 0.2),
+                ],
+                Stroke::new(1.25_f32, color),
+            );
+        }
     } // 结束代码块
 } // 结束代码块
 
@@ -13927,6 +14175,7 @@ fn section_hint(s: Section) -> &'static str { // 定义函数 section_hint
         Section::Video => "本地视频 · 电视直播", // 匹配分支处理
         Section::Hardware => "Aura 灯效 · 键盘 · 鼠标 · 风扇", // 匹配分支处理
         Section::Sense => "人走锁屏 · 人回提示", // 匹配分支处理
+        Section::Remote => "远程连接 · 本机共享 · 端到端加密", // 匹配分支处理
     } // 结束代码块
 } // 结束代码块
 
@@ -13938,6 +14187,7 @@ fn section_code(s: Section) -> &'static str { // 定义函数 section_code
         Section::Video => "VIDEO", // 匹配分支处理
         Section::Hardware => "HARDWARE", // 匹配分支处理
         Section::Sense => "SENTINEL", // 匹配分支处理
+        Section::Remote => "REMOTE", // 匹配分支处理
     } // 结束代码块
 } // 结束代码块
 

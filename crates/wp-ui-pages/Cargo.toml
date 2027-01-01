@@ -11,13 +11,15 @@ path = "src/lib.rs"
 crate-type = ["rlib"]
 
 [features]
-default = ["sense", "peripherals", "live"]
+default = ["sense", "peripherals", "live", "remote"]
 sense = []
 peripherals = []
 live = []
+remote = ["dep:wp-engine-remote"]
 
 [dependencies]
 wp-domain.workspace = true
 wp-ui-kit.workspace = true
+wp-engine-remote = { workspace = true, optional = true }
 eframe.workspace = true
 egui.workspace = true

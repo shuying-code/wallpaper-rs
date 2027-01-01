@@ -37,6 +37,17 @@ impl LivePhase { // 实现方法或特征
     } // 结束代码块
 } // 结束代码块
 
+/// 内嵌播放器在主窗口客户区内的物理像素矩形。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LiveEmbedViewport {
+    pub parent_hwnd: isize,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub visible: bool,
+}
+
 /// UI 只读快照，避免页面持有宿主或 mpv 的可变引用。
 #[derive(Clone, Debug, Default)] // 派生常用特征实现
 pub struct LiveSnapshot { // 定义结构体 LiveSnapshot
@@ -49,6 +60,7 @@ pub struct LiveSnapshot { // 定义结构体 LiveSnapshot
     pub volume: f64, // 字段/参数 volume
     pub muted: bool, // 字段/参数 muted
     pub fullscreen: bool, // 字段/参数 fullscreen
+    pub embedded: bool, // 字段/参数 embedded
     pub host_ready: bool, // 字段/参数 host_ready
     pub supported: bool, // 字段/参数 supported
     pub elapsed: Option<Duration>, // 字段/参数 elapsed
