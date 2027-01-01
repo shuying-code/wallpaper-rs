@@ -4571,6 +4571,17 @@ impl App { // 实现方法或特征
         actions.extend(page_actions.into_iter().map(Action::Remote));
     }
 
+    fn native_window_hwnd(&self) -> isize {
+        #[cfg(windows)]
+        {
+            self.window_hwnd
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    }
+
     fn run_remote_action(
         &mut self,
         ctx: &egui::Context,
@@ -4579,7 +4590,7 @@ impl App { // 实现方法或特征
         use crate::pages_api::remote::RemoteAction;
         match action {
             RemoteAction::Connect { code, password } => {
-                self.remote.attach_window(self.window_hwnd);
+                self.remote.attach_window(self.native_window_hwnd());
                 let repaint_ctx = ctx.clone();
                 if let Err(err) = self.remote.connect(&code, &password, move || {
                     repaint_ctx.request_repaint();
@@ -4642,7 +4653,7 @@ impl App { // 实现方法或特征
     }
 
     fn tick_remote(&mut self, ctx: &egui::Context) {
-        self.remote.attach_window(self.window_hwnd);
+        self.remote.attach_window(self.native_window_hwnd());
         self.remote.tick(ctx);
         if self.remote.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(
@@ -4656,10 +4667,11 @@ impl App { // 实现方法或特征
         let on_live_tab = self.tab == Tab::Live;
         let visible = on_live_tab && !modal_open && !self.window_hidden && !self.window_minimized(ctx);
         let ppp = ctx.pixels_per_point();
+        let parent_hwnd = self.native_window_hwnd();
         let vp = if visible {
             if let Some(rect) = self.live_stage_rect {
                 wp_domain::contracts::live::LiveEmbedViewport {
-                    parent_hwnd: self.window_hwnd,
+                    parent_hwnd,
                     x: (rect.left() * ppp).round() as i32,
                     y: (rect.top() * ppp).round() as i32,
                     width: (rect.width() * ppp).round().max(1.0) as i32,
@@ -4668,14 +4680,14 @@ impl App { // 实现方法或特征
                 }
             } else {
                 wp_domain::contracts::live::LiveEmbedViewport {
-                    parent_hwnd: self.window_hwnd,
+                    parent_hwnd,
                     visible: false,
                     ..Default::default()
                 }
             }
         } else {
             wp_domain::contracts::live::LiveEmbedViewport {
-                parent_hwnd: self.window_hwnd,
+                parent_hwnd,
                 visible: false,
                 ..Default::default()
             }

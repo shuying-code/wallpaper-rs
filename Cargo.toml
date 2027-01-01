@@ -42,7 +42,7 @@ aurora-client-core = { path = "crates/aurora-client-core" }
 aurora-video = { path = "crates/aurora-video" }
 aurora-viewer = { path = "crates/aurora-viewer" }
 aurora-host = { path = "crates/aurora-host" }
-wp-ui-pages = { path = "crates/wp-ui-pages" }
+wp-ui-pages = { path = "crates/wp-ui-pages", default-features = false }
 wallpaper-rs = { path = "crates/wallpaper-app" }
 
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
