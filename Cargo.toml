@@ -57,7 +57,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 tract-onnx = "0.23"
 nokhwa = { version = "0.10", features = ["input-native"] }
 ureq = { version = "2", default-features = false, features = ["tls", "native-certs", "json", "cookies"] }
-rfd = "0.14"
+rfd = "0.18"
 tray-icon = "0.26"
 wry = "0.57.3"
 tao = "0.37.3"
