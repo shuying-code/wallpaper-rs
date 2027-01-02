@@ -541,7 +541,7 @@ impl LiveController { // 实现方法或特征
                 } // 结束代码块
             } // 结束代码块
             HostEvent::Bridge(BridgeEvent::Playback(status)) => { // 匹配分支处理
-                if status.kind == "playback_error" { // 条件判断
+                if status.kind == "playback_error" && self.phase != LivePhase::Failed { // 条件判断
                     if let Some(message) = status.message { // 模式匹配条件分支
                         self.error = Some(format!("官方播放器提示：{message}")); // 赋值 self.error
                     } // 结束代码块
@@ -550,7 +550,7 @@ impl LiveController { // 实现方法或特征
             HostEvent::Bridge(BridgeEvent::Error { code, message }) => { // 匹配分支处理
                 if code.as_deref() == Some("geo_blocked") && self.phase == LivePhase::Authenticating {
                     self.fail_with(message);
-                } else {
+                } else if self.phase != LivePhase::Failed {
                     self.error = Some(format!("官方页面：{message}")); // 赋值 self.error
                 }
             } // 结束代码块
@@ -958,5 +958,35 @@ mod tests { // 声明子模块 tests
         controller.paused = true;
         controller.stop();
         assert!(!controller.snapshot().paused);
+    }
+
+    #[test]
+    fn geo_blocked_error_is_not_overwritten_by_trailing_events() {
+        use crate::bridge::PlaybackStatus;
+        let mut controller = LiveController::new();
+        controller.phase = LivePhase::Authenticating;
+        let msg = "该频道受官方地区限制，当前地区暂不可播（HTTP 403）".to_string();
+        controller.handle_host_event(HostEvent::Bridge(BridgeEvent::Error {
+            code: Some("geo_blocked".to_string()),
+            message: msg.clone(),
+        }));
+        assert_eq!(controller.phase, LivePhase::Failed);
+        assert_eq!(controller.error.as_deref(), Some(msg.as_str()));
+
+        controller.handle_host_event(HostEvent::Bridge(BridgeEvent::Playback(PlaybackStatus {
+            kind: "playback_error".to_string(),
+            width: 0,
+            height: 0,
+            current_time: None,
+            backup: false,
+            message: Some("video error 0".to_string()),
+        })));
+        assert_eq!(controller.error.as_deref(), Some(msg.as_str()));
+
+        controller.handle_host_event(HostEvent::Bridge(BridgeEvent::Error {
+            code: None,
+            message: "trailing script error".to_string(),
+        }));
+        assert_eq!(controller.error.as_deref(), Some(msg.as_str()));
     }
 } // 结束代码块
