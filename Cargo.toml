@@ -63,7 +63,7 @@ wry = "0.57.3"
 tao = "0.37.3"
 windows = "0.62"
 windows-core = "0.62"
-windows-sys = { version = "0.61", default-features = false }
+windows-sys = { version = "0.101", default-features = false }
 winreg = "0.52"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "directml"] }
 objc = "0.2"
