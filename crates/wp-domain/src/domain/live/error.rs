@@ -32,7 +32,7 @@ impl std::fmt::Display for CoreError { // 实现方法或特征
             Self::MissingHost => f.write_str("播放地址缺少主机名"), // 匹配分支处理
             Self::PlayUrlTooLong => f.write_str("播放地址长度超过限制"), // 匹配分支处理
             Self::PlayUrlHasCredentials => f.write_str("播放地址包含用户凭据"), // 匹配分支处理
-            Self::NotHls => f.write_str("播放地址不是 HLS(.m3u8)"), // 匹配分支处理
+            Self::NotHls => f.write_str("播放地址不是受支持的直播流(.m3u8/.flv)"), // 匹配分支处理
             Self::MissingField(field) => write!(f, "桥消息缺少字段: {field}"), // 匹配分支处理
             Self::UnknownBridgeEvent(event) => write!(f, "未知桥消息类型: {event}"), // 匹配分支处理
             Self::ChannelNameMissing => f.write_str("频道数据缺少名称"), // 匹配分支处理

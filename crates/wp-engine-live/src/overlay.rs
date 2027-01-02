@@ -532,6 +532,8 @@ mod tests { // 声明子模块 tests
         let html = build_html(&catalog, Some("600152137")).unwrap(); // 绑定变量 html
         assert!(html.contains("CCTV1")); // 断言校验结果
         assert!(html.contains("天津卫视")); // 断言校验结果
+        assert!(html.contains("大湾区卫视")); // 断言校验结果
+        assert!(html.contains("凤凰资讯台")); // 断言校验结果
         assert!(html.contains("600152137")); // 断言校验结果
         assert!(html.contains("window.yspSetState")); // 断言校验结果
         assert!(html.contains("data-definition")); // 断言校验结果

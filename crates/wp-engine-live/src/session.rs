@@ -547,8 +547,12 @@ impl LiveController { // 实现方法或特征
                     } // 结束代码块
                 } // 结束代码块
             } // 结束代码块
-            HostEvent::Bridge(BridgeEvent::Error { message, .. }) => { // 匹配分支处理
-                self.error = Some(format!("官方页面：{message}")); // 赋值 self.error
+            HostEvent::Bridge(BridgeEvent::Error { code, message }) => { // 匹配分支处理
+                if code.as_deref() == Some("geo_blocked") && self.phase == LivePhase::Authenticating {
+                    self.fail_with(message);
+                } else {
+                    self.error = Some(format!("官方页面：{message}")); // 赋值 self.error
+                }
             } // 结束代码块
             HostEvent::Bridge(BridgeEvent::Ready { .. }) // 执行语句
             | HostEvent::Bridge(BridgeEvent::Ignored { .. }) => {} // 匹配分支处理
@@ -619,15 +623,20 @@ impl LiveController { // 实现方法或特征
             } // 结束代码块
             RouteDecision::Official => { // 匹配分支处理
                 self.definition = definition_label(&info); // 赋值 self.definition
-                self.fallback_official("该频道由官方加密播放器播放".to_string()); // 调用 fallback_official
+                let note = if info.play_url.is_flv() {
+                    "该频道由官方播放器播放"
+                } else {
+                    "该频道由官方加密播放器播放"
+                };
+                self.fallback_official(note.to_string()); // 调用 fallback_official
             } // 结束代码块
             RouteDecision::Native => { // 匹配分支处理
-                self.start_native(info, channel.name.clone()); // 调用 start_native
+                self.start_native(info, channel.name.clone(), channel.source.referer()); // 调用 start_native
             } // 结束代码块
         } // 结束代码块
     } // 结束代码块
 
-    fn start_native(&mut self, info: LiveInfo, title: String) { // 定义函数 start_native
+    fn start_native(&mut self, info: LiveInfo, title: String, referer: &'static str) { // 定义函数 start_native
         let Some(host) = self.host.as_mut() else { // 绑定变量 Some
             self.fail_with("直播宿主已结束，无法继续播放".to_string()); // 调用 fail_with
             return; // 返回结果
@@ -672,7 +681,7 @@ impl LiveController { // 实现方法或特征
             let started = Instant::now(); // 绑定变量 started
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { // 绑定变量 result
                 let mut mpv =
-                    Mpv::start_live_embedded(&url, &title, volume, muted, embed_wid)?; // 声明可变变量 mpv
+                    Mpv::start_live_embedded_with_referer(&url, &title, volume, muted, embed_wid, referer)?; // 声明可变变量 mpv
                 // 给 mpv 一小段时间报告“立即退出”。HLS 正常加载时进程会
                 // 持续存活，不需要等视频真正出帧。
                 while started.elapsed() < Duration::from_millis(180) { // 条件循环
@@ -816,7 +825,7 @@ fn route_decision(info: &LiveInfo, selected_pid: &str) -> RouteDecision { // 定
     if !info.play_url.is_https() { // 条件判断
         return RouteDecision::Insecure; // 返回结果
     } // 结束代码块
-    if info.encrypted() { // 条件判断
+    if info.encrypted() || info.play_url.is_flv() { // 条件判断
         RouteDecision::Official // 执行语句
     } else { // 否则分支
         RouteDecision::Native // 执行语句
@@ -875,6 +884,19 @@ mod tests { // 声明子模块 tests
     } // 结束代码块
 
     #[test] // 单元测试用例标记
+    fn routes_flv_stream_to_official_player() {
+        let info = info(
+            "https://tlive.fengshows.com/live/0701pin48.flv?txSecret=abc",
+            Some(0),
+            Some("fengshows-7c96b084-60e1-40a9-89c5-682b994fb680"),
+        );
+        assert_eq!(
+            route_decision(&info, "fengshows-7c96b084-60e1-40a9-89c5-682b994fb680"),
+            RouteDecision::Official
+        );
+    }
+
+    #[test] // 单元测试用例标记
     fn rejects_http_even_if_bridge_parser_accepts_it() { // 定义函数 rejects_http_even_if_bridge_parser_accepts_it
         let info = info("http://live.example.cctv.cn/a/channel.m3u8", Some(0), None); // 绑定变量 info
         assert_eq!(route_decision(&info, "600001859"), RouteDecision::Insecure); // 断言校验结果
@@ -899,14 +921,14 @@ mod tests { // 声明子模块 tests
     #[test] // 单元测试用例标记
     fn controller_snapshot_has_bundled_catalog() { // 定义函数 controller_snapshot_has_bundled_catalog
         let controller = LiveController::new(); // 绑定变量 controller
-        assert_eq!(controller.channels().len(), 64); // 断言校验结果
+        assert_eq!(controller.channels().len(), 85); // 断言校验结果
         assert_eq!( // 断言校验结果
             controller // 执行语句
                 .channels() // 调用方法 channels
                 .iter() // 调用方法 iter
                 .filter(|channel| !channel.requires_membership()) // 按条件过滤
                 .count(), // 调用方法 count
-            51 // 执行语句
+            72 // 执行语句
         ); // 执行语句
         assert_eq!(controller.snapshot().volume, VOLUME_DEFAULT); // 断言校验结果
     } // 结束代码块

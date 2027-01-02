@@ -4,4 +4,7 @@ pub mod error; // 声明子模块 error
 pub mod model; // 声明子模块 model
 
 pub use error::CoreError; // 引入模块 error::CoreError
-pub use model::{validate_pid, Channel, ChannelCatalog, ChannelKind, OverlayState, QualityOption}; // 引入模块 model::
+pub use model::{
+    is_allowed_official_host, is_yangshipin_pid, validate_pid, Channel, ChannelCatalog,
+    ChannelKind, ChannelSource, OverlayState, QualityOption,
+}; // 引入模块 model::

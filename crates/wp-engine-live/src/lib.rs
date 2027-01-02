@@ -17,7 +17,8 @@ pub use wp_domain::contracts::live::LiveEmbedViewport; // 引入内嵌视口契�
 
 pub use wp_domain::domain::live::error::CoreError; // 引入模块 wp_domain::domain::live::error::CoreE...
 pub use wp_domain::domain::live::model::{ // 引入模块 wp_domain::domain::live::model::
-    validate_pid, Channel, ChannelCatalog, ChannelKind, OverlayState, QualityOption, // 执行语句
+    is_allowed_official_host, is_yangshipin_pid, validate_pid, Channel, ChannelCatalog,
+    ChannelKind, ChannelSource, OverlayState, QualityOption, // 执行语句
 }; // 结束代码块
 pub use bridge::{BridgeEvent, LiveInfo, PlaybackStatus, StreamFormat}; // 引入模块 bridge::
 pub use session::{LiveController, LivePhase, LiveSnapshot}; // 引入模块 session::
@@ -58,16 +59,18 @@ mod tests { // 声明子模块 tests
     #[test] // 单元测试用例标记
     fn bundled_catalog_is_available() { // 定义函数 bundled_catalog_is_available
         let catalog = ChannelCatalog::bundled().expect("bundled channel catalog"); // 绑定变量 catalog
-        assert_eq!(catalog.channels.len(), 64); // 断言校验结果
+        assert_eq!(catalog.channels.len(), 85); // 断言校验结果
         assert_eq!(catalog.cctv().count(), 40); // 断言校验结果
         assert_eq!(catalog.satellite().count(), 24); // 断言校验结果
+        assert_eq!(catalog.guangdong().count(), 18); // 断言校验结果
+        assert_eq!(catalog.phoenix().count(), 3); // 断言校验结果
         assert_eq!( // 断言校验结果
             catalog // 执行语句
                 .channels // 调用方法 channels
                 .iter() // 调用方法 iter
                 .filter(|channel| !channel.requires_membership()) // 按条件过滤
                 .count(), // 调用方法 count
-            51 // 执行语句
+            72 // 执行语句
         ); // 执行语句
     } // 结束代码块
 

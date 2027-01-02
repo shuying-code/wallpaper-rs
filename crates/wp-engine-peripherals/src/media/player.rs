@@ -276,15 +276,34 @@ impl Mpv { // 实现方法或特征
         muted: bool, // 字段/参数 muted
         wid: Option<isize>, // 字段/参数 wid
     ) -> Result<Self, String> { // 执行语句
-        if !safe_live_url(stream_url) { // 条件判断
-            return Err("直播地址不是安全的 HTTPS HLS".to_string()); // 返回结果
-        } // 结束代码块
-        Self::start_impl(true, Some((stream_url, title, wid)), volume, muted) // 执行语句
+        Self::start_live_embedded_with_referer(
+            stream_url,
+            title,
+            volume,
+            muted,
+            wid,
+            "https://yangshipin.cn/",
+        )
     } // 结束代码块
+
+    /// 启动可内嵌到桌面窗口并指定来源 Referer 的直播 mpv。
+    pub fn start_live_embedded_with_referer(
+        stream_url: &str,
+        title: &str,
+        volume: f64,
+        muted: bool,
+        wid: Option<isize>,
+        referer: &str,
+    ) -> Result<Self, String> {
+        if !safe_live_url(stream_url) { // 条件判断
+            return Err("直播地址不是安全的 HTTPS 直播流".to_string()); // 返回结果
+        } // 结束代码块
+        Self::start_impl(true, Some((stream_url, title, wid, referer)), volume, muted) // 执行语句
+    }
 
     fn start_impl( // 定义函数 start_impl
         video: bool, // 字段/参数 video
-        live: Option<(&str, &str, Option<isize>)>, // 字段/参数 live
+        live: Option<(&str, &str, Option<isize>, &str)>, // 字段/参数 live
         initial_volume: f64, // 字段/参数 initial_volume
         initial_muted: bool, // 字段/参数 initial_muted
     ) -> Result<Self, String> { // 执行语句
@@ -311,18 +330,35 @@ impl Mpv { // 实现方法或特征
                 std::path::PathBuf::from(log).display() // 字段/参数 std
             )); // 执行语句
         } // 结束代码块
-        if let Some((_, title, wid)) = live { // 模式匹配条件分支
+        if let Some((_, title, wid, referer)) = live { // 模式匹配条件分支
+            let referer = if referer.trim().is_empty() {
+                "https://yangshipin.cn/"
+            } else {
+                referer.trim()
+            };
+            let origin = referer.trim_end_matches('/');
+            let header_fields = if referer == "https://yangshipin.cn/" {
+                format!(
+                    "--http-header-fields=Referer: {referer}\r\n\
+                     User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
+                     AppleWebKit/537.36 (KHTML, like Gecko) \
+                     Chrome/131.0.0.0 Safari/537.36"
+                )
+            } else {
+                format!(
+                    "--http-header-fields=Referer: {referer}\r\n\
+                     Origin: {origin}\r\n\
+                     User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
+                     AppleWebKit/537.36 (KHTML, like Gecko) \
+                     Chrome/131.0.0.0 Safari/537.36"
+                )
+            };
             cmd.arg("--idle=no") // 执行语句
                 .arg("--cache=yes") // 调用方法 arg
                 .arg("--demuxer-max-bytes=128MiB") // 调用方法 arg
                 .arg("--network-timeout=15") // 调用方法 arg
                 .arg(format!("--title={title}")) // 调用方法 arg
-                .arg( // 调用方法 arg
-                    "--http-header-fields=Referer: https://yangshipin.cn/\r\n\
-                     User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
-                     AppleWebKit/537.36 (KHTML, like Gecko) \
-                     Chrome/131.0.0.0 Safari/537.36", // 执行语句
-                ); // 执行语句
+                .arg(header_fields); // 执行语句
             if let Some(hwnd) = wid.filter(|h| *h != 0) { // 模式匹配条件分支
                 cmd.arg(format!("--wid={hwnd}")) // 调用方法 arg
                     .arg("--osc=no") // 调用方法 arg
@@ -340,7 +376,7 @@ impl Mpv { // 实现方法或特征
         } else { // 否则分支
             cmd.arg("--force-window=yes"); // 执行语句
         } // 结束代码块
-        if let Some((stream_url, _, _)) = live { // 模式匹配条件分支
+        if let Some((stream_url, _, _, _)) = live { // 模式匹配条件分支
             cmd.arg(stream_url); // 执行语句
         } // 结束代码块
         #[cfg(windows)] // 条件编译属性
@@ -383,7 +419,7 @@ impl Mpv { // 实现方法或特征
             next_id: 1, // 字段/参数 next_id
             state: State { // 字段/参数 state
                 active: true, // 字段/参数 active
-                title: live.map(|(_, title, _)| title.to_string()).unwrap_or_default(), // 字段/参数 title
+                title: live.map(|(_, title, _, _)| title.to_string()).unwrap_or_default(), // 字段/参数 title
                 volume: initial_volume, // 字段/参数 volume
                 muted: initial_muted, // 字段/参数 muted
                 ..State::default() // 链式调用
@@ -423,7 +459,7 @@ impl Mpv { // 实现方法或特征
         let _ = mpv.command(&["set_property", "pause", "no"]); // 绑定变量 _
         let _ = mpv.observe(!is_live); // 绑定变量 _
         if is_live { // 条件判断
-            let embedded = live.is_some_and(|(_, _, wid)| wid.is_some_and(|h| h != 0));
+            let embedded = live.is_some_and(|(_, _, wid, _)| wid.is_some_and(|h| h != 0));
             if !embedded {
                 let _ = mpv.command(&["keybind", "ESC", "quit"]); // 绑定变量 _
             }
@@ -1014,7 +1050,7 @@ fn safe_live_url(url: &str) -> bool { // 定义函数 safe_live_url
         .next() // 调用方法 next
         .unwrap_or_default() // 调用方法 unwrap_or_default
         .to_ascii_lowercase(); // 调用方法 to_ascii_lowercase
-    url.starts_with("https://") && path.ends_with(".m3u8") // 执行语句
+    url.starts_with("https://") && (path.ends_with(".m3u8") || path.ends_with(".flv")) // 执行语句
 } // 结束代码块
 
 /// 媒体进度更新的节流器：避免每帧都向 mpv 发查询。

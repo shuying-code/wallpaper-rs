@@ -18,16 +18,20 @@ pub enum LiveFilter {
     All,
     Cctv,
     Satellite,
+    Guangdong,
+    Phoenix,
 }
 
 impl LiveFilter {
-    const LABELS: [&'static str; 3] = ["全部", "央视", "卫视"];
+    const LABELS: [&'static str; 5] = ["全部", "央视", "卫视", "广东", "凤凰"];
 
     fn index(self) -> usize {
         match self {
             Self::All => 0,
             Self::Cctv => 1,
             Self::Satellite => 2,
+            Self::Guangdong => 3,
+            Self::Phoenix => 4,
         }
     }
 
@@ -35,6 +39,8 @@ impl LiveFilter {
         match index {
             1 => Self::Cctv,
             2 => Self::Satellite,
+            3 => Self::Guangdong,
+            4 => Self::Phoenix,
             _ => Self::All,
         }
     }
@@ -816,6 +822,8 @@ fn visible_channels<'a>(
             LiveFilter::All => true,
             LiveFilter::Cctv => channel.kind == ChannelKind::Cctv,
             LiveFilter::Satellite => channel.kind == ChannelKind::Satellite,
+            LiveFilter::Guangdong => channel.kind == ChannelKind::Guangdong,
+            LiveFilter::Phoenix => channel.kind == ChannelKind::Phoenix,
         })
         .filter(|channel| {
             query.is_empty()
@@ -904,7 +912,7 @@ mod tests {
     fn only_free_channels_are_listed() {
         let catalog = ChannelCatalog::bundled().unwrap();
         let all = visible_channels(&catalog.channels, LiveFilter::All, "");
-        assert_eq!(all.len(), 51);
+        assert_eq!(all.len(), 72);
         assert!(all.iter().all(|channel| !channel.requires_membership()));
     }
 
@@ -918,6 +926,14 @@ mod tests {
         let satellite = visible_channels(&catalog.channels, LiveFilter::Satellite, "天津");
         assert_eq!(satellite.len(), 1);
         assert_eq!(satellite[0].name, "天津卫视");
+
+        let gd = visible_channels(&catalog.channels, LiveFilter::Guangdong, "大湾区");
+        assert_eq!(gd.len(), 2);
+        assert!(gd.iter().all(|channel| channel.kind == ChannelKind::Guangdong));
+
+        let phoenix = visible_channels(&catalog.channels, LiveFilter::Phoenix, "");
+        assert_eq!(phoenix.len(), 3);
+        assert!(phoenix.iter().all(|channel| channel.kind == ChannelKind::Phoenix));
     }
 
     #[test]

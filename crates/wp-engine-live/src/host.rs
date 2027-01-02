@@ -1053,10 +1053,10 @@ mod windows_impl { // 声明子模块 windows_impl
                     } // 结束代码块
                     HelperCommand::Mute(mute) => { // 匹配分支处理
                         official_muted = mute;
+                        let flag = if mute { "true" } else { "false" };
                         let script = format!( // 绑定变量 script
-                            "document.querySelectorAll('video,audio').forEach(function(v){{\
-                             try{{v.muted={};}}catch(_){{}}}});", // 执行语句
-                            if mute { "true" } else { "false" } // 条件判断
+                            "window.__yspHostMuted={flag};document.querySelectorAll('video,audio').forEach(function(v){{\
+                             try{{v.muted={flag};}}catch(_){{}}}});" // 执行语句
                         ); // 执行语句
                         let _ = webview.evaluate_script(&script); // 绑定变量 _
                     } // 结束代码块
@@ -1865,13 +1865,10 @@ pub(crate) fn navigation_allowed(raw: &str) -> bool { // 定义公开函数 navi
     if url.scheme() != "https" { // 条件判断
         return false; // 返回结果
     } // 结束代码块
-    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else { // 绑定变量 Some
+    let Some(host) = url.host_str() else { // 绑定变量 Some
         return false; // 返回结果
     }; // 结束代码块
-    const ALLOWED_ROOTS: [&str; 4] = ["yangshipin.cn", "cctv.com", "cctv.cn", "cntv.cn"]; // 定义常量 ALLOWED_ROOTS
-    ALLOWED_ROOTS // 执行语句
-        .iter() // 调用方法 iter
-        .any(|root| host == *root || host.ends_with(&format!(".{root}"))) // 调用方法 any
+    wp_domain::domain::live::model::is_allowed_official_host(host) // 执行语句
 } // 结束代码块
 
 #[cfg(test)] // 仅测试环境编译
@@ -1923,6 +1920,8 @@ mod tests { // 声明子模块 tests
             "https://www.yangshipin.cn/", // 执行语句
             "https://passport.cctv.com/login", // 执行语句
             "https://tv.cctv.cn/live", // 执行语句
+            "https://www.fengshows.com/live/7c96b084-60e1-40a9-89c5-682b994fb680",
+            "https://www.gdtv.cn/tvChannelDetail/51",
         ] { // 执行语句
             assert!(navigation_allowed(url), "{url}"); // 断言校验结果
         } // 结束代码块
@@ -1930,6 +1929,8 @@ mod tests { // 声明子模块 tests
         for url in [ // 遍历循环
             "http://yangshipin.cn/tv/home", // 执行语句
             "https://yangshipin.cn.evil.example/tv", // 执行语句
+            "https://gdtv.cn.evil.example/tv",
+            "https://fengshows.com.evil.example/live",
             "https://evil.example/?next=yangshipin.cn", // 执行语句
             "javascript:alert(1)", // 执行语句
             "file:///C:/Windows/win.ini", // 执行语句

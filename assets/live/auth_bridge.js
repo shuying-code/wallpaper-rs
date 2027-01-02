@@ -1,7 +1,12 @@
-// Adapted from ysp-live (assets/auth_bridge.js), MIT licensed.（中文说明：许可）
-// Copyright (c) 2026 ysp-live contributors.（中文说明）
+// Adapted from ysp-live (assets/auth_bridge.js), MIT licensed.
+// Copyright (c) 2026 ysp-live contributors.
 (function () { // 执行语句
   if (window.__yspBridgeInstalled) return; // 条件判断
+  try { // 异常捕获块
+    if (window.top && window !== window.top) return; // 条件判断
+  } catch (_) { // 捕获并处理异常
+    return; // 返回结果
+  } // 结束代码块
   window.__yspBridgeInstalled = true; // 赋值 window.__yspBridgeIns...
 
   var lastUrl = ""; // 声明变量 lastUrl
@@ -20,9 +25,55 @@
   var backupHls = null; // 声明变量 backupHls
   var lastHeartbeatTime = -1; // 声明变量 lastHeartbeatTime
   var heartbeatTimer = null; // 声明变量 heartbeatTimer
+  var MAX_BRIDGE_MESSAGE_LENGTH = 128 * 1024; // 声明变量 MAX_BRIDGE_MESSAGE_LENGTH
+
+  function endsWithText(value, suffix) { // 定义函数 endsWithText
+    return ( // 返回结果
+      typeof value === "string" && // 执行语句
+      value.length >= suffix.length && // 执行语句
+      value.slice(value.length - suffix.length) === suffix // 执行语句
+    ); // 执行语句
+  } // 结束代码块
+
+  function isConnectedNode(node) { // 定义函数 isConnectedNode
+    if (!node) return false; // 条件判断
+    if (typeof node.isConnected === "boolean") return node.isConnected; // 条件判断
+    try { // 异常捕获块
+      return document.documentElement.contains(node); // 返回结果
+    } catch (_) { // 捕获并处理异常
+      return false; // 返回结果
+    } // 结束代码块
+  } // 结束代码块
+
+  function forEachMedia(visitor) { // 定义函数 forEachMedia
+    var media = document.querySelectorAll("video,audio"); // 声明变量 media
+    for (var i = 0; i < media.length; i += 1) { // 遍历循环
+      try { // 异常捕获块
+        visitor(media[i]); // 调用 visitor
+      } catch (_) {} // 捕获并处理异常
+    } // 结束代码块
+  } // 结束代码块
+
+  function pinToViewport(node) { // 定义函数 pinToViewport
+    node.style.setProperty("top", "0", "important"); // 执行语句
+    node.style.setProperty("right", "0", "important"); // 执行语句
+    node.style.setProperty("bottom", "0", "important"); // 执行语句
+    node.style.setProperty("left", "0", "important"); // 执行语句
+    node.style.setProperty("width", "100vw", "important"); // 执行语句
+    node.style.setProperty("height", "100vh", "important"); // 执行语句
+  } // 结束代码块
 
   function requestedPidFromLocation() { // 定义函数 requestedPidFromLocation
     try { // 异常捕获块
+      var host = String(location.hostname || "").toLowerCase(); // 声明变量 host
+      if (host === "gdtv.cn" || endsWithText(host, ".gdtv.cn")) { // 条件判断
+        var gdMatch = /\/tvChannelDetail\/(\d+)(?:[/?#]|$)/i.exec(location.pathname); // 声明变量 gdMatch
+        return gdMatch ? "gdtv-" + gdMatch[1] : ""; // 返回结果
+      } // 结束代码块
+      if (host === "fengshows.com" || endsWithText(host, ".fengshows.com")) { // 条件判断
+        var fsMatch = /\/live\/([0-9a-fA-F-]{8,64})(?:[/?#]|$)/.exec(location.pathname); // 声明变量 fsMatch
+        return fsMatch ? "fengshows-" + fsMatch[1].toLowerCase() : ""; // 返回结果
+      } // 结束代码块
       var match = /[?&]pid=([^&#]+)/.exec(location.href); // 声明变量 match
       return match ? decodeURIComponent(match[1]) : ""; // 返回结果
     } catch (_) { // 捕获并处理异常
@@ -48,21 +99,266 @@
     var host = String(location.hostname || "").toLowerCase(); // 声明变量 host
     return ( // 返回结果
       host === "yangshipin.cn" || // 执行语句
-      host.endsWith(".yangshipin.cn") || // 执行语句
+      endsWithText(host, ".yangshipin.cn") || // 调用 endsWithText
       host === "cctv.com" || // 执行语句
-      host.endsWith(".cctv.com") || // 执行语句
+      endsWithText(host, ".cctv.com") || // 调用 endsWithText
       host === "cctv.cn" || // 执行语句
-      host.endsWith(".cctv.cn") || // 执行语句
+      endsWithText(host, ".cctv.cn") || // 调用 endsWithText
       host === "cntv.cn" || // 执行语句
-      host.endsWith(".cntv.cn") // 执行语句
+      endsWithText(host, ".cntv.cn") || // 调用 endsWithText
+      host === "fengshows.com" || // 执行语句
+      endsWithText(host, ".fengshows.com") || // 调用 endsWithText
+      host === "fengshows.cn" || // 执行语句
+      endsWithText(host, ".fengshows.cn") || // 调用 endsWithText
+      host === "gdtv.cn" || // 执行语句
+      endsWithText(host, ".gdtv.cn") || // 调用 endsWithText
+      host === "itouchtv.cn" || // 执行语句
+      endsWithText(host, ".itouchtv.cn") // 调用 endsWithText
     ); // 执行语句
   } // 结束代码块
+
+  function isGdtvPage() {
+    var host = String(location.hostname || "").toLowerCase();
+    return host === "gdtv.cn" || endsWithText(host, ".gdtv.cn");
+  }
+
+  function isFengshowsPage() {
+    var host = String(location.hostname || "").toLowerCase();
+    return host === "fengshows.com" || endsWithText(host, ".fengshows.com");
+  }
+
+  function isFengshowsMediaUrl(url) {
+    try {
+      var parsed = new URL(String(url), location.href);
+      var host = String(parsed.hostname || "").toLowerCase();
+      var lowerPath = String(parsed.pathname || "").toLowerCase();
+      var hostOk =
+        host === "fengshows.com" ||
+        endsWithText(host, ".fengshows.com") ||
+        host === "fengshows.cn" ||
+        endsWithText(host, ".fengshows.cn");
+      return hostOk && (endsWithText(lowerPath, ".flv") || endsWithText(lowerPath, ".m3u8"));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isGdtvChannelDetailUrl(url) {
+    try {
+      var parsed = new URL(String(url), location.href);
+      var host = String(parsed.hostname || "").toLowerCase();
+      if (!(host === "gdtv.cn" || endsWithText(host, ".gdtv.cn"))) return false;
+      return /\/api\/tv\/v2\/tvChannel\/(\d+)\/?$/.test(parsed.pathname);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function gdtvChannelIdFromUrl(url) {
+    try {
+      var parsed = new URL(String(url), location.href);
+      var m = /\/api\/tv\/v2\/tvChannel\/(\d+)\/?$/.exec(parsed.pathname);
+      return m ? m[1] : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function isFengshowsAuthUrl(url) {
+    try {
+      var parsed = new URL(String(url), location.href);
+      var host = String(parsed.hostname || "").toLowerCase();
+      return (
+        (host === "fengshows.cn" || endsWithText(host, ".fengshows.cn") ||
+          host === "fengshows.com" || endsWithText(host, ".fengshows.com")) &&
+        /\/hub\/live\/auth-url\/?$/.test(parsed.pathname)
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isHttpsM3u8(url) {
+    try {
+      var parsed = new URL(String(url), location.href);
+      return (
+        parsed.protocol === "https:" &&
+        endsWithText(String(parsed.pathname || "").toLowerCase(), ".m3u8")
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function emitLiveInfo(payload) {
+    if (!payload || typeof payload.playurl !== "string" || !payload.playurl) return;
+    var playurl = payload.playurl;
+    var definition = payload.defn == null ? "" : String(payload.defn);
+    var livePid = payload.livepid == null ? "" : String(payload.livepid);
+    if (requestedPid && livePid && livePid !== requestedPid) return;
+    if (playurl === lastUrl && livePid === lastPid && definition === lastDefn) {
+      return;
+    }
+    lastUrl = playurl;
+    lastPid = livePid;
+    lastDefn = definition;
+    captured = true;
+    stopNudge();
+    post({
+      type: "live_info",
+      playurl: playurl,
+      defn: payload.defn || null,
+      livepid: livePid || null,
+      encrypt: payload.encrypt == null ? null : payload.encrypt,
+      formats: Array.isArray(payload.formats) ? payload.formats : [],
+      backupurls: Array.isArray(payload.backupurls) ? payload.backupurls : [],
+    });
+  }
+
+  function reportFengshowsGeoBlocked() {
+    var message = "该频道受官方地区限制，当前地区暂不可播（HTTP 403）";
+    post({
+      type: "playback_error",
+      backup: false,
+      message: message,
+    });
+    if (!captured) {
+      post({
+        type: "error",
+        code: "geo_blocked",
+        message: message,
+      });
+    }
+  }
+
+  function handleGdtvChannelResponse(data, requestUrl) {
+    if (!data || typeof data !== "object") return;
+    var playUrlRaw = data.playUrl;
+    var parsedMap = null;
+    if (typeof playUrlRaw === "string") {
+      parsedMap = parseMaybeJson(playUrlRaw);
+    } else if (playUrlRaw && typeof playUrlRaw === "object") {
+      parsedMap = playUrlRaw;
+    }
+    if (!parsedMap || typeof parsedMap !== "object") return;
+    var order = ["uhd", "4k", "fhd", "hd", "shd", "sd", "ld"];
+    var keys = [];
+    for (var i = 0; i < order.length; i += 1) {
+      if (typeof parsedMap[order[i]] === "string" && isHttpsM3u8(parsedMap[order[i]])) {
+        keys.push(order[i]);
+      }
+    }
+    var extraKeys = Object.keys(parsedMap);
+    for (var j = 0; j < extraKeys.length; j += 1) {
+      var k = extraKeys[j];
+      if (keys.indexOf(k) < 0 && typeof parsedMap[k] === "string" && isHttpsM3u8(parsedMap[k])) {
+        keys.push(k);
+      }
+    }
+    if (!keys.length) return;
+    var labelMap = {
+      uhd: "4K 超高清",
+      "4k": "4K 超高清",
+      fhd: "蓝光 1080P",
+      hd: "高清",
+      shd: "超清 720P",
+      sd: "标清",
+      ld: "流畅",
+    };
+    var primaryKey = keys[0];
+    var primaryUrl = parsedMap[primaryKey];
+    var backupurls = [];
+    var formats = [];
+    for (var m = 0; m < keys.length; m += 1) {
+      var key = keys[m];
+      var candidate = parsedMap[key];
+      if (m > 0 && candidate !== primaryUrl && backupurls.indexOf(candidate) < 0) {
+        backupurls.push(candidate);
+      }
+      formats.push({
+        id: m + 1,
+        fn: key,
+        fnname: labelMap[key.toLowerCase()] || key.toUpperCase(),
+        defnname: labelMap[key.toLowerCase()] || key.toUpperCase(),
+        defnrate: "",
+        encrypt: 0,
+      });
+    }
+    var pk = data.pk != null ? String(data.pk) : gdtvChannelIdFromUrl(requestUrl);
+    var livePid = pk ? "gdtv-" + pk : requestedPidFromLocation();
+    emitLiveInfo({
+      playurl: primaryUrl,
+      defn: primaryKey,
+      livepid: livePid,
+      encrypt: 0,
+      formats: formats,
+      backupurls: backupurls,
+    });
+  }
+
+  function handleFengshowsAuthResponse(data) {
+    if (!data || typeof data !== "object") return;
+    var body = data.data && typeof data.data === "object" ? data.data : data;
+    var liveUrl = body && body.live_url;
+    if (typeof liveUrl !== "string" || !isHttpsM3u8(liveUrl)) return;
+    var livePid = requestedPid || requestedPidFromLocation();
+    emitLiveInfo({
+      playurl: liveUrl,
+      defn: "hd",
+      livepid: livePid,
+      encrypt: 0,
+      formats: [{ id: 1, fn: "hd", fnname: "高清", defnname: "高清", defnrate: "", encrypt: 0 }],
+      backupurls: [],
+    });
+  }
+
+  function handleFengshowsMediaResult(url, status) {
+    if (status === 403) {
+      reportFengshowsGeoBlocked();
+      return;
+    }
+    if (!(status >= 200 && status < 300)) return;
+    try {
+      var parsed = new URL(String(url), location.href);
+      if (parsed.protocol !== "https:") return;
+      var lowerPath = String(parsed.pathname || "").toLowerCase();
+      var isFlv = endsWithText(lowerPath, ".flv");
+      var isM3u8 = endsWithText(lowerPath, ".m3u8");
+      if (!isFlv && !isM3u8) return;
+      var livePid = requestedPid || requestedPidFromLocation();
+      emitLiveInfo({
+        playurl: parsed.href,
+        defn: "hd",
+        livepid: livePid,
+        encrypt: isFlv ? 1 : 0,
+        formats: [{ id: 1, fn: "hd", fnname: "高清", defnname: "高清", defnrate: "", encrypt: isFlv ? 1 : 0 }],
+        backupurls: [],
+      });
+    } catch (_) {}
+  }
+
+  function applyPreferredAudio(video) {
+    if (!video) return;
+    if (window.__yspHostMuted) {
+      video.muted = true;
+      return;
+    }
+    video.muted = false;
+    if (Number(video.volume || 0) === 0) video.volume = 1;
+  }
 
   function post(payload) { // 定义函数 post
     if (!allowedHost()) return; // 条件判断
     var text; // 声明变量 text
     try { // 异常捕获块
+      if ( // 条件判断
+        typeof window.__yspBridgeSessionToken === "string" && // 执行语句
+        window.__yspBridgeSessionToken // 执行语句
+      ) { // 执行语句
+        payload.__yspBridgeToken = window.__yspBridgeSessionToken; // 赋值 payload.__yspBridgeToken
+      } // 结束代码块
       text = JSON.stringify(payload); // 赋值 text
+      if (text.length > MAX_BRIDGE_MESSAGE_LENGTH) return; // 条件判断
     } catch (_) { // 捕获并处理异常
       return; // 返回结果
     } // 结束代码块
@@ -105,7 +401,7 @@
     if ( // 条件判断
       window.__yspBackupActive && // 执行语句
       backupVideo && // 执行语句
-      backupVideo.isConnected // 执行语句
+      isConnectedNode(backupVideo) // 调用 isConnectedNode
     ) { // 执行语句
       return backupVideo; // 返回结果
     } // 结束代码块
@@ -115,7 +411,7 @@
     var bestArea = 0; // 声明变量 bestArea
     for (var i = 0; i < videos.length; i += 1) { // 遍历循环
       var candidate = videos[i]; // 声明变量 candidate
-      if (!candidate || !candidate.isConnected) continue; // 条件判断
+      if (!isConnectedNode(candidate)) continue; // 条件判断
       var rect = candidate.getBoundingClientRect(); // 声明变量 rect
       var area = Math.max(0, rect.width) * Math.max(0, rect.height); // 声明变量 area
       if (!best || area > bestArea) { // 条件判断
@@ -221,7 +517,7 @@
     if (nativeOwnsStream) return false; // 条件判断
     var video = findOfficialVideo(); // 声明变量 video
     if (!video) return false; // 条件判断
-    if (!force && video === focusedVideo && video.isConnected) return true; // 条件判断
+    if (!force && video === focusedVideo && isConnectedNode(video)) return true; // 条件判断
     focusedVideo = video; // 赋值 focusedVideo
     var node = video; // 声明变量 node
 
@@ -236,14 +532,7 @@
       } // 结束代码块
 
       node.style.setProperty("position", "fixed", "important"); // 执行语句
-      node.style.setProperty("inset", "0", "important"); // 执行语句
-      node.style.setProperty("width", "100vw", "important"); // 执行语句
-      node.style.setProperty("height", "100vh", "important"); // 执行语句
-      node.style.setProperty("min-width", "0", "important"); // 执行语句
-      node.style.setProperty("min-height", "0", "important"); // 执行语句
-      node.style.setProperty("max-width", "100vw", "important"); // 执行语句
-      node.style.setProperty("max-height", "100vh", "important"); // 执行语句
-      node.style.setProperty("box-sizing", "border-box", "important"); // 执行语句
+      pinToViewport(node); // 调用 pinToViewport
       node.style.setProperty("transform", "none", "important"); // 执行语句
       node.style.setProperty("overflow", "hidden", "important"); // 执行语句
       node.style.setProperty("background", "#000", "important"); // 执行语句
@@ -257,14 +546,12 @@
     document.body.style.setProperty("background", "#000", "important"); // 执行语句
     video.style.setProperty("width", "100vw", "important"); // 执行语句
     video.style.setProperty("height", "100vh", "important"); // 执行语句
-    video.style.setProperty("min-width", "0", "important"); // 执行语句
-    video.style.setProperty("min-height", "0", "important"); // 执行语句
-    video.style.setProperty("max-width", "100vw", "important"); // 执行语句
-    video.style.setProperty("max-height", "100vh", "important"); // 执行语句
-    video.style.setProperty("box-sizing", "border-box", "important"); // 执行语句
     video.style.setProperty("object-fit", "contain", "important"); // 执行语句
     video.style.setProperty("background", "#000", "important"); // 执行语句
     video.controls = false; // 赋值 video.controls
+    if (isFengshowsPage() || isGdtvPage()) {
+      applyPreferredAudio(video);
+    }
     reportVideoSize(video); // 调用 reportVideoSize
     return true; // 返回结果
   } // 结束代码块
@@ -278,33 +565,16 @@
     var body = data.data && typeof data.data === "object" ? data.data : data; // 声明变量 body
     var playurl = body && body.playurl; // 声明变量 playurl
     if (typeof playurl !== "string" || !playurl) return; // 条件判断
-    var definition = body.defn == null ? "" : String(body.defn); // 声明变量 definition
     var livePid = // 声明变量 livePid
       body.livepid == null ? "" : String(body.livepid); // 执行语句
-    if (requestedPid && livePid && livePid !== requestedPid) return; // 条件判断
-    if ( // 条件判断
-      playurl === lastUrl && // 执行语句
-      livePid === lastPid && // 执行语句
-      definition === lastDefn // 执行语句
-    ) { // 执行语句
-      return; // 返回结果
-    } // 结束代码块
-    lastUrl = playurl; // 赋值 lastUrl
-    lastPid = livePid; // 赋值 lastPid
-    lastDefn = definition; // 赋值 lastDefn
-    captured = true; // 赋值 captured
-    stopNudge(); // 调用 stopNudge
-
-    post({ // 调用 post
-      type: "live_info", // 执行语句
-      playurl: playurl, // 执行语句
-      defn: body.defn || null, // 执行语句
-      livepid: livePid || null, // 执行语句
-      encrypt: body.encrypt == null ? null : body.encrypt, // 执行语句
-      formats: simplifyFormats(body.formats), // 执行语句
-      backupurls: backupUrlsFrom(body), // 执行语句
-    }); // 结束代码块
-
+    emitLiveInfo({
+      playurl: playurl,
+      defn: body.defn || null,
+      livepid: livePid || null,
+      encrypt: body.encrypt == null ? null : body.encrypt,
+      formats: simplifyFormats(body.formats),
+      backupurls: backupUrlsFrom(body),
+    });
   } // 结束代码块
 
   function backupUrlsFrom(body) { // 定义函数 backupUrlsFrom
@@ -324,7 +594,7 @@
         var parsed = new URL(candidate, location.href); // 声明变量 parsed
         if ( // 条件判断
           parsed.protocol !== "https:" || // 执行语句
-          !parsed.pathname.toLowerCase().endsWith(".m3u8") // 执行语句
+          !endsWithText(parsed.pathname.toLowerCase(), ".m3u8") // 执行语句
         ) { // 执行语句
           continue; // 跳过本轮继续循环
         } // 结束代码块
@@ -362,7 +632,8 @@
   var originalSend = XMLHttpRequest.prototype.send; // 声明变量 originalSend
   XMLHttpRequest.prototype.send = function () { // 赋值 XMLHttpRequest.protot...
     var xhr = this; // 声明变量 xhr
-    if (isLiveInfoUrl(xhr.__yspRequestUrl)) { // 条件判断
+    var reqUrl = String(xhr.__yspRequestUrl || "");
+    if (isLiveInfoUrl(reqUrl)) { // 条件判断
       xhr.addEventListener("load", function () { // 执行语句
         try { // 异常捕获块
           if (typeof xhr.responseText !== "string") return; // 条件判断
@@ -370,7 +641,46 @@
           if (data) handlePlayerResponse(data); // 条件判断
         } catch (_) {} // 捕获并处理异常
       }); // 结束代码块
-    } // 结束代码块
+    } else if (isGdtvChannelDetailUrl(reqUrl)) {
+      xhr.addEventListener("load", function () {
+        try {
+          if (typeof xhr.responseText !== "string") return;
+          var data = parseMaybeJson(xhr.responseText);
+          if (data) handleGdtvChannelResponse(data, reqUrl);
+        } catch (_) {}
+      });
+    } else if (isFengshowsAuthUrl(reqUrl)) {
+      xhr.addEventListener("load", function () {
+        try {
+          if (typeof xhr.responseText !== "string") return;
+          var data = parseMaybeJson(xhr.responseText);
+          if (data) handleFengshowsAuthResponse(data);
+        } catch (_) {}
+      });
+    } else if (isFengshowsMediaUrl(reqUrl)) {
+      xhr.addEventListener("readystatechange", function () {
+        try {
+          if (xhr.readyState >= 2 && xhr.status) {
+            handleFengshowsMediaResult(reqUrl, xhr.status);
+          }
+        } catch (_) {}
+      });
+    } else if (isGdtvPage() && isHttpsM3u8(reqUrl)) {
+      xhr.addEventListener("load", function () {
+        try {
+          if (!captured && xhr.status >= 200 && xhr.status < 300) {
+            emitLiveInfo({
+              playurl: new URL(reqUrl, location.href).href,
+              defn: "hd",
+              livepid: requestedPid || requestedPidFromLocation(),
+              encrypt: 0,
+              formats: [{ id: 1, fn: "hd", fnname: "高清", defnname: "高清", defnrate: "", encrypt: 0 }],
+              backupurls: [],
+            });
+          }
+        } catch (_) {}
+      });
+    }
     return originalSend.apply(this, arguments); // 返回结果
   }; // 结束代码块
 
@@ -384,17 +694,41 @@
             ? input.url // 执行语句
             : ""; // 执行语句
       var promise = originalFetch.apply(this, arguments); // 声明变量 promise
-      if (!isLiveInfoUrl(url)) return promise; // 条件判断
+      var wantLiveInfo = isLiveInfoUrl(url);
+      var wantGdtv = isGdtvChannelDetailUrl(url);
+      var wantFsAuth = isFengshowsAuthUrl(url);
+      var wantFsMedia = isFengshowsMediaUrl(url);
+      var wantGdtvM3u8 = isGdtvPage() && isHttpsM3u8(url);
+      if (!wantLiveInfo && !wantGdtv && !wantFsAuth && !wantFsMedia && !wantGdtvM3u8) {
+        return promise; // 条件判断
+      }
 
       return promise.then(function (response) { // 返回结果
         try { // 异常捕获块
-          response // 执行语句
-            .clone() // 执行语句
-            .json() // 执行语句
-            .then(function (data) { // 执行语句
-              handlePlayerResponse(data); // 调用 handlePlayerResponse
-            }) // 结束代码块
-            .catch(function () {}); // 执行语句
+          if (wantFsMedia) {
+            handleFengshowsMediaResult(url, Number(response && response.status || 0));
+          } else if (wantGdtvM3u8) {
+            if (!captured && response && response.ok) {
+              emitLiveInfo({
+                playurl: new URL(url, location.href).href,
+                defn: "hd",
+                livepid: requestedPid || requestedPidFromLocation(),
+                encrypt: 0,
+                formats: [{ id: 1, fn: "hd", fnname: "高清", defnname: "高清", defnrate: "", encrypt: 0 }],
+                backupurls: [],
+              });
+            }
+          } else {
+            response // 执行语句
+              .clone() // 执行语句
+              .json() // 执行语句
+              .then(function (data) { // 执行语句
+                if (wantLiveInfo) handlePlayerResponse(data);
+                else if (wantGdtv) handleGdtvChannelResponse(data, url);
+                else if (wantFsAuth) handleFengshowsAuthResponse(data);
+              }) // 结束代码块
+              .catch(function () {}); // 执行语句
+          }
         } catch (_) {} // 捕获并处理异常
         return response; // 返回结果
       }); // 结束代码块
@@ -419,8 +753,7 @@
     var video = findOfficialVideo(); // 声明变量 video
     if (!video) return; // 条件判断
     try { // 异常捕获块
-      video.muted = false; // 赋值 video.muted
-      video.volume = 1; // 赋值 video.volume
+      applyPreferredAudio(video);
       if (video.paused) { // 条件判断
         var result = video.play(); // 声明变量 result
         if (result && typeof result.catch === "function") result.catch(function () {}); // 条件判断
@@ -455,28 +788,7 @@
         reportVideoSize(target); // 调用 reportVideoSize
       } // 结束代码块
     }, // 结束代码块
-    true, // 执行语句
-  ); // 执行语句
-
-  document.addEventListener( // 执行语句
-    "playing", // 执行语句
-    function (event) { // 调用 function
-      var target = event && event.target; // 声明变量 target
-      if ( // 条件判断
-        target && // 执行语句
-        String(target.tagName || "").toUpperCase() === "VIDEO" // 调用 String
-      ) { // 执行语句
-        if (window.__yspBackupActive && target !== backupVideo) { // 条件判断
-          try { // 异常捕获块
-            target.muted = true; // 赋值 target.muted
-            target.pause(); // 执行语句
-          } catch (_) {} // 捕获并处理异常
-          return; // 返回结果
-        } // 结束代码块
-        reportVideoSize(target); // 调用 reportVideoSize
-      } // 结束代码块
-    }, // 结束代码块
-    true, // 执行语句
+    true // 执行语句
   ); // 执行语句
 
   window.addEventListener("resize", function () { // 执行语句
@@ -488,13 +800,12 @@
     function () { // 调用 function
       if (!requestedPid) requestedPid = requestedPidFromLocation(); // 条件判断
       syncNativeMode(); // 调用 syncNativeMode
-    }, // 结束代码块
-    { once: true }, // 执行语句
+    } // 结束代码块
   ); // 执行语句
 
   function silenceOfficialPlayback() { // 定义函数 silenceOfficialPlayback
     try { // 异常捕获块
-      document.querySelectorAll("video,audio").forEach(function (video) { // 执行语句
+      forEachMedia(function (video) { // 调用 forEachMedia
         video.muted = true; // 赋值 video.muted
         if (!video.paused) video.pause(); // 条件判断
       }); // 结束代码块
@@ -540,7 +851,7 @@
       var parsed = new URL(source, location.href); // 声明变量 parsed
       if ( // 条件判断
         parsed.protocol !== "https:" || // 执行语句
-        !parsed.pathname.toLowerCase().endsWith(".m3u8") // 执行语句
+        !endsWithText(parsed.pathname.toLowerCase(), ".m3u8") // 执行语句
       ) { // 执行语句
         return false; // 返回结果
       } // 结束代码块
@@ -550,12 +861,10 @@
 
     stopBackupPlayback(); // 调用 stopBackupPlayback
     silenceOfficialPlayback(); // 调用 silenceOfficialPlayback
-    try { // 异常捕获块
-      document.querySelectorAll("video,audio").forEach(function (candidate) { // 执行语句
-        candidate.muted = true; // 赋值 candidate.muted
-        candidate.pause(); // 执行语句
-      }); // 结束代码块
-    } catch (_) {} // 捕获并处理异常
+    forEachMedia(function (candidate) { // 调用 forEachMedia
+      candidate.muted = true; // 赋值 candidate.muted
+      candidate.pause(); // 执行语句
+    }); // 结束代码块
 
     var video = document.createElement("video"); // 声明变量 video
     video.id = "yspBackupVideo"; // 赋值 video.id
@@ -565,9 +874,7 @@
     video.muted = false; // 赋值 video.muted
     video.volume = 1; // 赋值 video.volume
     video.style.setProperty("position", "fixed", "important"); // 执行语句
-    video.style.setProperty("inset", "0", "important"); // 执行语句
-    video.style.setProperty("width", "100vw", "important"); // 执行语句
-    video.style.setProperty("height", "100vh", "important"); // 执行语句
+    pinToViewport(video); // 调用 pinToViewport
     video.style.setProperty("background", "#000", "important"); // 执行语句
     video.style.setProperty("z-index", "2147483647", "important"); // 执行语句
     video.style.setProperty("object-fit", "contain", "important"); // 执行语句
@@ -637,14 +944,13 @@
     var video = findOfficialVideo(); // 声明变量 video
     if (!video) return false; // 条件判断
     try { // 异常捕获块
-      document.querySelectorAll("video,audio").forEach(function (candidate) { // 执行语句
+      forEachMedia(function (candidate) { // 调用 forEachMedia
         if (candidate !== video) { // 条件判断
           candidate.muted = true; // 赋值 candidate.muted
           candidate.volume = 0; // 赋值 candidate.volume
         } // 结束代码块
       }); // 结束代码块
-      video.muted = false; // 赋值 video.muted
-      video.volume = 1; // 赋值 video.volume
+      applyPreferredAudio(video);
       if (video.paused) { // 条件判断
         var result = video.play(); // 声明变量 result
         if (result && typeof result.catch === "function") result.catch(function () {}); // 条件判断
@@ -677,8 +983,7 @@
           video.currentTime = Math.max(0, end - 0.35); // 赋值 video.currentTime
         } // 结束代码块
       } // 结束代码块
-      video.muted = false; // 赋值 video.muted
-      video.volume = 1; // 赋值 video.volume
+      applyPreferredAudio(video);
       if (video.paused) { // 条件判断
         var result = video.play(); // 声明变量 result
         if (result && typeof result.catch === "function") result.catch(function () {}); // 条件判断
@@ -720,7 +1025,7 @@
         target.pause(); // 执行语句
       } catch (_) {} // 捕获并处理异常
     }, // 结束代码块
-    true, // 执行语句
+    true // 执行语句
   ); // 执行语句
 
   document.addEventListener( // 执行语句
@@ -737,6 +1042,7 @@
         return; // 返回结果
       } // 结束代码块
       stopNudge(); // 调用 stopNudge
+      if (target.tagName === "VIDEO") applyPreferredAudio(target);
       focusOfficialVideo(false); // 调用 focusOfficialVideo
       var dimensions = reportVideoSize(target, true); // 声明变量 dimensions
       post({ // 调用 post
@@ -746,7 +1052,7 @@
         backup: isBackupMedia(target), // 执行语句
       }); // 结束代码块
     }, // 结束代码块
-    true, // 执行语句
+    true // 执行语句
   ); // 执行语句
 
   document.addEventListener( // 执行语句
@@ -770,7 +1076,7 @@
         backup: isBackupMedia(target), // 执行语句
       }); // 结束代码块
     }, // 结束代码块
-    true, // 执行语句
+    true // 执行语句
   ); // 执行语句
 
   document.addEventListener( // 执行语句
@@ -787,7 +1093,7 @@
         message: "video error " + String(code), // 执行语句
       }); // 结束代码块
     }, // 结束代码块
-    true, // 执行语句
+    true // 执行语句
   ); // 执行语句
 
   window.__yspSetNativeMode = function (enabled) { // 赋值 window.__yspSetNative...
@@ -901,7 +1207,7 @@
         String(vm.videoConfig.pid), // 调用 String
         vm.videoConfig.vid, // 执行语句
         target, // 执行语句
-        0, // 执行语句
+        0 // 执行语句
       ); // 执行语句
       if (result && typeof result.catch === "function") { // 条件判断
         result.catch(function () {}); // 执行语句
@@ -938,6 +1244,10 @@
     } // 结束代码块
   }; // 结束代码块
 
+  function __yspSanitizeMessage(text) { // 定义函数 __yspSanitizeMessage
+    return String(text == null ? "" : text).replace(/https?:\/\/[^\s"'<>]+/gi, "[url]"); // 返回结果
+  } // 结束代码块
+
   window.addEventListener("error", function (event) { // 执行语句
     if (captured) return; // 条件判断
     var message = String((event && event.message) || "page error"); // 声明变量 message
@@ -947,7 +1257,7 @@
     post({ // 调用 post
       type: "error", // 执行语句
       code: "page_error", // 执行语句
-      message: message.slice(0, 300), // 执行语句
+      message: __yspSanitizeMessage(message).slice(0, 300), // 执行语句
     }); // 结束代码块
   }); // 结束代码块
 
@@ -960,7 +1270,7 @@
     post({ // 调用 post
       type: "error", // 执行语句
       code: "unhandled_rejection", // 执行语句
-      message: message.slice(0, 300), // 执行语句
+      message: __yspSanitizeMessage(message).slice(0, 300), // 执行语句
     }); // 结束代码块
   }); // 结束代码块
 
@@ -976,21 +1286,22 @@
 
   // 宿主窗口内的快捷键：Esc 在官方全屏时回到窗口，在窗口模式结束本次
   // 直播；Ctrl+Q 直接退出。事件只回传控制意图，不携带页面内容。
-  window.addEventListener( // 执行语句
-    "keydown", // 执行语句
-    function (event) { // 调用 function
-      if (!event || event.defaultPrevented) return; // 条件判断
-      if (event.key === "Escape" || event.key === "Esc") { // 条件判断
-        event.preventDefault(); // 执行语句
-        post({ type: "host_escape" }); // 调用 post
-      } else if ( // 否则若满足条件
-        (event.ctrlKey || event.metaKey) && // 执行语句
-        String(event.key || "").toLowerCase() === "q" // 调用 String
-      ) { // 执行语句
-        event.preventDefault(); // 执行语句
-        post({ type: "host_exit" }); // 调用 post
-      } // 结束代码块
-    }, // 结束代码块
-    true, // 执行语句
-  ); // 执行语句
+  window.addEventListener(
+    "keydown",
+    function (event) {
+      if (!event || event.defaultPrevented) return;
+      if (event.key === "Escape" || event.key === "Esc") {
+        event.preventDefault();
+        post({ type: "host_escape" });
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        String(event.key || "").toLowerCase() === "q"
+      ) {
+        event.preventDefault();
+        post({ type: "host_exit" });
+      }
+    },
+    true
+  );
 })(); // 执行语句
+
