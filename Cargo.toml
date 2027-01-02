@@ -65,7 +65,7 @@ windows = "0.62"
 windows-core = "0.62"
 windows-sys = { version = "0.61", default-features = false }
 winreg = "0.52"
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "directml"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml"] }
 objc = "0.2"
 global-hotkey = "0.6"
 gtk = "0.18"
