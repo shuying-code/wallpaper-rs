@@ -492,7 +492,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "windows-sys 0.59.0",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
@@ -533,7 +533,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.62.2",
- "windows-sys 0.59.0",
+ "windows-sys 0.101.0",
  "xcap",
  "zeroize",
 ]
@@ -600,7 +600,7 @@ dependencies = [
  "tracing",
  "wgpu",
  "windows 0.62.2",
- "windows-sys 0.59.0",
+ "windows-sys 0.101.0",
  "zune-jpeg 0.4.21",
 ]
 
@@ -633,7 +633,7 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "uuid",
- "windows-sys 0.59.0",
+ "windows-sys 0.101.0",
  "zeroize",
  "zune-jpeg 0.4.21",
 ]
@@ -5654,7 +5654,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -8453,7 +8453,7 @@ dependencies = [
  "ureq",
  "url",
  "windows 0.62.2",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winreg",
  "wp-domain",
  "wp-engine-wallpaper",
@@ -8509,7 +8509,7 @@ dependencies = [
  "url",
  "windows 0.62.2",
  "windows-core 0.62.2",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "wp-domain",
  "wp-infra-platform",
 ]
@@ -8527,7 +8527,7 @@ dependencies = [
  "tray-icon",
  "url",
  "windows 0.62.2",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winreg",
  "wp-domain",
 ]
