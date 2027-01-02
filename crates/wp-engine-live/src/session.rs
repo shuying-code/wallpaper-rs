@@ -143,10 +143,7 @@ impl LiveController { // 实现方法或特征
     pub fn sync_embed_viewport(&mut self, viewport: LiveEmbedViewport) {
         self.embed_viewport = viewport;
         if let Some(host) = self.embed_host.as_mut() {
-            let show_embed = matches!(
-                self.phase,
-                LivePhase::Playing | LivePhase::StartingPlayer
-            );
+            let show_embed = self.phase == LivePhase::Playing;
             let mut vp = viewport;
             if !show_embed {
                 vp.visible = false;
@@ -409,6 +406,12 @@ impl LiveController { // 实现方法或特征
             }
         }
 
+        if self.phase == LivePhase::Playing {
+            if let Some(embed) = self.embed_host.as_mut() {
+                embed.sync(self.embed_viewport, self.native_fullscreen);
+            }
+        }
+
         self.poll_mpv(); // 调用 poll_mpv
         if self // 条件判断
             .quality_started_at // 调用方法 quality_started_at
@@ -615,7 +618,10 @@ impl LiveController { // 实现方法或特征
                 }
             }
             if let Some(embed) = self.embed_host.as_mut() {
-                embed.sync(self.embed_viewport, self.native_fullscreen);
+                // 启动 mpv 前保持子窗口隐藏但使用真实舞台尺寸，避免首帧以 1x1 初始化。
+                let mut vp = self.embed_viewport;
+                vp.visible = false;
+                embed.sync(vp, false);
                 embed_wid = Some(embed.hwnd());
             }
         }

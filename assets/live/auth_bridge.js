@@ -239,6 +239,11 @@
       node.style.setProperty("inset", "0", "important"); // 执行语句
       node.style.setProperty("width", "100vw", "important"); // 执行语句
       node.style.setProperty("height", "100vh", "important"); // 执行语句
+      node.style.setProperty("min-width", "0", "important"); // 执行语句
+      node.style.setProperty("min-height", "0", "important"); // 执行语句
+      node.style.setProperty("max-width", "100vw", "important"); // 执行语句
+      node.style.setProperty("max-height", "100vh", "important"); // 执行语句
+      node.style.setProperty("box-sizing", "border-box", "important"); // 执行语句
       node.style.setProperty("transform", "none", "important"); // 执行语句
       node.style.setProperty("overflow", "hidden", "important"); // 执行语句
       node.style.setProperty("background", "#000", "important"); // 执行语句
@@ -252,6 +257,11 @@
     document.body.style.setProperty("background", "#000", "important"); // 执行语句
     video.style.setProperty("width", "100vw", "important"); // 执行语句
     video.style.setProperty("height", "100vh", "important"); // 执行语句
+    video.style.setProperty("min-width", "0", "important"); // 执行语句
+    video.style.setProperty("min-height", "0", "important"); // 执行语句
+    video.style.setProperty("max-width", "100vw", "important"); // 执行语句
+    video.style.setProperty("max-height", "100vh", "important"); // 执行语句
+    video.style.setProperty("box-sizing", "border-box", "important"); // 执行语句
     video.style.setProperty("object-fit", "contain", "important"); // 执行语句
     video.style.setProperty("background", "#000", "important"); // 执行语句
     video.controls = false; // 赋值 video.controls

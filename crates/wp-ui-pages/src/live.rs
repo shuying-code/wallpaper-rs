@@ -272,6 +272,8 @@ fn stage_surface(
     );
 
     let inner = rect.shrink(2.0);
+    let clipped = inner.intersect(ui.clip_rect());
+    let stage_rect = (clipped.width() > 2.0 && clipped.height() > 2.0).then_some(clipped);
     let playing_now = matches!(snapshot.phase, LivePhase::Playing | LivePhase::Official);
 
     if playing_now && !snapshot.fullscreen {
@@ -284,7 +286,7 @@ fn stage_surface(
             egui::FontId::proportional(13.0),
             Color32::from_rgba_unmultiplied(200, 212, 230, 130),
         );
-        return Some(inner);
+        return stage_rect;
     }
 
     if playing_now && snapshot.fullscreen {
@@ -350,7 +352,7 @@ fn stage_surface(
                 );
             });
         });
-        return None;
+        return stage_rect;
     }
 
     // 待播放 / 已停止 / 失败：影院海报占位
@@ -410,7 +412,7 @@ fn stage_surface(
             }
         });
     });
-    None
+    stage_rect
 }
 
 fn control_dock(

@@ -1131,6 +1131,9 @@ pub struct Config { // 定义结构体 Config
     /// 音乐 / 视频播放器（媒体库目录、音量、循环）。
     #[serde(default)] // 序列化/反序列化属性
     pub media: MediaCfg, // 字段/参数 media
+    /// 侧栏与底栏扩展功能分区显示开关（壁纸 / 音乐 / 视频始终显示）。
+    #[serde(default)]
+    pub sections: SectionVisibilityCfg,
     /// 界面皮肤：`aurora`（星雾玻璃，默认）/ `classic`（旧版平面皮肤）。
     #[serde(default = "default_ui_style")] // 序列化/反序列化属性
     pub ui_style: String, // 字段/参数 ui_style
@@ -1153,6 +1156,40 @@ pub struct Config { // 定义结构体 Config
     #[serde(default = "default_true")] // 序列化/反序列化属性
     pub live_pause_on_occluded: bool, // 字段/参数 live_pause_on_occluded
 } // 块结束
+
+/// 侧栏与底栏扩展功能分区显示开关（壁纸 / 音乐 / 视频始终显示）。
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionVisibilityCfg {
+    #[serde(default = "default_true")]
+    pub hardware: bool,
+    #[serde(default = "default_true")]
+    pub sense: bool,
+    #[serde(default = "default_true")]
+    pub remote: bool,
+}
+
+impl Default for SectionVisibilityCfg {
+    fn default() -> Self {
+        Self {
+            hardware: true,
+            sense: true,
+            remote: true,
+        }
+    }
+}
+
+impl SectionVisibilityCfg {
+    pub fn is_visible(self, section: crate::tab::Section) -> bool {
+        match section {
+            crate::tab::Section::Wallpaper
+            | crate::tab::Section::Music
+            | crate::tab::Section::Video => true,
+            crate::tab::Section::Hardware => self.hardware,
+            crate::tab::Section::Sense => self.sense,
+            crate::tab::Section::Remote => self.remote,
+        }
+    }
+}
 
 /// Windows 动态壁纸播放后端。
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)] // 派生常用特征实现
@@ -1376,6 +1413,7 @@ impl Default for Config { // 实现方法或特征
             sense: SenseCfg::default(), // 字段/参数 sense
             armoury: ArmouryCfg::default(), // 字段/参数 armoury
             media: MediaCfg::default(), // 字段/参数 media
+            sections: SectionVisibilityCfg::default(),
             ui_style: default_ui_style(), // 字段/参数 ui_style
             glass_quality: default_glass_quality(), // 字段/参数 glass_quality
             reduce_motion: false, // 字段/参数 reduce_motion
@@ -2147,4 +2185,31 @@ mod tests { // 声明子模块 tests
         let reloaded: ArmouryCfg = serde_json::from_str(&encoded).unwrap(); // 绑定变量 reloaded
         assert_eq!(reloaded.adu_guard, updated.adu_guard); // 断言校验结果
     } // 结束代码块
+
+    #[test]
+    fn section_visibility_defaults_and_roundtrip() {
+        let mut value = serde_json::to_value(Config::default()).unwrap();
+        value.as_object_mut().unwrap().remove("sections");
+        let legacy: Config = serde_json::from_value(value).unwrap();
+        assert!(legacy.sections.hardware);
+        assert!(legacy.sections.sense);
+        assert!(legacy.sections.remote);
+        for section in crate::tab::Section::ALL {
+            assert!(legacy.sections.is_visible(section));
+        }
+
+        let mut updated = legacy;
+        updated.sections.hardware = false;
+        updated.sections.sense = false;
+        updated.sections.remote = true;
+        let encoded = serde_json::to_string(&updated).unwrap();
+        let reloaded: Config = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(reloaded.sections, updated.sections);
+        assert!(reloaded.sections.is_visible(crate::tab::Section::Wallpaper));
+        assert!(reloaded.sections.is_visible(crate::tab::Section::Music));
+        assert!(reloaded.sections.is_visible(crate::tab::Section::Video));
+        assert!(!reloaded.sections.is_visible(crate::tab::Section::Hardware));
+        assert!(!reloaded.sections.is_visible(crate::tab::Section::Sense));
+        assert!(reloaded.sections.is_visible(crate::tab::Section::Remote));
+    }
 } // 块结束

@@ -200,6 +200,7 @@ struct Snapshot { // 定义结构体 Snapshot
     sense: wp_domain::config::SenseCfg,     // 人脸感知配置
     armoury: wp_domain::config::ArmouryCfg, // 华硕硬件配置
     media: wp_domain::config::MediaCfg,     // 音乐 / 视频播放器配置
+    sections: wp_domain::config::SectionVisibilityCfg, // 扩展分区显示开关
 } // 块结束
 
 impl Snapshot { // 实现方法或特征
@@ -234,6 +235,7 @@ impl Snapshot { // 实现方法或特征
             sense: c.sense.clone(),                         // 字段 sense
             armoury: c.armoury.clone(),                     // 字段 armoury
             media: c.media.clone(),                         // 字段 media
+            sections: c.sections,                           // 字段 sections
         } // 块结束
     } // 块结束
 } // 块结束
@@ -1984,6 +1986,7 @@ impl App { // 实现方法或特征
         } // 块结束
         let _ = ctx; // 变量 _
         self.window_hidden = true; // 语句
+        self.sync_live_embed_viewport(ctx); // 立即同步隐藏内嵌直播窗口
         self.sync_background_mode(ctx); // 调用 sync_background_mode
         self.status = "已隐藏到系统托盘，点击托盘图标可唤回".to_string(); // 语句
     } // 块结束
@@ -4665,25 +4668,33 @@ impl App { // 实现方法或特征
     fn sync_live_embed_viewport(&mut self, ctx: &egui::Context) {
         let modal_open = self.quit_prompt || self.sense_lock_ui || self.sense_enroll.is_some();
         let on_live_tab = self.tab == Tab::Live;
-        let visible = on_live_tab && !modal_open && !self.window_hidden && !self.window_minimized(ctx);
+        let snapshot = self.live.snapshot();
+        let playing_now = matches!(
+            snapshot.phase,
+            crate::live_api::LivePhase::Playing | crate::live_api::LivePhase::Official
+        );
+        let can_show = on_live_tab
+            && !modal_open
+            && !self.window_hidden
+            && !self.window_minimized(ctx)
+            && playing_now
+            && !snapshot.fullscreen;
         let ppp = ctx.pixels_per_point();
         let parent_hwnd = self.native_window_hwnd();
-        let vp = if visible {
-            if let Some(rect) = self.live_stage_rect {
-                wp_domain::contracts::live::LiveEmbedViewport {
-                    parent_hwnd,
-                    x: (rect.left() * ppp).round() as i32,
-                    y: (rect.top() * ppp).round() as i32,
-                    width: (rect.width() * ppp).round().max(1.0) as i32,
-                    height: (rect.height() * ppp).round().max(1.0) as i32,
-                    visible: true,
-                }
-            } else {
-                wp_domain::contracts::live::LiveEmbedViewport {
-                    parent_hwnd,
-                    visible: false,
-                    ..Default::default()
-                }
+        let vp = if let Some(rect) = self.live_stage_rect {
+            let x0 = (rect.left() * ppp).round() as i32;
+            let y0 = (rect.top() * ppp).round() as i32;
+            let x1 = (rect.right() * ppp).round() as i32;
+            let y1 = (rect.bottom() * ppp).round() as i32;
+            let width = (x1 - x0).max(0);
+            let height = (y1 - y0).max(0);
+            wp_domain::contracts::live::LiveEmbedViewport {
+                parent_hwnd,
+                x: x0,
+                y: y0,
+                width,
+                height,
+                visible: can_show && width > 1 && height > 1,
             }
         } else {
             wp_domain::contracts::live::LiveEmbedViewport {
@@ -5115,7 +5126,11 @@ impl App { // 实现方法或特征
                     self.status = format!("「{name}」鉴权完成，正在启动 mpv…"); // 赋值 self.status
                 } // 结束代码块
                 crate::live_api::LivePhase::Playing => { // 匹配分支处理
-                    self.status = format!("正在播放「{name}」（独立 mpv 窗口）"); // 赋值 self.status
+                    self.status = if after.embedded {
+                        format!("正在播放「{name}」（内嵌播放）")
+                    } else {
+                        format!("正在播放「{name}」（独立 mpv 窗口）")
+                    };
                 } // 结束代码块
                 crate::live_api::LivePhase::Official => { // 匹配分支处理
                     self.status = format!("「{name}」正在官方播放器中播放"); // 赋值 self.status
@@ -5131,6 +5146,7 @@ impl App { // 实现方法或特征
                 } // 结束代码块
                 _ => {} // 匹配分支处理
             } // 结束代码块
+            ctx.request_repaint(); // 立即重绘以同步舞台矩形与宿主显隐
         } // 结束代码块
         if after.active() { // 条件判断
             ctx.request_repaint_after(Duration::from_millis(150)); // 执行语句
@@ -8486,6 +8502,10 @@ impl App { // 实现方法或特征
     ///
     /// 一级只放「壁纸 / 硬件 / 智能感知」这类大块，二级放该块下的具体页面。
     /// 一级栏底部固定「设置 / 关于 / 主题」，它们不属于任何业务分区。
+    fn section_visible(&self, section: Section) -> bool {
+        self.cfg.sections.is_visible(section)
+    }
+
     fn draw_sidebar(&mut self, ctx: &egui::Context) { // 定义函数 draw_sidebar
         if self.cfg.sidebar_hidden { // 条件判断
             return; // 返回结果
@@ -8531,6 +8551,9 @@ impl App { // 实现方法或特征
                 }); // 结束代码块
                 ui.add_space(12.0); // 执行语句
                 for s in Section::ALL { // 遍历循环
+                    if !self.section_visible(s) {
+                        continue;
+                    }
                     if section_button(ui, s, !on_global && section == s) { // 条件判断
                         new_section = Some(s); // 赋值 new_section
                     } // 结束代码块
@@ -8704,8 +8727,11 @@ impl App { // 实现方法或特征
                 // 这样以后加音乐 / 视频等分区时，手机端不会漏项。
                 // 「设置」是全局工具页，在底栏最右侧保留一个紧凑入口，
                 // 不占一级菜单的位数，也不把音乐 / 视频挤出去。
-                let items = Section::ALL; // 绑定变量 items
-                let slots = items.len() as f32; // 变量 slots
+                let items: Vec<Section> = Section::ALL
+                    .into_iter()
+                    .filter(|&s| self.section_visible(s))
+                    .collect();
+                let slots = items.len().max(1) as f32; // 变量 slots
                                                 // 最右侧留一个紧凑工具位给「设置」，5 个一级菜单平分其余宽度。
                 let tool_w = (ui.available_width() * 0.15).clamp(42.0, 54.0); // 绑定变量 tool_w
                 let w = (ui.available_width() - tool_w) / slots; // 变量 w
@@ -10615,7 +10641,7 @@ impl App { // 实现方法或特征
 
     fn ui_settings(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) { // 定义函数 ui_settings
         // 函数 ui_settings
-        page_title(ui, "通用设置", "外观 · 行为 · 托盘 · 上报"); // 调用 page_title
+        page_title(ui, "通用设置", "外观 · 分区显示 · 行为 · 托盘 · 上报"); // 调用 page_title
         ui.add_space(14.0); // 语句
 
         // Appearance & display ---------------------------------------------（中文说明：显示器）
@@ -10823,6 +10849,89 @@ impl App { // 实现方法或特征
                 } // 结束代码块
             }); // 语句
         ui.add_space(12.0); // 语句
+
+        // Section visibility ------------------------------------------------
+        egui::Frame::none()
+            .fill(theme::card())
+            .stroke(Stroke::new(1.0_f32, theme::border()))
+            .rounding(Rounding::same(14.0))
+            .shadow(egui::epaint::Shadow {
+                offset: egui::vec2(0.0, 3.0),
+                blur: 12.0,
+                spread: 0.0,
+                color: theme::shadow(),
+            })
+            .inner_margin(egui::Margin::symmetric(18.0, 16.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                section_header(ui, "功能分区显示");
+                let compact = self.compact;
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "壁纸、音乐与视频始终显示；勾选控制其他扩展分区在侧栏与底栏中的显示，即时生效。",
+                    )
+                    .size(11.5)
+                    .color(theme::subtext()),
+                );
+                ui.add_space(10.0);
+
+                let rows = [
+                    (
+                        "硬件",
+                        "Aura 灯效 · 键盘 · 鼠标 · 风扇 · ADU 守护",
+                        Section::Hardware,
+                    ),
+                    (
+                        "智能感知",
+                        "人走锁屏 · 人回提示 · 摄像头识别",
+                        Section::Sense,
+                    ),
+                    (
+                        "远程桌面",
+                        "远程连接 · 本机共享 · 端到端加密",
+                        Section::Remote,
+                    ),
+                ];
+                for (idx, (label, desc, section)) in rows.into_iter().enumerate() {
+                    if idx > 0 {
+                        ui.add_space(4.0);
+                    }
+                    let mut visible = match section {
+                        Section::Hardware => self.cfg.sections.hardware,
+                        Section::Sense => self.cfg.sections.sense,
+                        Section::Remote => self.cfg.sections.remote,
+                        _ => true,
+                    };
+                    let mut changed = false;
+                    let _ = setting_row(ui, compact, label, desc, |ui| {
+                        ui.with_layout(
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                if ui.checkbox(&mut visible, "显示").changed() {
+                                    changed = true;
+                                }
+                            },
+                        );
+                    });
+                    if changed {
+                        match section {
+                            Section::Hardware => self.cfg.sections.hardware = visible,
+                            Section::Sense => self.cfg.sections.sense = visible,
+                            Section::Remote => self.cfg.sections.remote = visible,
+                            _ => {}
+                        }
+                        self.cfg.save();
+                        self.status = if visible {
+                            format!("已显示「{label}」分区")
+                        } else {
+                            format!("已隐藏「{label}」分区")
+                        };
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        ui.add_space(12.0);
 
         // Behaviour ---------------------------------------------------------（中文说明）
         egui::Frame::none() // 调用 none
@@ -13163,6 +13272,7 @@ impl eframe::App for App { // 实现方法或特征
         ); // 执行语句
         self.tick_sense(ctx); // 调用 tick_sense
         if self.sense_lock_ui { // 条件判断
+            self.sync_live_embed_viewport(ctx); // 锁屏遮罩打开时立即隐藏内嵌直播窗口
             self.draw_sense_lock_overlay(ctx); // 调用 draw_sense_lock_overlay
             self.draw_quit_prompt(ctx); // 调用 draw_quit_prompt
             return; // 返回结果
@@ -13173,6 +13283,10 @@ impl eframe::App for App { // 实现方法或特征
         self.tick_live(ctx); // 调用 tick_live
         self.tick_remote(ctx); // 调用 tick_remote
         let remote_fs = self.tab == Tab::RemoteConnect && self.remote.is_live() && self.remote.fullscreen;
+        if self.shot.is_none() && !self.tab.is_global() && !self.section_visible(self.tab.section())
+        {
+            self.tab = Tab::Web4k;
+        }
         if !remote_fs {
             self.draw_header(ctx, &mut actions); // 语句
             if self.compact { // 条件判断
@@ -13196,6 +13310,7 @@ impl eframe::App for App { // 实现方法或特征
         self.draw_face_enroll_overlay(ctx); // 调用 draw_face_enroll_overlay
         self.apply(ctx, actions); // 语句
         self.draw_quit_prompt(ctx); // 智能感知开启时，关窗先确认是否彻底退出
+        self.sync_live_embed_viewport(ctx); // apply/弹窗状态变更后同帧再次同步
         if self.live.snapshot().active() { // 条件判断
             // 页面动作在绘制后执行；补一次定时重绘，确保刚启动的宿主 /
             // mpv 状态在下一帧继续推进。
@@ -13536,7 +13651,7 @@ fn tab_subtitle(tab: Tab) -> &'static str { // 定义函数 tab_subtitle
         Tab::RemoteConnect => "Aurora Desk · 远程连接与控制", // 匹配分支处理
         Tab::RemoteHost => "本机共享会话码 · 密码管理", // 匹配分支处理
         Tab::RemoteSettings => "中继 / P2P · 帧率 · 文件传输目录", // 匹配分支处理
-        Tab::Settings => "外观 · 行为 · 托盘 · 上报", // 匹配分支处理
+        Tab::Settings => "外观 · 分区显示 · 行为 · 托盘 · 上报", // 匹配分支处理
         Tab::About => "版本 · 平台能力 · 反馈", // 匹配分支处理
     } // 结束代码块
 } // 结束代码块

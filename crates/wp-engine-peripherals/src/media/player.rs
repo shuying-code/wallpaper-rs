@@ -327,6 +327,8 @@ impl Mpv { // 实现方法或特征
                 cmd.arg(format!("--wid={hwnd}")) // 调用方法 arg
                     .arg("--osc=no") // 调用方法 arg
                     .arg("--osd-bar=no") // 调用方法 arg
+                    .arg("--border=no") // 调用方法 arg
+                    .arg("--auto-window-resize=no") // 调用方法 arg
                     .arg("--keepaspect=yes"); // 调用方法 arg
             } // 结束代码块
         } else { // 否则分支
@@ -421,7 +423,10 @@ impl Mpv { // 实现方法或特征
         let _ = mpv.command(&["set_property", "pause", "no"]); // 绑定变量 _
         let _ = mpv.observe(!is_live); // 绑定变量 _
         if is_live { // 条件判断
-            let _ = mpv.command(&["keybind", "ESC", "quit"]); // 绑定变量 _
+            let embedded = live.is_some_and(|(_, _, wid)| wid.is_some_and(|h| h != 0));
+            if !embedded {
+                let _ = mpv.command(&["keybind", "ESC", "quit"]); // 绑定变量 _
+            }
             let _ = mpv.command(&["keybind", "Ctrl+q", "quit"]); // 绑定变量 _
         } // 结束代码块
         Ok(mpv) // 返回成功结果

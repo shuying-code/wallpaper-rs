@@ -571,6 +571,7 @@ mod windows_impl { // 声明子模块 windows_impl
         let mut got_info = false; // 声明可变变量 got_info
         let mut official = false; // 声明可变变量 official
         let mut official_fullscreen = false; // 官方播放器是否处于全屏模式
+        let mut official_embed_styled = false; // 是否已为内嵌模式应用无边框 owned-popup 样式
         let mut embed_vp = LiveEmbedViewport::default(); // 主窗口内嵌舞台区域
         let mut last_applied_embed: Option<(i32, i32, i32, i32, bool)> = None; // 上次应用的屏幕坐标
         let mut deadline = Instant::now() + AUTH_TIMEOUT; // 声明可变变量 deadline
@@ -666,9 +667,17 @@ mod windows_impl { // 声明子模块 windows_impl
                         // 全屏时按 Esc 先退回内嵌窗口，不直接结束直播会话。
                         if official && official_fullscreen && embed_vp.parent_hwnd != 0 {
                             official_fullscreen = false;
+                            official_embed_styled = false;
                             last_applied_embed = None;
+                            window.set_fullscreen(None);
                             hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
-                            sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            sync_official_embed(
+                                &window,
+                                &webview,
+                                embed_vp,
+                                &mut last_applied_embed,
+                                &mut official_embed_styled,
+                            );
                             emit(&serde_json::json!({
                                 "type": "host_official",
                                 "fullscreen": false,
@@ -735,10 +744,18 @@ mod windows_impl { // 声明子模块 windows_impl
                     overlay::OverlayMessage::Windowed => { // 匹配分支处理
                         if official { // 条件判断
                             official_fullscreen = false;
+                            official_embed_styled = false;
                             last_applied_embed = None;
+                            window.set_fullscreen(None);
                             hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
                             if embed_vp.parent_hwnd != 0 {
-                                sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                                sync_official_embed(
+                                    &window,
+                                    &webview,
+                                    embed_vp,
+                                    &mut last_applied_embed,
+                                    &mut official_embed_styled,
+                                );
                             } else {
                                 show_official(&window, &webview, false);
                             }
@@ -756,6 +773,7 @@ mod windows_impl { // 声明子模块 windows_impl
                     overlay::OverlayMessage::Fullscreen => { // 匹配分支处理
                         if official { // 条件判断
                             official_fullscreen = true;
+                            official_embed_styled = false;
                             last_applied_embed = None;
                             show_official(&window, &webview, true); // 调用 show_official
                             emit(&serde_json::json!({ // 调用 emit
@@ -801,20 +819,28 @@ mod windows_impl { // 声明子模块 windows_impl
                     HelperCommand::Native => { // 匹配分支处理
                         official = false; // 赋值 official
                         official_fullscreen = false;
+                        official_embed_styled = false;
                         last_applied_embed = None;
                         window.set_fullscreen(None); // 执行语句
                         window.set_decorations(true); // 执行语句
-                        window.set_visible(false); // 执行语句
+                        hide_official_window(&window); // 无条件确保原生窗口隐藏
                         pause_official(&webview); // 调用 pause_official
                     } // 结束代码块
                     HelperCommand::Official { fullscreen: want } => { // 匹配分支处理
                         official = true; // 赋值 official
                         official_fullscreen = want;
+                        official_embed_styled = false;
                         last_applied_embed = None;
                         if want || embed_vp.parent_hwnd == 0 {
                             show_official(&window, &webview, want);
                         } else {
-                            sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            sync_official_embed(
+                                &window,
+                                &webview,
+                                embed_vp,
+                                &mut last_applied_embed,
+                                &mut official_embed_styled,
+                            );
                             let script = "window.__yspSetNativeMode&&window.__yspSetNativeMode(false);\
                                           window.__yspUseOfficialPlayer&&window.__yspUseOfficialPlayer();\
                                           window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();";
@@ -924,6 +950,7 @@ mod windows_impl { // 声明子模块 windows_impl
                     HelperCommand::Fullscreen => { // 匹配分支处理
                         if official { // 条件判断
                             official_fullscreen = true;
+                            official_embed_styled = false;
                             last_applied_embed = None;
                             show_official(&window, &webview, true); // 调用 show_official
                             emit(&serde_json::json!({ // 调用 emit
@@ -940,10 +967,18 @@ mod windows_impl { // 声明子模块 windows_impl
                     HelperCommand::Windowed => { // 匹配分支处理
                         if official { // 条件判断
                             official_fullscreen = false;
+                            official_embed_styled = false;
                             last_applied_embed = None;
+                            window.set_fullscreen(None);
                             hide_overlay(&overlay_window, &mut overlay_visible, &mut overlay_hide_at);
                             if embed_vp.parent_hwnd != 0 {
-                                sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                                sync_official_embed(
+                                    &window,
+                                    &webview,
+                                    embed_vp,
+                                    &mut last_applied_embed,
+                                    &mut official_embed_styled,
+                                );
                             } else {
                                 show_official(&window, &webview, false);
                             }
@@ -961,7 +996,13 @@ mod windows_impl { // 声明子模块 windows_impl
                     HelperCommand::EmbedBounds(vp) => {
                         embed_vp = vp;
                         if official && !official_fullscreen {
-                            sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                            sync_official_embed(
+                                &window,
+                                &webview,
+                                embed_vp,
+                                &mut last_applied_embed,
+                                &mut official_embed_styled,
+                            );
                         }
                     }
                     HelperCommand::Volume(volume) => { // 匹配分支处理
@@ -1055,7 +1096,13 @@ mod windows_impl { // 声明子模块 windows_impl
 
             // 内嵌模式下以高频率跟随主窗口移动/缩放/最小化，避免跨进程 SetParent 导致 COM 死锁。
             if official && !official_fullscreen && embed_vp.parent_hwnd != 0 {
-                sync_official_embed(&window, &webview, embed_vp, &mut last_applied_embed);
+                sync_official_embed(
+                    &window,
+                    &webview,
+                    embed_vp,
+                    &mut last_applied_embed,
+                    &mut official_embed_styled,
+                );
                 *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16));
             }
 
@@ -1166,12 +1213,26 @@ mod windows_impl { // 声明子模块 windows_impl
         let _ = webview.evaluate_script(script); // 绑定变量 _
     } // 结束代码块
 
+    fn hide_official_window(window: &tao::window::Window) {
+        window.set_visible(false);
+        let hwnd = window.hwnd() as Hwnd;
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
     fn show_official(window: &tao::window::Window, webview: &wry::WebView, fullscreen: bool) { // 定义函数 show_official
         let hwnd = window.hwnd() as Hwnd;
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !WS_POPUP) as isize);
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_TOOLWINDOW) as isize);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                ((ex & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW) as isize,
+            );
         }
         window.set_visible(true); // 执行语句
         if fullscreen { // 条件判断
@@ -1182,6 +1243,16 @@ mod windows_impl { // 声明子模块 windows_impl
             window.set_decorations(true); // 执行语句
             window.set_inner_size(PhysicalSize::new(1280, 720)); // 执行语句
         } // 结束代码块
+        unsafe {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        let size = window.inner_size();
+        if size.width > 0 && size.height > 0 {
+            let _ = webview.set_bounds(wry::Rect {
+                position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+                size: wry::dpi::PhysicalSize::new(size.width, size.height).into(),
+            });
+        }
         window.set_focus(); // 执行语句
         let script = "window.__yspSetNativeMode&&window.__yspSetNativeMode(false);\
                       window.__yspUseOfficialPlayer&&window.__yspUseOfficialPlayer();\
@@ -1189,62 +1260,178 @@ mod windows_impl { // 声明子模块 windows_impl
         let _ = webview.evaluate_script(script); // 绑定变量 _
     } // 结束代码块
 
+    const GWL_STYLE: i32 = -16;
     const GWLP_HWNDPARENT: i32 = -8;
     const GWL_EXSTYLE: i32 = -20;
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CLIPCHILDREN: u32 = 0x0200_0000;
+    const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_THICKFRAME: u32 = 0x0004_0000;
+    const WS_BORDER: u32 = 0x0080_0000;
+    const WS_DLGFRAME: u32 = 0x0040_0000;
+    const WS_SYSMENU: u32 = 0x0008_0000;
+    const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+    const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+    const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
     const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    const WS_EX_WINDOWEDGE: u32 = 0x0000_0100;
+    const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+    const WS_EX_STATICEDGE: u32 = 0x0002_0000;
+    const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+    const WS_EX_LAYERED: u32 = 0x0008_0000;
+    const LWA_ALPHA: u32 = 0x0000_0002;
+    const SW_HIDE: i32 = 0;
+    const SW_SHOWNOACTIVATE: i32 = 4;
+    const SW_SHOW: i32 = 5;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const GW_HWNDPREV: u32 = 3;
 
-    /// 将官方 WebView2 宿主窗口作为主窗口的 owned popup 精确贴合到内嵌舞台。
+    unsafe fn parent_visible_client_size(parent: Hwnd) -> Option<(i32, i32)> {
+        if parent == 0
+            || IsWindow(parent) == 0
+            || IsWindowVisible(parent) == 0
+            || IsIconic(parent) != 0
+        {
+            return None;
+        }
+        let ex = GetWindowLongPtrW(parent, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_LAYERED != 0 {
+            let mut key: u32 = 0;
+            let mut alpha: u8 = 255;
+            let mut flags: u32 = 0;
+            if GetLayeredWindowAttributes(parent, &mut key, &mut alpha, &mut flags) != 0
+                && (flags & LWA_ALPHA) != 0
+                && alpha == 0
+            {
+                return None;
+            }
+        }
+        let mut client = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetClientRect(parent, &mut client) == 0 {
+            return None;
+        }
+        let cw = client.right - client.left;
+        let ch = client.bottom - client.top;
+        if cw <= 1 || ch <= 1 {
+            return None;
+        }
+        Some((cw, ch))
+    }
+
+    /// 将官方 WebView2 宿主窗口作为主窗口的无边框 owned popup 精确贴合到内嵌舞台。
     fn sync_official_embed(
         window: &tao::window::Window,
-        _webview: &wry::WebView,
+        webview: &wry::WebView,
         vp: LiveEmbedViewport,
         last: &mut Option<(i32, i32, i32, i32, bool)>,
+        embed_styled: &mut bool,
     ) {
-        if vp.parent_hwnd == 0 {
-            window.set_visible(false);
-            return;
-        }
-        let parent_visible = unsafe {
-            IsWindowVisible(vp.parent_hwnd) != 0 && IsIconic(vp.parent_hwnd) == 0
+        let hwnd = window.hwnd() as Hwnd;
+        let clamped = if vp.visible {
+            unsafe { parent_visible_client_size(vp.parent_hwnd) }
+                .and_then(|(cw, ch)| clamp_embed_rect(vp, cw, ch))
+        } else {
+            None
         };
-        let want_visible = vp.visible && parent_visible && vp.width > 1 && vp.height > 1;
-        if !want_visible {
-            if last.is_none_or(|(_, _, _, _, vis)| vis) {
-                window.set_visible(false);
+        let Some((cx, cy, cw, ch)) = clamped else {
+            let currently_visible = unsafe { IsWindowVisible(hwnd) != 0 };
+            if currently_visible || last.is_none_or(|(_, _, _, _, vis)| vis) {
+                hide_official_window(window);
                 *last = Some((0, 0, 0, 0, false));
             }
             return;
-        }
-        let mut origin = Point { x: vp.x, y: vp.y };
+        };
+        let mut origin = Point { x: cx, y: cy };
         let ok = unsafe { ClientToScreen(vp.parent_hwnd, &mut origin) != 0 };
         if !ok {
             return;
         }
-        let key = (origin.x, origin.y, vp.width, vp.height, true);
-        if *last == Some(key) {
+        let key = (origin.x, origin.y, cw, ch, true);
+        let was_visible = unsafe { IsWindowVisible(hwnd) != 0 };
+        if *last == Some(key) && *embed_styled && was_visible {
             return;
         }
-        window.set_fullscreen(None);
-        window.set_decorations(false);
-        let hwnd = window.hwnd() as Hwnd;
-        unsafe {
-            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, vp.parent_hwnd);
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            if ex & WS_EX_TOOLWINDOW == 0 {
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) as isize);
+        let size_changed = last.is_none_or(|(_, _, pw, ph, vis)| !vis || pw != cw || ph != ch);
+        let style_just_applied = !*embed_styled;
+        if style_just_applied {
+            window.set_fullscreen(None);
+            window.set_decorations(false);
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                let stripped_style = (style
+                    & !(WS_CAPTION
+                        | WS_THICKFRAME
+                        | WS_BORDER
+                        | WS_DLGFRAME
+                        | WS_SYSMENU
+                        | WS_MINIMIZEBOX
+                        | WS_MAXIMIZEBOX))
+                    | WS_POPUP
+                    | WS_CLIPCHILDREN
+                    | WS_CLIPSIBLINGS;
+                SetWindowLongPtrW(hwnd, GWL_STYLE, stripped_style as isize);
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                let stripped_ex = (ex
+                    & !(WS_EX_APPWINDOW
+                        | WS_EX_WINDOWEDGE
+                        | WS_EX_DLGMODALFRAME
+                        | WS_EX_CLIENTEDGE
+                        | WS_EX_STATICEDGE))
+                    | WS_EX_TOOLWINDOW;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, stripped_ex as isize);
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, vp.parent_hwnd);
             }
+            *embed_styled = true;
+        }
+        unsafe {
+            let mut flags = SWP_NOACTIVATE;
+            if style_just_applied {
+                flags |= SWP_FRAMECHANGED;
+            }
+            let insert_after = if !was_visible || style_just_applied {
+                let prev = GetWindow(vp.parent_hwnd, GW_HWNDPREV);
+                if prev == hwnd {
+                    flags |= SWP_NOZORDER;
+                    std::ptr::null_mut()
+                } else {
+                    prev as *mut std::ffi::c_void
+                }
+            } else {
+                flags |= SWP_NOZORDER;
+                std::ptr::null_mut()
+            };
             SetWindowPos(
                 hwnd as *mut std::ffi::c_void,
-                std::ptr::null_mut(),
+                insert_after,
                 origin.x,
                 origin.y,
-                vp.width,
-                vp.height,
-                0x0010 | 0x0020 | 0x0040, // SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+                cw,
+                ch,
+                flags,
             );
+            if !was_visible {
+                // 不调用 tao 的 window.set_visible(true)，避免其内部 apply_diff
+                // 把刚剥离的无边框 GWL_STYLE / GWL_EXSTYLE 覆盖回去。
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
         }
-        if !window.is_visible() {
-            window.set_visible(true);
+        if size_changed || !was_visible || style_just_applied {
+            let _ = webview.set_bounds(wry::Rect {
+                position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+                size: wry::dpi::PhysicalSize::new(cw as u32, ch as u32).into(),
+            });
+        }
+        if !was_visible {
+            let _ = webview
+                .evaluate_script("window.__yspFocusOfficialVideo&&window.__yspFocusOfficialVideo();");
         }
         *last = Some(key);
     }
@@ -1461,8 +1648,18 @@ mod windows_impl { // 声明子模块 windows_impl
         fn GetForegroundWindow() -> *mut std::ffi::c_void; // 定义函数 GetForegroundWindow
         fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, process_id: *mut u32) -> u32; // 定义函数 GetWindowThreadProcessId
         fn GetWindowRect(window: *mut std::ffi::c_void, rect: *mut Rect) -> i32; // 定义函数 GetWindowRect
+        fn IsWindow(window: Hwnd) -> i32; // 判断窗口句柄是否有效
         fn IsWindowVisible(window: Hwnd) -> i32; // 定义函数 IsWindowVisible
         fn IsIconic(window: Hwnd) -> i32; // 判断窗口是否最小化
+        fn GetClientRect(window: Hwnd, rect: *mut Rect) -> i32; // 获取客户区尺寸
+        fn GetLayeredWindowAttributes(
+            window: Hwnd,
+            color_key: *mut u32,
+            alpha: *mut u8,
+            flags: *mut u32,
+        ) -> i32; // 检测托盘隐藏时的 alpha=0 透明态
+        fn ShowWindow(window: Hwnd, cmd_show: i32) -> i32; // 直接控制原生窗口显隐
+        fn GetWindow(window: Hwnd, cmd: u32) -> Hwnd; // 查询 Z 序相邻窗口
         fn ClientToScreen(window: Hwnd, point: *mut Point) -> i32; // 客户区坐标转屏幕坐标
         fn GetWindowLongPtrW(window: Hwnd, index: i32) -> isize;
         fn SetWindowLongPtrW(window: Hwnd, index: i32, new_long: isize) -> isize;
@@ -1594,6 +1791,29 @@ mod windows_impl { // 声明子模块 windows_impl
     } // 结束代码块
 } // 结束代码块
 
+/// 将内嵌视口矩形裁剪到宿主客户区 `[0..client_w, 0..client_h]`；若宽高不足则返回 `None`。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn clamp_embed_rect(
+    vp: LiveEmbedViewport,
+    client_w: i32,
+    client_h: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    if client_w <= 1 || client_h <= 1 || vp.width <= 1 || vp.height <= 1 {
+        return None;
+    }
+    let x0 = vp.x.clamp(0, client_w);
+    let y0 = vp.y.clamp(0, client_h);
+    let x1 = vp.x.saturating_add(vp.width).clamp(0, client_w);
+    let y1 = vp.y.saturating_add(vp.height).clamp(0, client_h);
+    let w = x1 - x0;
+    let h = y1 - y0;
+    if w <= 1 || h <= 1 {
+        None
+    } else {
+        Some((x0, y0, w, h))
+    }
+}
+
 /// 官方页面鉴权只允许在电视业务域名内导航，避免被页面脚本带到任意
 /// 第三方站点（包括 `yangshipin.cn.evil.example` 这类后缀伪装）。
 pub(crate) fn navigation_allowed(raw: &str) -> bool { // 定义公开函数 navigation_allowed
@@ -1617,7 +1837,45 @@ pub(crate) fn navigation_allowed(raw: &str) -> bool { // 定义公开函数 navi
 
 #[cfg(test)] // 仅测试环境编译
 mod tests { // 声明子模块 tests
-    use super::navigation_allowed; // 引入模块 super::navigation_allowed
+    use super::{clamp_embed_rect, navigation_allowed}; // 引入模块 super::navigation_allowed
+    use wp_domain::contracts::live::LiveEmbedViewport;
+
+    #[test]
+    fn clamp_embed_rect_clips_to_parent_client_area() {
+        let vp = LiveEmbedViewport {
+            parent_hwnd: 1,
+            x: 100,
+            y: 50,
+            width: 800,
+            height: 600,
+            visible: true,
+        };
+        assert_eq!(clamp_embed_rect(vp, 1280, 720), Some((100, 50, 800, 600)));
+        assert_eq!(clamp_embed_rect(vp, 600, 400), Some((100, 50, 500, 350)));
+
+        let negative = LiveEmbedViewport {
+            parent_hwnd: 1,
+            x: -20,
+            y: -10,
+            width: 200,
+            height: 150,
+            visible: true,
+        };
+        assert_eq!(clamp_embed_rect(negative, 500, 400), Some((0, 0, 180, 140)));
+        assert_eq!(clamp_embed_rect(negative, 10, 10), Some((0, 0, 10, 10)));
+        assert_eq!(clamp_embed_rect(vp, 101, 51), None);
+
+        let offscreen = LiveEmbedViewport {
+            parent_hwnd: 1,
+            x: 900,
+            y: 50,
+            width: 300,
+            height: 200,
+            visible: true,
+        };
+        assert_eq!(clamp_embed_rect(offscreen, 800, 600), None);
+        assert_eq!(clamp_embed_rect(vp, 1, 720), None);
+    }
 
     #[test] // 单元测试用例标记
     fn navigation_is_limited_to_official_television_domains() { // 定义函数 navigation_is_limited_to_official_television_domains
