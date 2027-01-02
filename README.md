@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 目录导航 / Table of Contents</kbd></summary>
+  <ul>
+  <li><a href="#-核心亮点">核心亮点</a></li>
+  <li><a href="#-界面预览">界面预览</a></li>
+  <li><a href="#-架构设计">架构设计</a></li>
+  <li><a href="#-快速开始">快速开始</a></li>
+  <li><a href="#-功能详解">功能详解</a></li>
+  <li><a href="#-配置与目录">配置与目录</a></li>
+  <li><a href="#-常见问题">FAQ</a></li>
+  <li><a href="#-参与贡献与反馈">反馈</a></li>
+  <li><a href="#contributors-trends">贡献者与趋势</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **本地优先 · 零账号 · 零订阅 · 零遥测**  
 > 默认进入「网上壁纸库」；人脸识别特征与缩略图仅存本机，无摄像头时绝不启用空闲检测锁屏；问题看门狗默认不内置任何上报 Token。电视直播由官方页面提供，可能要求官方账号登录。
@@ -394,7 +411,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. 打开程序默认进入「**网上壁纸库**」，可在「静态壁纸 / 动态壁纸」两大类间切换；关键词一次搜索当前大类全部站点，点开大图设为桌面 / 锁屏 / 下载原图，动态类还能下载 MP4 或**设为动态壁纸**。
 2. 本地管理：进入「**本地壁纸库**」选择文件夹（自动按目录分组为相册）；点击缩略图设为固定壁纸（视频设为动态壁纸）。
 3. 轮播模式：进入「**轮播**」选择间隔与顺序后点「开始」（轮播模式启动时自动开始并在打开瞬间先换一张）；支持混入本地视频。
-4. 常用快捷键：`←` / `→` 切换上一张 / 下一张；全局热键 `Ctrl+Alt+W` 显示/隐藏窗口；电视直播中按 `Esc` 或 `Ctrl+Q` 结束播放。
+4. 常用快捷键：<kbd>←</kbd> / <kbd>→</kbd> 切换上一张 / 下一张；全局热键 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> 显示/隐藏窗口；电视直播中按 <kbd>Esc</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Q</kbd> 结束播放。
 
 ---
 
@@ -429,12 +446,12 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **音乐播放器**：选择本地音乐文件夹后后台枚举音频（mp3 / flac / wav / m4a / aac / ogg / opus / wma / aiff / ape / wv / mka，单次上限 4000 首），支持列表点播、上一首 / 下一首、进度拖动、音量与静音、循环；播放复用 mpv 的 JSON IPC，切换页面不打断播放，状态栏持续显示当前曲目。
 - **音乐库 / 音乐馆（咪咕音乐 · 米兔音乐 · 歌曲宝）**：聚合咪咕音乐官方在线乐库 `https://music.migu.cn/v5/#/musicLibrary`、免登录可在线收听的米兔音乐 `https://www.qqmp3.vip/` 与歌曲宝 `https://www.gequbao.com/` 三个免费渠道，所有歌曲合并成同一个列表，不按来源分栏。每首歌都带「全渠道搜歌」，可按歌名 / 歌手同时搜索所有渠道并直接播放其它可播放版本。页面为原生界面，只展示分类歌曲与可免费完整收听的曲目，自动过滤 Banner、专辑、电台、会员推广以及 VIP / 付费 / 试听曲目；每首歌都带封面，支持**卡片 / 列表**双视图，卡片按窗口宽度自适应 2–7 列。点击歌曲由音乐库专用的内置 mpv 播放器播放，不打开网页播放器，也不会进入本地「音乐播放器」的播放列表；当前歌曲下方显示「音乐来源：音乐馆 · 在线免费」。音乐库拥有独立的 mpv 实例、播放状态、音量与循环，本地播放器的播放 / 上一首 / 下一首不会控制音乐库，反之亦然。汽水音乐暂无免登录公开音频地址，`music.haom.ren`、`pjmp3.de`、`www.9ku.com` 当前不可访问，均未接入。
 - **视频播放器**：独立的本地视频库（mp4 / webm / mkv / mov / m4v / avi / wmv / flv / ts / mpg / mpeg / ogv / 3gp），支持列表点播、进度 / 音量控制，以及**独立窗口全屏播放**。
-- **电视直播（Windows）**：内置 64 路频道目录并只展示 51 路免费频道，可按全部 / 央视 / 卫视筛选和搜索。隐藏 WebView2 加载央视频官方页面完成鉴权，可原生解码的清晰流交给独立 mpv 窗口；加密、非 HTTPS 或 mpv 不可用时自动回退官方播放器。播放时移动鼠标或按任意键会在画面左侧呼出**悬浮控制面板**：左栏直接切台，右栏显示该频道的**今日节目单**并高亮当前节目，也可按官方返回的档位切换清晰度、切换全屏 / 窗口或退出；鼠标与键盘静止约 5 秒后面板自动收起，再次移动鼠标或按键即可重新呼出。切台时先显示全屏「正在切换频道」提示页，等新频道画面就绪后再撤下，不暴露旧频道原始画面。按 `Esc` 或 `Ctrl+Q` 直接结束直播。关闭播放器窗口同样结束直播；不提供内容源、不绕过会员 / DRM，需联网并可能要求官方登录。Windows 需要 Microsoft Edge WebView2 Runtime（Windows 11 通常已内置）。WebView2 数据默认写入 `%LOCALAPPDATA%\wallpaper-rs\webview2`，不会在 exe 旁生成 `<exe>.WebView2`；可用 `WALLPAPER_WEBVIEW_DATA_DIR` 指向内存盘。WebView2 本身不支持纯内存 profile，内存盘重启后需重新登录官方账号。
+- **电视直播（Windows）**：内置 64 路频道目录并只展示 51 路免费频道，可按全部 / 央视 / 卫视筛选和搜索。隐藏 WebView2 加载央视频官方页面完成鉴权，可原生解码的清晰流交给独立 mpv 窗口；加密、非 HTTPS 或 mpv 不可用时自动回退官方播放器。播放时移动鼠标或按任意键会在画面左侧呼出**悬浮控制面板**：左栏直接切台，右栏显示该频道的**今日节目单**并高亮当前节目，也可按官方返回的档位切换清晰度、切换全屏 / 窗口或退出；鼠标与键盘静止约 5 秒后面板自动收起，再次移动鼠标或按键即可重新呼出。切台时先显示全屏「正在切换频道」提示页，等新频道画面就绪后再撤下，不暴露旧频道原始画面。按 <kbd>Esc</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Q</kbd> 直接结束直播。关闭播放器窗口同样结束直播；不提供内容源、不绕过会员 / DRM，需联网并可能要求官方登录。Windows 需要 Microsoft Edge WebView2 Runtime（Windows 11 通常已内置）。WebView2 数据默认写入 `%LOCALAPPDATA%\wallpaper-rs\webview2`，不会在 exe 旁生成 `<exe>.WebView2`；可用 `WALLPAPER_WEBVIEW_DATA_DIR` 指向内存盘。WebView2 本身不支持纯内存 profile，内存盘重启后需重新登录官方账号。
 - **硬件域（Windows）**：通过华硕官方 Aura COM 服务（`AsRogAuraService.ServiceMediator.1`）读取灯效设备、灯珠数量与可用模式，可分区开关、调色 / 亮度 / 速度并下发灯效；「控制面板 / 设备清单 / 键盘 / 鼠标 / 灯效 & Aura Sync / 散热 Fan Xpert」六页分别展示整机状态、风扇通道与温度曲线。设备清单、设备详情卡与灯效页还为每台 Aura 设备提供**独立灯光开关**：关闭时只把该设备在 Group S0 的 LED 软件熄灭，其他设备保持当前效果；没有独立 LED 节点的设备明确标为「不可独立控制」。Fan Xpert 本版**只读**（标定表与曲线可看可编辑并保存到本地，但普通权限无法下发），因为 `AsusFanControlService` 对普通会话返回 `E_ACCESSDENIED`，程序不会假装已经写入。**硬件设置 / Fan Xpert 可直接发起系统 UAC 管理员授权并以管理员模式重启**，用于访问仅限 Administrators 的硬件通道；非 Windows 或未安装 Aura 服务时页面显示明确的空状态说明，不会阻塞界面。
 - **ATK 键盘（Windows）**：「硬件 › 键盘」通过 ATK Evision V2 私有 HID 协议读取并控制 **ATK YOGO75 PRO**（VID `373B` / PID `119B`），不需要 ATK HUB 常驻。页面按真实 75% 配列绘制键盘，内置灯效 / 改键 / 高级键 / 点阵屏 / 性能 / 宏 / 配置 / 键盘测试八个页签：灯效支持 21 种模式与亮度 / 速度 / 颜色 / 全彩；改键支持基础层与 Fn 层并可将 M1–M16 宏绑到任意键；高级键支持连发（间隔 / 次数）与组合键（Ctrl / Shift / Alt / Win + 基础键）；点阵屏支持模式、亮度、速度、颜色和全灭；性能页支持 Win 锁 / WASD 互换 / Win-Mac / 六键无冲 / 低延迟 / 睡眠时间；宏最多 16 个槽位，按 ATK HUB v3 的 `0x2D` 数据包真实写入键盘。所有写入都必须点击「应用到键盘 / 下发当前键位 / 下发宏到键盘」，写入前自动把原矩阵或本地宏定义备份到 `%APPDATA%\wallpaper-rs\armoury\keyboard\*.json`。Evision V2 高级键只支持连发与组合键，不伪造 TGL / MT / SOCD / DKS；自定义点阵图像 / 动画、自定义灯效（253）、音乐律动（254）与固件升级明确引导至 ATK HUB v3；不调用复位、Bootloader 或工厂重置命令。
 - **EM915 鼠标（Windows）**：「硬件 › 鼠标」通过达尔优私有 HID 协议（VID `260D` / PID `1010`，UsagePage `FF00` / Interface `MI_02`）读取并控制 **达尔优 EM915**，官方驱动无需常驻。设备中心显示 HID 版本、VID / PID、当前配置、回报率与最近采样时间，并提供鼠标外观与 7 键位置示意。内部页签：**DPI** 支持 6 个档位（100–9800 DPI，按官方分段编码）各自启用 / 颜色与 DPI+ / DPI- 循环；**灯效**支持常亮 / 呼吸 / 霓虹 / 指动四种模式与亮度 / 速度滑杆，常亮亮度拉到 0% 会按官方协议关闭灯光；**性能**支持 125 / 250 / 500 / 1000Hz 回报率、X / Y 灵敏度与 Windows 指针速度 / 双击速度 / 滚轮行数；**按键**支持前 7 个按键的真实功能映射，可选鼠标动作、DPI、多媒体、快捷键、Windows、火力键等官方动作或键盘单键，写入时完整回写 16 项矩阵并保留滚轮上下等固定项；**配置**支持 6 个设备内置配置切换与本机配置保存 / 应用 / 删除。所有 HID 读写都在后台线程执行，页面只在点击「应用…」后下发，并显示「本地待下发 / 与设备一致」状态。宏 / 压枪管理与固件升级、恢复出厂明确引导至官方驱动，不调用未验证的 `0x13` 宏写入或复位 / 刷机命令。
 - **智能感知（本地人脸识别）**：通过系统摄像头（Windows Media Foundation）做在场检测，内嵌 **YuNet** 检测模型；**SFace 128 维**（约 36.9 MB）与 **ArcFace 512 维**（约 249 MB，Apache-2.0）两套特征模型同时参与识别，无需切换，录入一次即可同时生成两套特征。已录入人脸或首次录入时，软件会在后台自动下载缺失的模型与推理运行库，失败每 **10 分钟**自动重试，也可在「识别设置 → 双模型识别」手动下载或离线导入。日常陌生人巡检只跑轻量 SFace，定时验证与解锁仍同时使用两套模型。模型下载会从**多个国内可用镜像 / GitHub 加速渠道中并发测速、自动选最快地址**，失败顺序回退，并做大小与 SHA-256 校验。**Windows 有可用 GPU 时优先使用 ONNX Runtime DirectML**，同一后端兼容 NVIDIA / AMD / Intel 的 DirectX 12 显卡；GPU 运行库会先查找 exe 同目录、应用缓存或 `ORT_DYLIB_PATH` 指定的 `onnxruntime.dll`，缺失时再从多个 GitHub 加速渠道后台下载 ONNX Runtime + DirectML，缓存到 `%LOCALAPPDATA%\wallpaper-rs\runtimes\onnxruntime-directml\1.22.0-dml1.15.4`，成功后清理旧版本；DirectML 初始化、建会话或推理失败时自动回退纯 Rust `tract-onnx` CPU，其他平台也使用 tract CPU，不依赖 OpenCV，也不需要用户单独安装 CUDA / ROCm / OpenVINO。识别设置与实时感知页会显示双模型状态和当前实际后端。运行时优先申请 **1280×720 MJPEG** 采集，失败自动降级到 960×540 / 640×480，提高人脸裁剪的真实像素量。可在「锁屏策略 → 授权人脸」中录入姓名，摄像头画面内会直接显示当前步骤和动作提示，按提示依次完成正面、左侧、右侧、抬头、低头 **5 个角度**；每个角度只采样一帧，并同时生成 128 / 512 特征，同时检查尺寸、清晰度和姿态。特征与对齐缩略图只保存在本机 `%APPDATA%\wallpaper-rs\faces\gallery.json` 与 `faces/thumbs/`，不上传云端。**解锁状态下约每秒巡检画面中的多张人脸**，若画面中没有已录入本人，未授权人脸确认后 2–3 秒内锁定；定时身份验证默认 **3 分钟**（可调 1/3/5/10 分钟），手动解锁后重新计时。验证不再取单张最高分，而是对最近 **3–4 秒**的多帧相似度做稳健融合，至少两帧命中同一姓名且融合分数过阈值才授权；融合按人脸尺寸、检测分和清晰度降权模糊帧，且至少一帧质量达标才允许授权。两套模型使用各自分数分布分别判定，任意一套稳定命中已录入本人即可解锁；单帧高分只显示提示，不会触发解锁或验证通过。SFace 默认 **45%**（推荐 40%–50%，可调 30%–80%），ArcFace 默认 **36%**（可调 20%–65%）；解锁期间连续验证失败达到设定次数（默认 **5 次**，可调 3/5/10/20 次）会立即锁屏，验证成功或手动解锁后重新计数。人脸消失达到设定秒数后自动锁屏；人回来后识别到已录入本人即自动解除**应用内全屏锁屏**，画面中有其他未授权人脸也不会阻止本人解锁。锁屏方式可选「应用锁屏（可自动解锁）」或「系统锁屏 / Win+L」：应用锁屏会主动跳过息屏和 Win+L，避免解锁黑屏或进入 Windows 验证界面；系统锁屏进入安全桌面，第三方程序不能注入凭据，只能点亮屏幕、不模拟输入，仍需 Windows 认证。**没有摄像头时完全不进行智能感知，也不会改用键鼠空闲检测锁屏**。识别设置与实时感知页可打开系统摄像头隐私授权页。可选陌生人快照（默认关）保存在 `faces/strangers/`。实时感知 / 锁屏策略 / 识别设置页均提供**智能感知总开关**：关闭会立即停止摄像头采集、取消模型与运行库下载、还原被虚化的壁纸并停止一切自动锁屏判定。
-- **侧栏显隐 / 权限请求 / 固定壁纸 / 轮播 / 显示方式 / 主题 / 配置持久化 / 开机自启 / 全盘扫描 / 托盘 / 全局热键 / 锁屏壁纸 / 看门狗上报**：完整支持按文件夹分组相册、大图库分页懒加载（每页 48 张）、轮播混入动态视频（mpv 首帧海报缓存防闪烁）、`Fill / Fit / Stretch / Center / Tile` 显示方式、开机自启（Windows `Run` 注册表 / macOS `LaunchAgent` / Linux autostart `.desktop` / Android `BootReceiver`）、关闭到系统托盘（Windows 尝试 `IsPromoted` 常显）、全局热键 `Ctrl+Alt+W`（回退 `Ctrl+Alt+Shift+W` / `Ctrl+Alt+F9`）、`←` / `→` 切图、在线 Bing 每日壁纸（`cn.bing.com`）、Windows `PersonalizationCSP` 锁屏（含视频动态海报缓存）以及问题看门狗（**默认不内置任何 Token**，打开预填 GitHub Issue 页面；显式设置 `WALLPAPER_REPORT_TOKEN` 才静默提交）。
+- **侧栏显隐 / 权限请求 / 固定壁纸 / 轮播 / 显示方式 / 主题 / 配置持久化 / 开机自启 / 全盘扫描 / 托盘 / 全局热键 / 锁屏壁纸 / 看门狗上报**：完整支持按文件夹分组相册、大图库分页懒加载（每页 48 张）、轮播混入动态视频（mpv 首帧海报缓存防闪烁）、`Fill / Fit / Stretch / Center / Tile` 显示方式、开机自启（Windows `Run` 注册表 / macOS `LaunchAgent` / Linux autostart `.desktop` / Android `BootReceiver`）、关闭到系统托盘（Windows 尝试 `IsPromoted` 常显）、全局热键 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd>（回退 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F9</kbd>）、<kbd>←</kbd> / <kbd>→</kbd> 切图、在线 Bing 每日壁纸（`cn.bing.com`）、Windows `PersonalizationCSP` 锁屏（含视频动态海报缓存）以及问题看门狗（**默认不内置任何 Token**，打开预填 GitHub Issue 页面；显式设置 `WALLPAPER_REPORT_TOKEN` 才静默提交）。
 
 </details>
 
@@ -571,6 +588,30 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 
 - 🐞 **Bug 反馈** · 💡 **功能建议** · ❓ **使用咨询**（维护者通常每周集中处理一次）
 - 📜 [更新日志](CHANGELOG.md) · 🤝 [贡献指南](CONTRIBUTING.md) · 🔐 [安全政策](SECURITY.md) · ⚖️ [行为准则](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 贡献者与趋势
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />
