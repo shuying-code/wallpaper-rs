@@ -1,3 +1,12 @@
+<a id="readme-top"></a>
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+    <img alt="wallpaper-rs" src="assets/banner-dark.svg" width="100%" />
+  </picture>
+</div>
 # wallpaper-rs
 
 <p align="center">🌐 <b>语言 / Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
@@ -5,6 +14,7 @@
 A **cross-platform desktop wallpaper and multi-domain workbench app** built with **Rust + egui/eframe** (Windows / macOS / Linux / Android). One UI handles **fixed wallpapers**, **timed slideshows**, **live video wallpapers**, **local & online music libraries**, **local video & CCTV/satellite live TV**, **peripheral lighting/HID control**, and **local face-recognition presence sensing**. It opens on the **Online library** by default; **no login, no subscription, no telemetry.** Live TV streams from official pages and may require an official account login.
 
 <p>
+  <a href="https://github.com/shuying-code/wallpaper-rs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg">
   <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed">
@@ -434,3 +444,14 @@ Submit feedback at <https://github.com/shuying-code/wallpaper-rs/issues/new/choo
 ## License
 
 [MIT](LICENSE) © shuying-code
+
+---
+
+<div align="center">
+  <p>
+    <a href="#readme-top">⬆️ Back to Top</a> ·
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases">Releases</a> ·
+    <a href="https://github.com/shuying-code/wallpaper-rs/issues">Issues</a> ·
+    <a href="https://github.com/shuying-code">More by @shuying-code</a>
+  </p>
+</div>
