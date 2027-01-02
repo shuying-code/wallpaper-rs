@@ -65,6 +65,7 @@ pub enum LiveAction {
     Switch(String),
     Quality(String),
     Stop,
+    TogglePause,
     Fullscreen,
     Windowed,
     Volume(u32),
@@ -184,6 +185,9 @@ fn theater_left_column(
             ui.horizontal(|ui| {
                 let (pill_fill, pill_fg) = phase_color(snapshot.phase);
                 ui_kit::badge(ui, snapshot.phase.label(), pill_fill, pill_fg);
+                if snapshot.paused && snapshot.can_change_window() {
+                    ui_kit::badge(ui, "已暂停", theme::amber_soft(), theme::amber());
+                }
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(current_title)
@@ -210,6 +214,21 @@ fn theater_left_column(
                     if ui_kit::small_button(ui, toggle_text).clicked() {
                         state.drawer_open = !state.drawer_open;
                     }
+                    if snapshot.active() {
+                        if close_button(ui, "✕ 关闭").clicked() {
+                            actions.push(LiveAction::Stop);
+                        }
+                        if snapshot.can_change_window() {
+                            let pause_text = if snapshot.paused {
+                                "▶ 继续"
+                            } else {
+                                "⏸ 暂停"
+                            };
+                            if ui_kit::small_button(ui, pause_text).clicked() {
+                                actions.push(LiveAction::TogglePause);
+                            }
+                        }
+                    }
                 });
             });
         });
@@ -218,11 +237,11 @@ fn theater_left_column(
 
     // 预留底部控制坞高度，其余高度全部交给内嵌视频舞台。
     let dock_reserve = if snapshot.qualities.is_empty() {
-        86.0
+        96.0
     } else {
-        118.0
+        130.0
     };
-    let stage_h = (ui.available_height() - dock_reserve).max(200.0);
+    let stage_h = (ui.available_height() - dock_reserve).max(180.0);
     let stage_w = ui.available_width();
     let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(stage_w, stage_h), Sense::hover());
 
@@ -244,6 +263,49 @@ fn compact_ui(
     actions: &mut Vec<LiveAction>,
 ) -> Option<Rect> {
     let selected = selected_channel(channels, state);
+    if snapshot.active() {
+        let top_m = theme::material(theme::GlassLevel::Card);
+        let current_title = snapshot
+            .channel
+            .as_ref()
+            .or(selected)
+            .map(|c| c.name.as_str())
+            .unwrap_or("电视直播");
+        egui::Frame::none()
+            .fill(top_m.fill_bottom)
+            .stroke(Stroke::new(1.0_f32, top_m.stroke))
+            .rounding(Rounding::same(10.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 7.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(current_title)
+                            .size(13.0)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    if snapshot.paused && snapshot.can_change_window() {
+                        ui_kit::badge(ui, "已暂停", theme::amber_soft(), theme::amber());
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if close_button(ui, "✕ 关闭").clicked() {
+                            actions.push(LiveAction::Stop);
+                        }
+                        if snapshot.can_change_window() {
+                            let pause_text = if snapshot.paused {
+                                "▶ 继续"
+                            } else {
+                                "⏸ 暂停"
+                            };
+                            if ui_kit::small_button(ui, pause_text).clicked() {
+                                actions.push(LiveAction::TogglePause);
+                            }
+                        }
+                    });
+                });
+            });
+        ui.add_space(6.0);
+    }
     let w = ui.available_width();
     let h = (w * 9.0 / 16.0).clamp(180.0, 280.0);
     let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
@@ -442,7 +504,17 @@ fn control_dock(
 
             let draw_controls = |ui: &mut egui::Ui, actions: &mut Vec<LiveAction>| {
                 if snapshot.active() {
-                    if ui_kit::small_button(ui, "■ 停止").clicked() {
+                    if snapshot.can_change_window() {
+                        let pause_text = if snapshot.paused {
+                            "▶ 继续"
+                        } else {
+                            "⏸ 暂停"
+                        };
+                        if ui_kit::small_button(ui, pause_text).clicked() {
+                            actions.push(LiveAction::TogglePause);
+                        }
+                    }
+                    if close_button(ui, "✕ 关闭").clicked() {
                         actions.push(LiveAction::Stop);
                     }
                     if let Some(ch) = prev {
@@ -788,6 +860,15 @@ fn search_box(ui: &mut egui::Ui, text: &mut String) {
                     .frame(false),
             );
         });
+}
+
+fn close_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(text).size(11.0).color(theme::danger()))
+        .fill(theme::danger_soft())
+        .stroke(Stroke::new(1.0_f32, theme::danger()))
+        .rounding(Rounding::same(8.0))
+        .min_size(egui::vec2(0.0, 26.0));
+    ui.add(btn)
 }
 
 fn phase_color(phase: LivePhase) -> (Color32, Color32) {

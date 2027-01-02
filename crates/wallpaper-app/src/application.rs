@@ -4739,8 +4739,16 @@ impl App { // 实现方法或特征
             } // 结束代码块
             LiveAction::Stop => { // 匹配分支处理
                 self.live.stop(); // 执行语句
-                self.status = "电视直播已停止".to_string(); // 赋值 self.status
+                self.status = "电视直播已关闭".to_string(); // 赋值 self.status
             } // 结束代码块
+            LiveAction::TogglePause => {
+                self.live.toggle_pause();
+                self.status = if self.live.snapshot().paused {
+                    "电视直播已暂停".to_string()
+                } else {
+                    "电视直播已继续播放".to_string()
+                };
+            }
             LiveAction::Fullscreen => self.live.set_fullscreen(true), // 匹配分支处理
             LiveAction::Windowed => self.live.set_fullscreen(false), // 匹配分支处理
             LiveAction::Volume(volume) => self.live.set_volume(volume as f64), // 匹配分支处理

@@ -35,6 +35,7 @@ pub(crate) enum HostCommand { // 定义枚举 HostCommand
     Fullscreen, // 构造或分支 Fullscreen
     Windowed, // 构造或分支 Windowed
     EmbedBounds(LiveEmbedViewport), // 同步主窗口内嵌舞台位置与显隐
+    Pause(bool), // 暂停或恢复官方播放器
     Volume(f64), // 调用 Volume
     Mute(bool), // 调用 Mute
     Stop, // 构造或分支 Stop
@@ -135,6 +136,9 @@ impl LiveHost { // 实现方法或特征
                 "height": vp.height,
                 "visible": vp.visible,
             }),
+            HostCommand::Pause(paused) => {
+                serde_json::json!({ "cmd": "pause", "paused": paused })
+            }
             HostCommand::Volume(volume) => { // 匹配分支处理
                 serde_json::json!({ "cmd": "volume", "volume": volume }) // 字段/参数 serde_json
             } // 结束代码块
@@ -279,6 +283,7 @@ mod windows_impl { // 声明子模块 windows_impl
         Fullscreen, // 构造或分支 Fullscreen
         Windowed, // 构造或分支 Windowed
         EmbedBounds(LiveEmbedViewport), // 同步主窗口内嵌舞台位置与显隐
+        Pause(bool), // 暂停或恢复官方播放器
         Volume(f64), // 调用 Volume
         Mute(bool), // 调用 Mute
         Stop, // 构造或分支 Stop
@@ -404,6 +409,12 @@ mod windows_impl { // 声明子模块 windows_impl
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                     })),
+                    Some("pause") => Some(HelperCommand::Pause(
+                        value
+                            .get("paused")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                    )),
                     Some("volume") => Some(HelperCommand::Volume( // 构造有值选项
                         value // 执行语句
                             .get("volume") // 调用方法 get
@@ -574,6 +585,8 @@ mod windows_impl { // 声明子模块 windows_impl
         let mut official_embed_styled = false; // 是否已为内嵌模式应用无边框 owned-popup 样式
         let mut embed_vp = LiveEmbedViewport::default(); // 主窗口内嵌舞台区域
         let mut last_applied_embed: Option<(i32, i32, i32, i32, bool)> = None; // 上次应用的屏幕坐标
+        let mut official_volume: f64 = 80.0; // 记录当前音量以便恢复播放时重新应用
+        let mut official_muted = false; // 记录当前静音状态以便恢复播放时重新应用
         let mut deadline = Instant::now() + AUTH_TIMEOUT; // 声明可变变量 deadline
         let mut quality_deadline: Option<Instant> = None; // 声明可变变量 quality_deadline
         let mut exiting = false; // 声明可变变量 exiting
@@ -1005,8 +1018,33 @@ mod windows_impl { // 声明子模块 windows_impl
                             );
                         }
                     }
+                    HelperCommand::Pause(paused) => {
+                        if paused {
+                            let _ = webview.evaluate_script(
+                                "document.querySelectorAll('video,audio').forEach(function(v){\
+                                 try{v.pause();}catch(_){}});",
+                            );
+                        } else if official {
+                            let vol = official_volume.clamp(0.0, 100.0) / 100.0;
+                            let muted = if official_muted { "true" } else { "false" };
+                            let script = format!(
+                                "(function(){{\
+                                  try{{\
+                                    if(window.__yspRecoverOfficialVideo){{window.__yspRecoverOfficialVideo();}}\
+                                    else if(window.__yspResumeOfficialVideo){{window.__yspResumeOfficialVideo();}}\
+                                    else{{document.querySelectorAll('video').forEach(function(v){{var r=v.play();if(r&&r.catch)r.catch(function(){{}});}});}}\
+                                  }}catch(_){{}}\
+                                  document.querySelectorAll('video,audio').forEach(function(v){{\
+                                    try{{v.volume={vol:.3};v.muted={muted};}}catch(_){{}}\
+                                  }});\
+                                }})();"
+                            );
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
                     HelperCommand::Volume(volume) => { // 匹配分支处理
-                        let volume = volume.clamp(0.0, 100.0) / 100.0; // 绑定变量 volume
+                        official_volume = volume.clamp(0.0, 100.0);
+                        let volume = official_volume / 100.0; // 绑定变量 volume
                         let script = format!( // 绑定变量 script
                             "document.querySelectorAll('video,audio').forEach(function(v){{\
                              try{{v.volume={volume:.3};}}catch(_){{}}}});" // 执行语句
@@ -1014,6 +1052,7 @@ mod windows_impl { // 声明子模块 windows_impl
                         let _ = webview.evaluate_script(&script); // 绑定变量 _
                     } // 结束代码块
                     HelperCommand::Mute(mute) => { // 匹配分支处理
+                        official_muted = mute;
                         let script = format!( // 绑定变量 script
                             "document.querySelectorAll('video,audio').forEach(function(v){{\
                              try{{v.muted={};}}catch(_){{}}}});", // 执行语句

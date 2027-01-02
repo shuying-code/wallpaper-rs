@@ -59,6 +59,7 @@ pub struct LiveSnapshot { // 定义结构体 LiveSnapshot
     pub busy: bool, // 字段/参数 busy
     pub volume: f64, // 字段/参数 volume
     pub muted: bool, // 字段/参数 muted
+    pub paused: bool, // 是否处于暂停状态
     pub fullscreen: bool, // 字段/参数 fullscreen
     pub embedded: bool, // 字段/参数 embedded
     pub host_ready: bool, // 字段/参数 host_ready

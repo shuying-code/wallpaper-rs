@@ -33,6 +33,7 @@ pub struct LiveController { // 定义结构体 LiveController
     quality_started_at: Option<Instant>, // 字段/参数 quality_started_at
     volume: f64, // 字段/参数 volume
     muted: bool, // 字段/参数 muted
+    paused: bool, // 字段/参数 paused
     native_fullscreen: bool, // 字段/参数 native_fullscreen
     official_fullscreen: bool, // 字段/参数 official_fullscreen
     started_at: Option<Instant>, // 字段/参数 started_at
@@ -73,6 +74,7 @@ impl LiveController { // 实现方法或特征
             quality_started_at: None, // 字段/参数 quality_started_at
             volume: VOLUME_DEFAULT, // 字段/参数 volume
             muted: false, // 字段/参数 muted
+            paused: false, // 字段/参数 paused
             native_fullscreen: false, // 字段/参数 native_fullscreen
             official_fullscreen: false, // 字段/参数 official_fullscreen
             started_at: None, // 字段/参数 started_at
@@ -104,6 +106,7 @@ impl LiveController { // 实现方法或特征
             busy: self.pending_quality.is_some(), // 字段/参数 busy
             volume: self.volume, // 字段/参数 volume
             muted: self.muted, // 字段/参数 muted
+            paused: self.paused, // 字段/参数 paused
             fullscreen: match self.phase { // 字段/参数 fullscreen
                 LivePhase::Playing => self.native_fullscreen, // 匹配分支处理
                 LivePhase::Official => self.official_fullscreen, // 匹配分支处理
@@ -219,6 +222,7 @@ impl LiveController { // 实现方法或特征
         self.pending_quality = None; // 赋值 self.pending_quality
         self.quality_started_at = None; // 赋值 self.quality_started_at
         self.started_at = None; // 赋值 self.started_at
+        self.paused = false; // 赋值 self.paused
         self.error = None; // 赋值 self.error
         self.route_note = Some("正在由官方页面完成鉴权，请稍候".to_string()); // 赋值 self.route_note
         self.last_overlay = OverlayState::default(); // 赋值 self.last_overlay
@@ -279,6 +283,7 @@ impl LiveController { // 实现方法或特征
         self.pending_quality = None; // 赋值 self.pending_quality
         self.quality_started_at = None; // 赋值 self.quality_started_at
         self.started_at = None; // 赋值 self.started_at
+        self.paused = false; // 赋值 self.paused
         self.error = None; // 赋值 self.error
         self.route_note = Some(format!("正在切换到「{}」…", channel.name)); // 赋值 self.route_note
 
@@ -445,6 +450,32 @@ impl LiveController { // 实现方法或特征
         } // 结束代码块
     } // 结束代码块
 
+    pub fn toggle_pause(&mut self) {
+        self.set_paused(!self.paused);
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        match self.phase {
+            LivePhase::Playing => {
+                if let Some(mpv) = self.mpv.as_mut() {
+                    if mpv.set_paused(paused).is_ok() {
+                        self.paused = paused;
+                    }
+                }
+            }
+            LivePhase::Official => {
+                if let Some(host) = self.host.as_mut() {
+                    if host.send(HostCommand::Pause(paused)).is_ok() {
+                        self.paused = paused;
+                    }
+                }
+            }
+            _ => {
+                self.paused = false;
+            }
+        }
+    }
+
     pub fn set_fullscreen(&mut self, fullscreen: bool) { // 定义公开函数 set_fullscreen
         match self.phase { // 模式匹配分支
             LivePhase::Playing => { // 匹配分支处理
@@ -606,6 +637,7 @@ impl LiveController { // 实现方法或特征
         self.mpv = None; // 赋值 self.mpv
         self.definition = definition_label(&info); // 赋值 self.definition
         self.phase = LivePhase::StartingPlayer; // 赋值 self.phase
+        self.paused = false; // 赋值 self.paused
         self.started_at = Some(Instant::now()); // 赋值 self.started_at
         self.error = None; // 赋值 self.error
 
@@ -678,6 +710,7 @@ impl LiveController { // 实现方法或特征
             return; // 返回结果
         } // 结束代码块
         self.phase = LivePhase::Official; // 赋值 self.phase
+        self.paused = false; // 赋值 self.paused
         self.started_at.get_or_insert_with(Instant::now); // 执行语句
         self.error = None; // 赋值 self.error
         self.route_note = Some(note); // 赋值 self.route_note
@@ -744,6 +777,7 @@ impl LiveController { // 实现方法或特征
         self.host_ready = false; // 赋值 self.host_ready
         self.native_fullscreen = false; // 赋值 self.native_fullscreen
         self.official_fullscreen = false; // 赋值 self.official_fullscreen
+        self.paused = false; // 赋值 self.paused
         self.started_at = None; // 赋值 self.started_at
         if mark_stopped { // 条件判断
             self.phase = LivePhase::Stopped; // 赋值 self.phase
@@ -892,4 +926,15 @@ mod tests { // 声明子模块 tests
             Some(channel.pid.as_str()) // 构造有值选项
         ); // 执行语句
     } // 结束代码块
+
+    #[test]
+    fn toggle_pause_is_noop_when_idle_and_resets_on_stop() {
+        let mut controller = LiveController::new();
+        assert!(!controller.snapshot().paused);
+        controller.toggle_pause();
+        assert!(!controller.snapshot().paused);
+        controller.paused = true;
+        controller.stop();
+        assert!(!controller.snapshot().paused);
+    }
 } // 结束代码块

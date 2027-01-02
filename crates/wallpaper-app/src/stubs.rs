@@ -584,6 +584,7 @@ pub mod live_stub { // 声明子模块 live_stub
         pub fn tick(&mut self) {} // 定义公开函数 tick
         pub fn set_volume(&mut self, _vol: f64) {} // 定义公开函数 set_volume
         pub fn toggle_mute(&mut self) {} // 定义公开函数 toggle_mute
+        pub fn toggle_pause(&mut self) {} // 定义公开函数 toggle_pause
         pub fn set_fullscreen(&mut self, _fs: bool) {} // 定义公开函数 set_fullscreen
         pub fn sync_embed_viewport(&mut self, _vp: wp_domain::contracts::live::LiveEmbedViewport) {}
         pub fn is_embedded(&self) -> bool {
@@ -885,6 +886,7 @@ pub mod pages_stub { // 声明子模块 pages_stub
             Switch(String), // 调用 Switch
             Quality(String), // 调用 Quality
             Stop, // 构造或分支 Stop
+            TogglePause, // 暂停 / 继续播放
             Fullscreen, // 构造或分支 Fullscreen
             Windowed, // 构造或分支 Windowed
             Volume(u32), // 调用 Volume
