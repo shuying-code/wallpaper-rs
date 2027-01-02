@@ -1,57 +1,159 @@
-# wallpaper-rs
+<a id="readme-top"></a>
 
-<p align="center">🌐 <b>语言 / Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+    <img alt="wallpaper-rs" src="assets/banner-dark.svg" width="100%" />
+  </picture>
 
-Plattformübergreifende **Desktop-Wallpaper- und Workbench-App** in **Rust + egui/eframe** (Windows / macOS / Linux / Android). Eine Oberfläche für **statische Wallpaper**, **Diashow**, **Live-Videowallpaper**, **lokale & Online-Musikbibliothek**, **lokale Videos & Live-TV**, **LED-/HID-Peripheriesteuerung** und **lokale Gesichtserkennung**. Startet standardmäßig in der **Online-Bibliothek**; **kein Konto, kein Abo, keine Telemetrie.** Live-TV lädt offizielle Seiten und erfordert ggf. einen offiziellen Login.
+  <h1>wallpaper-rs</h1>
 
-<p>
-  <img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed">
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
-  <img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?display_name=tag">
-  <img alt="Downloads" src="https://img.shields.io/github/downloads/shuying-code/wallpaper-rs/total?color=green">
-</p>
+  <p><b>Plattformübergreifende Wallpaper- &amp; Multi-Domain-Workbench · Rust + egui/eframe · Ohne Electron</b><br />
+  Eine native Oberfläche für statische/animierte Wallpaper, Online-Musik, Live-TV, Peripherie-Beleuchtung und lokale Gesichtserkennung.</p>
 
-<p align="center"><img src="assets/screenshot-online.png" width="100%" alt="Online-Bibliothek"></p>
-<p align="center"><img src="assets/screenshot-library.png" width="49%" alt="Bibliothek"> <img src="assets/screenshot-slideshow.png" width="49%" alt="Diashow"></p>
+  <p>🌐 <b>Language</b>: <a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
+
+  <p>
+    <a href="https://github.com/shuying-code/wallpaper-rs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/ci.yml/badge.svg"></a>
+    <a href="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml"><img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg"></a>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?style=flat-square&display_name=tag&color=2f6fed"></a>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/shuying-code/wallpaper-rs/total?style=flat-square&color=10b981"></a>
+    <img alt="Rust" src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=flat-square&logo=rust&logoColor=white">
+    <img alt="Platform" src="https://img.shields.io/badge/Platform-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed?style=flat-square">
+    <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square"></a>
+  </p>
+
+  <p>
+    <a href="#highlights"><b>Highlights</b></a> ·
+    <a href="#preview"><b>Vorschau</b></a> ·
+    <a href="#architecture"><b>Architektur</b></a> ·
+    <a href="#quick-start"><b>Schnellstart</b></a> ·
+    <a href="#features"><b>Funktionen</b></a> ·
+    <a href="#config"><b>Konfiguration</b></a> ·
+    <a href="#faq"><b>FAQ</b></a> ·
+    <a href="#community"><b>Feedback</b></a>
+  </p>
+
+  <p>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases/latest">📥 Download</a> ·
+    <a href="https://github.com/shuying-code/wallpaper-rs/issues/new/choose">🐛 Issue melden</a> ·
+    <a href="docs/用户操作手册.md">📖 Handbuch</a> ·
+    <a href="CHANGELOG.md">📜 Changelog</a>
+  </p>
+</div>
 
 ---
 
-## Warum wallpaper-rs
-
-- **Nativ & leichtgewichtig, ohne Electron**: Rust + egui/eframe mit eingebetteten CJK-Fonts; WebView2/mpv unter Windows nur bei Bedarf.
-- **5 integrierte Bereiche**: Wallpaper, Musik, Video, Hardware und Gesichtserkennung mit responsivem Layout.
-- **Lokaler Datenschutz**: kein Konto, keine Telemetrie; Gesichtsmerkmale bleiben lokal; ohne Kamera keine Inaktivitätssperre.
-- **Paralleler 17-Crate Cargo Workspace**: Basis, Plattform, 4 Domänen-Engines, 7 integrierte Aurora-Remote-Desktop-Crates (`aurora-proto`, `aurora-p2p`, `aurora-client-core`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote`) sowie `wp-ui-pages`, `wallpaper-app` und `wallpaper-android` mit optionalen Features `sense`, `peripherals`, `live`, `remote`.
+> [!TIP]
+> **Local-First · Kein Konto · Kein Abo · Null Telemetrie**  
+> Startet standardmäßig in der Online-Wallpaper-Bibliothek. Gesichtsmerkmale und Vorschaubilder bleiben strikt lokal; ohne Kamera wird niemals eine Inaktivitätssperre aktiviert. Der Fehler-Watchdog enthält keinen eingebetteten Token. Live-TV lädt offizielle Webseiten, die ggf. eine Anmeldung verlangen.
 
 ---
 
-## Funktionen
+<a id="highlights"></a>
 
-- **Aurora Glass v3**: dunkles/helles Design, Glasintensität, reduzierte Bewegung und Mica unter Windows 11 22H2+.
-- **Online-Bibliothek**: Bing 4K (`bing.ioliu.cn`), Netbian, MoeWalls und MotionBGs — Suche, Favoriten, Original-/MP4-Download und direkte Anwendung.
-- **Live-Wallpaper (Windows / macOS / Linux-X11 / Android)**: Host-Fenster hinter den Icons + `mpv` (Android `VideoWallpaperService` + OpenGL). **mpv nicht enthalten** (wird unter Windows bei Bedarf geladen).
-- **Lokale Bibliothek & Diashow**: Ordner-Alben, 48er-Paginierung, gemischte Bild-/Video-Diashow, Fill/Fit/Stretch/Center/Tile.
-- **Musik, Video & Live-TV**: lokale Musik (bis 4000 Titel) + unabhängige Online-Bibliothek (Migu/QQMP3/Gequbao); lokales Video; 64 TV-Kanäle (51 frei) ohne DRM-Umgehung.
-- **Hardware (Windows)**: ASUS Aura COM, Fan Xpert (schreibgeschützt + UAC), ATK YOGO75 PRO HID (`373B:119B`, Auto-Backup), Dareu EM915 HID (`260D:1010`).
-- **Lokale Gesichtserkennung**: eingebettetes YuNet + SFace 128D / ArcFace 512D; ONNX Runtime DirectML mit `tract-onnx`-CPU-Fallback; 5 Posen, Multi-Frame-Fusion und Hauptschalter.
-- **Integration & Watchdog**: Autostart, System-Tray, `Ctrl+Alt+W`, `←`/`→`, Bing des Tages, Sperrbildschirm und Watchdog ohne eingebautes Token.
+## ✨ Highlights
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌌 Aurora Glass v3 Oberfläche</h3>
+      <p>Dunkles „Deep-Space Cockpit“ und helles „Moon-Mist Glass“, mit Win11 Mica, Glasstufen und reduzierter Bewegung. Reines Rust + <code>egui</code> ohne Electron.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🖼️ Statische &amp; animierte Wallpaper</h3>
+      <p>Aggregiert Bing Daily 4K, Netbian, MoeWalls und MotionBGs mit einheitlicher Suche. Video-Wallpaper laufen per eigenem Host + <code>mpv</code> hinter den Desktop-Icons (Win / macOS / Linux-X11) bzw. <code>VideoWallpaperService</code> unter Android.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎵 Musik · Video · 51 Live-TV-Sender</h3>
+      <p>Lokale Mediathek + kostenlose Online-Musik (Migu, Mitu, Gequbao) mit separater <code>mpv</code>-Instanz. Unter Windows 51 kostenlose Sender per verstecktem WebView2 + nativem <code>mpv</code>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎮 Hardware-Beleuchtung &amp; Peripherie (Windows)</h3>
+      <p>ASUS Aura COM und Fan Xpert (nur lesen + UAC-Button). Direkte HID-Steuerung für <b>ATK YOGO75 PRO</b> Tastatur (8 Tabs + Makros) und <b>Dareu EM915</b> Maus (6 DPI-Stufen / LED / 7 Tasten).</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧠 Lokale Dual-Modell-Gesichtserkennung</h3>
+      <p>Integrierter <b>YuNet</b>-Detektor + <b>SFace 128-d</b> &amp; <b>ArcFace 512-d</b> Multi-Frame-Fusion. Windows nutzt bevorzugt ONNX Runtime DirectML GPU mit Fallback auf <code>tract-onnx</code> CPU.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧱 Paralleler 17-Crate-Workspace</h3>
+      <p>Flacher DAG aus Basis, Plattform, Wallpaper, Erkennung, Peripherie, Live-TV und 7 Aurora-Remote-Desktop-Crates. Optionale Features <code>sense</code> / <code>peripherals</code> / <code>live</code> / <code>remote</code> beschleunigen Builds.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Tech-Stack und Architektur
+<a id="preview"></a>
 
-| Schicht | Technologie |
-| --- | --- |
-| GUI / Bild | `eframe 0.29` / `egui 0.29`, `image 0.25`, `zune-jpeg`, `moxcms` |
-| ML / Sensorik | YuNet + SFace/ArcFace, `ort 2.0.0-rc.10` (DirectML), `tract-onnx 0.23`, `nokhwa 0.10` |
-| Medien / TV / Netz | `mpv`, `wry 0.57.3` + `tao 0.37.3` (WebView2), `ureq 2`, `serde`, `sha2` |
-| OS / Mobil | `tray-icon 0.26`, `global-hotkey 0.6`, `rfd 0.14`, `windows 0.62`, `winit 0.30`, `jni 0.22` |
+## 🖼️ Vorschau
+
+<div align="center">
+  <img src="assets/screenshot-online.png" width="100%" alt="Online-Wallpaper-Bibliothek — Aurora Glass" />
+  <br /><sub><b>Online-Bibliothek (Startseite)</b> · Übergreifende Suche, Vorschau und Ein-Klick-Übernahme</sub>
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-library.png" width="100%" alt="Lokale Bibliothek" />
+      <br /><sub><b>Lokale Bibliothek</b> · Ordner-Alben und verzögertes Laden</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-slideshow.png" width="100%" alt="Diashow und Live-Wallpaper" />
+      <br /><sub><b>Diashow · Live-Wallpaper</b> · Videos mit Poster-Cache gegen Flackern</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-lighting.png" width="100%" alt="Beleuchtung und Aura Sync" />
+      <br /><sub><b>Hardware</b> · Beleuchtung &amp; Aura Sync / Peripherie</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-sense.png" width="100%" alt="Lokale Gesichtserkennung" />
+      <br /><sub><b>Smart Sensing</b> · Dual-Modell-Erkennung und Sperrregeln</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>📸 Weitere Screenshots anzeigen (Musik / Video / Einstellungen / Mobil)</b></summary>
+
+<br />
+
+| Musikplayer | Videoplayer |
+| :---: | :---: |
+| ![Musik](assets/screenshot-music.png) | ![Video](assets/screenshot-video.png) |
+
+| Allgemeine Einstellungen | Wallpaper-Einstellungen |
+| :---: | :---: |
+| ![Allgemeine Einstellungen](assets/screenshot-settings.png) | ![Wallpaper-Einstellungen](assets/screenshot-settings-wallpaper.png) |
+
+| Mobil · Galerie | Mobil · Musik | Mobil · Einstellungen |
+| :---: | :---: | :---: |
+| ![Mobil Galerie](assets/screenshot-mobile-library.png) | ![Mobil Musik](assets/screenshot-mobile-music.png) | ![Mobil Einstellungen](assets/screenshot-mobile-settings.png) |
+
+</details>
+
+---
+
+<a id="architecture"></a>
+
+## 🏗️ Architektur
+
+**Paralleler 17-Crate-Workspace**
 
 ```mermaid
 flowchart TB
-    subgraph L0["L0 Basis (schlank, schnelles .rmeta)"]
+    subgraph L0["L0 Basis (schnelles .rmeta)"]
         DOM["wp-domain"]
         KIT["wp-ui-kit"]
         APROTO["aurora-proto"]
@@ -65,7 +167,7 @@ flowchart TB
         ES["wp-engine-sense (opt)"]
         EP["wp-engine-peripherals (opt)"]
         EL["wp-engine-live (opt)"]
-        subgraph Aurora["Aurora-Remote-Stack (feature: remote)"]
+        subgraph Aurora["Aurora-Stack (feature: remote)"]
             AP2P["aurora-p2p"]
             AVID["aurora-video"]
             AVIEW["aurora-viewer"]
@@ -86,8 +188,8 @@ flowchart TB
         ER --> AHOST
     end
 
-    subgraph L2["L2 UI-Seiten & Ziel-Shells"]
-        PAGES["wp-ui-pages (reine egui-Seiten)"]
+    subgraph L2["L2 Seiten & Einstiegspunkte"]
+        PAGES["wp-ui-pages (reines egui)"]
         APP["wallpaper-app (bin: wallpaper-rs)"]
         AND["wallpaper-android (cdylib: libwallpaper_rs.so)"]
         PAGES --> DOM
@@ -109,41 +211,52 @@ flowchart TB
     end
 ```
 
-### Warum in Crates aufteilen — Cargo Workspace Multi-Crate-Parallelität
+### Tech-Stack
 
-**Warum Cargo Workspace Multi-Crate-Parallelität (gängigster Ansatz, höchster ROI):** Die Parallelisierungs- und Inkremental-Cache-Einheit von Cargo ist das **Crate**, nicht die einzelne `.rs`-Datei. Innerhalb eines Crates laufen Type-Checking, Borrow-Checking und Proc-Macro-Expansion single-threaded, und eine einzige geänderte Zeile invalidiert das gesamte Crate. Mit einem breiten, flachen DAG-Workspace kompiliert Cargo alle unabhängigen nachgelagerten Crates parallel auf allen CPU-Kernen, sobald ein schlankes Basis-Crate sein `.rmeta` ausgibt (ohne auf LLVM-Codegen zu warten). Zusammen mit `default-members`, `[target.'cfg(...)'.dependencies]`, optionalen Features und abgestuften Profilen (`[profile.dev]` mit `debug = "line-tables-only"` + voroptimierten Dependencies, `[profile.release-fast]`, `[profile.release]` mit `lto = "thin"` / thin LTO) beschleunigt dies sowohl inkrementelle als auch vollständige Builds erheblich.
+| Schicht | Technologie |
+| --- | --- |
+| GUI | `eframe 0.29` / `egui 0.29` (`glow` + eingebettete CJK-Schriften, Aurora Glass v3) |
+| Bildverarbeitung | `image 0.25`, `zune-jpeg`, `moxcms` (`opt-level = 3` in release) |
+| Inferenz | YuNet + SFace / ArcFace; Windows `ort 2.0.0-rc.10` (DirectML), Fallback `tract-onnx 0.23` CPU |
+| Kamera / Medien / TV | `nokhwa 0.10`, externes `mpv` (JSON IPC / `--wid`), Windows `wry 0.57.3` + `tao 0.37.3` |
+| Netzwerk / Daten | `ureq 2`, `serde` / `serde_json`, `sha2 0.10`, `url 2`, `semver 1` |
+| System | `tray-icon 0.26`, `global-hotkey 0.6`, `rfd 0.14`, `windows 0.62` / `winreg 0.52`, `objc 0.2`, `gtk 0.18` |
+| Mobil | `winit 0.30` (`android-native-activity`), `jni 0.22`, `android_logger`, `ios/` (XcodeGen) |
 
-**Warum `wallpaper-rs` in genau diese 17 Crates aufgeteilt ist:** Beseitigt den früheren ~1,98 MB-Monolithen (`application.rs` ~700 KB mit 5 schweren Domänen) und verhindert das doppelte Linken der Android-`cdylib` bei jedem Desktop-`bin`-Build.
+<details>
+<summary><b>🧩 Details zur 17-Crate-Struktur und Verzeichnisbaum</b></summary>
+
+Cargo parallelisiert und cacht auf **Crate**-Ebene. Der flache DAG lässt unabhängige L1-Engines auf allen Kernen bauen, sobald L0 `.rmeta` liefert. Desktop-Builds überspringen die Android-`cdylib`; Android überspringt den `remote`-Stack.
 
 ```mermaid
 flowchart BT
-    subgraph L0["L0: Schlanke Basis (.rmeta in 1–2s)"]
-        wp_domain["wp-domain<br/>Domänenmodelle"]
-        wp_ui_kit["wp-ui-kit<br/>Theme-Widgets"]
-        aurora_proto["aurora-proto<br/>Protokoll"]
-        aurora_client_core["aurora-client-core<br/>Client-Kern"]
+    subgraph L0["L0: Schlanke Basis (1–2s .rmeta)"]
+        wp_domain["wp-domain"]
+        wp_ui_kit["wp-ui-kit"]
+        aurora_proto["aurora-proto"]
+        aurora_client_core["aurora-client-core"]
     end
 
-    subgraph L1["L1: Parallele Engines (schwere Deps isoliert)"]
-        wp_infra_platform["wp-infra-platform<br/>windows / gtk / objc"]
-        wp_engine_wallpaper["wp-engine-wallpaper<br/>ureq / image"]
-        wp_engine_sense["wp-engine-sense<br/>tract-onnx / ort / nokhwa<br/>opt: sense"]
-        wp_engine_peripherals["wp-engine-peripherals<br/>Aura / ATK / EM915 HID<br/>opt: peripherals"]
-        wp_engine_live["wp-engine-live<br/>wry / tao WebView2<br/>opt: live"]
+    subgraph L1["L1: Parallele Engines"]
+        wp_infra_platform["wp-infra-platform (windows/gtk/objc)"]
+        wp_engine_wallpaper["wp-engine-wallpaper (ureq/image)"]
+        wp_engine_sense["wp-engine-sense (tract-onnx/ort/nokhwa)"]
+        wp_engine_peripherals["wp-engine-peripherals (Aura/ATK/EM915)"]
+        wp_engine_live["wp-engine-live (wry/tao WebView2)"]
 
-        subgraph L1R["L1R: Paralleler Aurora-Stack (opt feature: remote)"]
-            aurora_p2p["aurora-p2p<br/>quinn"]
-            aurora_video["aurora-video<br/>wgpu / mozjpeg"]
-            aurora_viewer["aurora-viewer<br/>Remote-Viewer"]
-            aurora_host["aurora-host<br/>xcap / enigo"]
-            wp_engine_remote["wp-engine-remote<br/>Remote-Engine"]
+        subgraph L1R["L1R: Aurora (feature: remote)"]
+            aurora_p2p["aurora-p2p (quinn)"]
+            aurora_video["aurora-video (wgpu/mozjpeg)"]
+            aurora_viewer["aurora-viewer"]
+            aurora_host["aurora-host (xcap/enigo)"]
+            wp_engine_remote["wp-engine-remote"]
         end
     end
 
-    subgraph L2["L2: Reine UI und Ziel-Shells"]
-        wp_ui_pages["wp-ui-pages<br/>reine egui-Seiten"]
-        wallpaper_app["wallpaper-app<br/>bin: wallpaper-rs<br/>default-members / ohne cdylib"]
-        wallpaper_android["wallpaper-android<br/>cdylib: libwallpaper_rs.so<br/>ohne remote"]
+    subgraph L2["L2: UI & Ziel-Shells"]
+        wp_ui_pages["wp-ui-pages"]
+        wallpaper_app["wallpaper-app (bin: wallpaper-rs)"]
+        wallpaper_android["wallpaper-android (cdylib: libwallpaper_rs.so)"]
     end
 
     wp_domain --> wp_ui_kit
@@ -187,181 +300,229 @@ flowchart BT
     wallpaper_app -->|"sense/peripherals/live"| wallpaper_android
 ```
 
-| Schicht / Crates | Isolierte schwere Deps / Entkopplungsgrenze | Build- & Wartungsvorteil |
-| --- | --- | --- |
-| **Schlanke L0-Basis**: `wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | Keine schweren OS-/Netzwerk-Deps | Emittiert `.rmeta` in 1–2 s; bricht umgekehrte Config→Service-/Android-JNI-Deps |
-| **Parallele L1**: `wp-infra-platform` | `windows` / `gtk` / `objc` / Tray / Hotkey | Plattform-Deps auf ein Crate begrenzt |
-| `wp-engine-wallpaper` | `ureq` / `image` / statische & Live-Wallpaper | Unabhängiges inkrementelles Bauen |
-| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` | Schwerer ML-Stack hinter Feature `sense` |
-| `wp-engine-peripherals` | Aura COM / ATK / EM915 HID / Medien | Peripherie & Medien hinter Feature `peripherals` |
-| `wp-engine-live` | `wry` / `tao` WebView2 | WebView2 hinter Feature `live` |
-| Aurora-Remote-Stack: `aurora-p2p`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | Alle 7 Remote-Crates (inkl. L0) über `remote` abschaltbar |
-| `wp-ui-pages` | Nur `wp-domain`, `wp-ui-kit`, opt. `wp-engine-remote` und `eframe`/`egui` | Reine `egui`-Seiten, entkoppelt von den 5 übrigen Backend-Engines |
-| **Ziel-Shells**: `wallpaper-app` / `wallpaper-android` | Reines Desktop-`bin` (ohne `cdylib`) / eigenständige `cdylib` (`libwallpaper_rs.so`) | Desktop nutzt `sense`/`peripherals`/`live`/`remote`; Android ohne `remote` |
-
-**Inkrementelle & Cross-Target-Vorteile:**
-- Änderungen an UI/Seiten kompilieren die Backend-Engines nicht neu.
-- `--no-default-features` überspringt ONNX, WebView2, HID und den `remote`-Stack.
-- Der Standard-Desktop-Build (`default-members`) überspringt die Android-`cdylib`.
-- Android-APK-Builds überspringen den `remote`-Stack vollständig.
-
----
-
-## GUI-Übersicht
-
-Zweistufige Seitenleiste auf dem Desktop; unter `900pt` Wechsel auf untere Navigationsleiste.
-
-| Bibliothek | Diashow |
-| --- | --- |
-| ![Bibliothek](assets/screenshot-library.png) | ![Diashow](assets/screenshot-slideshow.png) |
-
-| Musik | Video |
-| --- | --- |
-| ![Musik](assets/screenshot-music.png) | ![Video](assets/screenshot-video.png) |
-
-| Gesichtserkennung | Beleuchtung Aura Sync |
-| --- | --- |
-| ![Erkennung](assets/screenshot-sense.png) | ![Beleuchtung](assets/screenshot-lighting.png) |
-
-| Allgemeine Einstellungen | Wallpaper-Einstellungen |
-| --- | --- |
-| ![Einstellungen](assets/screenshot-settings.png) | ![Wallpaper-Einstellungen](assets/screenshot-settings-wallpaper.png) |
-
----
-
-## Unterstützte Plattformen
-
-| Plattform | Status | Umsetzung |
-| --- | --- | --- |
-| Windows x64 | ✅ Verifiziert | `SystemParametersInfoW` + Registry; Host + `mpv` bei Bedarf |
-| macOS (Universal) | ✅ Quellcode & CI | `osascript`; `kCGDesktopWindowLevel` + System-`mpv` |
-| Linux / Ubuntu (x64) | ✅ Quellcode & CI | `gsettings` / `feh`; X11 + `mpv` (kein Wayland) |
-| Android | ✅ Verifiziert | `WallpaperManager` + `VideoWallpaperService` + `BootReceiver` |
-| iOS / iPadOS | 🧩 Unsigniertes IPA | `WallpaperStudio-unsigned.ipa` (Signierung nötig) |
-
-> Die Windows-Einzel-EXE enthält kein mpv, WebView2, ONNX Runtime, DirectML oder VC++. Siehe `THIRD-PARTY-NOTICES.md`.
-
----
-
-## Kompilieren
-
-Erfordert Rust **1.85+** (`edition = "2021"`).
-
-```bash
-cargo build --release                        # Vollständig
-cargo build --release --no-default-features  # Minimal
+```text
+wallpaper-rs/
+├─ Cargo.toml                     # Workspace (default-members: crates/wallpaper-app)
+├─ Cargo.lock
+├─ README.md                      # Chinesisch (plus en / zh-TW / ja / ko / ru / es / fr / de / pt-BR)
+├─ crates/
+│  ├─ wp-domain/                  # L0: Config, Verträge, Modelle, Pfade, Diagnose
+│  ├─ wp-ui-kit/                  # L0: Theme-Tokens, Aurora Glass Widgets, Screenshots
+│  ├─ aurora-proto/               # L0: Remote-Protokoll
+│  ├─ aurora-client-core/         # L0: Remote-Client-Kern
+│  ├─ wp-infra-platform/          # L1: Autostart, UAC, Hotkeys, Tray, Mica
+│  ├─ wp-engine-wallpaper/        # L1: Statische/Live-Wallpaper, Alben, Quellen
+│  ├─ wp-engine-sense/            # L1: Gesichtserkennung (feature: sense)
+│  ├─ wp-engine-peripherals/      # L1: Peripherie & Medien (feature: peripherals)
+│  ├─ wp-engine-live/             # L1: Live-TV (feature: live)
+│  ├─ aurora-p2p/                 # L1: P2P-Transport (quinn)
+│  ├─ aurora-video/               # L1: Videocodec (mozjpeg)
+│  ├─ aurora-viewer/              # L1: Viewer (wgpu)
+│  ├─ aurora-host/                # L1: Host (xcap / enigo)
+│  ├─ wp-engine-remote/           # L1: Remote-Bridge (feature: remote)
+│  ├─ wp-ui-pages/                # L2: Reine egui-Seiten
+│  ├─ wallpaper-app/              # L2: Desktop-Binary & CLI
+│  └─ wallpaper-android/          # L2: Android cdylib & JNI (ohne remote)
+├─ ios/ packaging/ assets/ tests/ docs/
+├─ Dockerfile                     # Führt standardmäßig --selftest aus
+├─ .github/workflows/release.yml  # Einheitlicher Release-Workflow
+└─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
 ```
 
-Android: [MOBILE.md](MOBILE.md); iOS: [ios/README.md](ios/README.md) & [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md).
+</details>
 
 ---
 
-## Vorgefertigte Artefakte / Multi-Plattform
+<a id="quick-start"></a>
 
-[Neuestes Release](https://github.com/shuying-code/wallpaper-rs/releases/latest): Windows, macOS, Linux, Android `.apk` und unsigniertes iOS-IPA. Einheitlicher Workflow: [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`).
+## 🚀 Schnellstart
+
+### Vorkompilierte Downloads (empfohlen)
+
+Siehe [neuestes Release](https://github.com/shuying-code/wallpaper-rs/releases/latest):
+
+| Plattform | Portabel | Installer / Zusatzpakete |
+| --- | --- | --- |
+| Windows (x64) | [.zip](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64.zip) · [einzelne exe](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64.exe) | [setup.exe](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64-setup.exe) · [Offline-Gesichtsmodelle](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-face-model-pack.zip) · [DirectML Runtime](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-directml-runtime.zip) |
+| macOS (Universal) | [.tar.gz](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-macos-universal.tar.gz) | [.dmg](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-macos-universal.dmg) |
+| Linux / Ubuntu (x64) | [.tar.gz](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.tar.gz) | [.deb](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.deb) · [.AppImage](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.AppImage) |
+| Android | — | [.apk](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-android-universal.apk) (arm64 / armv7 / x86_64) |
+| iOS | — | `WallpaperStudio-unsigned.ipa` (unsigniert, Sideloading nötig) |
+
+### Aus dem Quellcode &amp; Docker
+
+Benötigt Rust **1.85+**. Standard-Features: `["sense", "peripherals", "live", "remote"]`.
 
 ```bash
+# Vollständiger Desktop-Build (target/release/wallpaper-rs[.exe])
+cargo build --release
+
+# Minimal-Build (ohne Sensorik / Peripherie / Live-TV / Remote)
+cargo build --release --no-default-features
+
+# Docker (--selftest als Standard)
 docker pull ghcr.io/shuying-code/wallpaper-rs:latest
 docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 ```
 
----
+> Linux-Pakete: `libxkbcommon-dev libgtk-3-dev libgl1-mesa-dev libayatana-appindicator3-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev`.  
+> Mobil-Builds: [MOBILE.md](MOBILE.md), [ios/README.md](ios/README.md), [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md).
 
-## Nutzung
+### Erste Schritte
 
-1. In der **Online-Bibliothek** suchen, herunterladen oder anwenden.
-2. In der **lokalen Bibliothek** Ordner wählen und Vorschaubild klicken.
-3. **Diashow** unterstützt Videos. Tasten: `←`/`→`, `Ctrl+Alt+W`, Live-TV beenden `Esc`/`Ctrl+Q`. Siehe [docs/用户操作手册.en.md](docs/用户操作手册.en.md).
-
----
-
-## Konfiguration
-
-Umgebungsvariablen: `WALLPAPER_MPV`, `WALLPAPER_MPV_LOG` / `WP_MPV_LOG`, `ORT_DYLIB_PATH`, `WALLPAPER_WEBVIEW_DATA_DIR`, `WALLPAPER_UI_STYLE`, `WALLPAPER_REPORT_TOKEN`, `WALLPAPER_REPORT_NO_SUBMIT`, `WALLPAPER_RS_AUTOSTART`, `WP_SHOT_*`, `WP_FACE_TEST_IMAGE`.
+1. In der **Online-Bibliothek** zwischen statischen und animierten Wallpapern wechseln und alle Quellen gleichzeitig durchsuchen.
+2. In der **Lokalen Bibliothek** einen Ordner wählen (automatische Alben) und per Klick anwenden.
+3. In der **Diashow** Intervall und Reihenfolge festlegen (lokale Videos werden unterstützt).
+4. Tastenkürzel: `←` / `→` wechseln, `Ctrl+Alt+W` Fenster ein-/ausblenden, `Esc` / `Ctrl+Q` Live-TV beenden.
 
 ---
 
-## Arbeits- und Datenverzeichnisse
+<a id="platforms"></a>
 
-| Plattform | Konfigurationspfad |
+## 💻 Unterstützte Plattformen
+
+| Plattform | Status | Umsetzung |
+| --- | --- | --- |
+| Windows x64 | ✅ Verifiziert | `SystemParametersInfoW` + `Control Panel\Desktop`; **Live**: Host hinter Icons + `mpv` (Auto-Download) |
+| macOS (Intel / Apple Silicon) | ✅ Quellcode & CI | `osascript` (System Events); **Live**: `kCGDesktopWindowLevel`-Fenster + `mpv` |
+| Linux / Ubuntu (x64) | ✅ Quellcode & CI | GNOME `gsettings` (Fallback `feh`); **Live**: X11 `_NET_WM_WINDOW_TYPE_DESKTOP` + `mpv` (kein Wayland) |
+| Android | ✅ Getestet | `WallpaperManager` & `VideoWallpaperService` + OpenGL; `BootReceiver` |
+| iOS / iPadOS | 🧩 Unsignierte IPA | CI-Build (Sideloading nötig); Export in Fotos und manuell setzen |
+
+> [!NOTE]
+> **Windows-Kompatibilität & Standalone-EXE**  
+> Erfordert **Windows 10** x64 (1803+ empfohlen). Die einzelne `.exe` enthält weder mpv, WebView2, ONNX Runtime, DirectML noch VC++ — fehlende Laufzeiten werden automatisch nachgeladen (mit CPU-Fallback). `.zip` und `setup.exe` bündeln `vcruntime140*.dll`.
+
+- **Einheitlicher Release-Workflow**: [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`).
+
+---
+
+<a id="features"></a>
+
+## 📖 Funktionen im Detail
+
+<details>
+<summary><b>Alle 5 Domänen aufklappen (Wallpaper / Musik / Video &amp; TV / Peripherie / Gesicht)</b></summary>
+
+- **Aurora Glass v3**: dunkles/helles Design, Skin, Glasqualität, reduzierte Bewegung und Win11 Mica unter *Allgemeine Einstellungen → Darstellung*.
+- **Online-Bibliothek**: **Bing Daily 4K** (`bing.ioliu.cn`), **Netbian** (`pic.netbian.com`), **MoeWalls** (`moewalls.com`) und **MotionBGs** (`motionbgs.com`). Einheitliche Suche, Favoriten, MP4-Download und Live-Wallpaper.
+- **Live-Wallpaper**: Host unter den Desktop-Icons + **mpv**-Schleife (`--wid`) im Originalverhältnis, automatische Wiederherstellung nach Standby.
+- **Lokale Bibliothek &amp; 5 Domänen**: klappbare Ordner-Alben; getrennte Einstellungen für **Wallpaper / Musik / Video / Hardware / Gesicht**. Unter `900pt` Breite mobiloptimiert.
+- **Musik**: lokaler Player (bis 4.000 Titel) + kostenlose Online-Quellen **Migu / Mitu / Gequbao** (eigene `mpv`-Instanz).
+- **Video &amp; TV (Windows)**: Vollbild-Videoplayer und 51 kostenlose Sender per verstecktem WebView2 + `mpv` mit Overlay-EPG.
+- **Hardware (Windows)**: ASUS Aura COM mit Einzel-LED-Abschaltung (Group S0) und schreibgeschütztem Fan Xpert (+ UAC-Button).
+- **ATK-Tastatur &amp; EM915-Maus (Windows)**: direkte HID-Steuerung für **ATK YOGO75 PRO** (`373B:119B`, 8 Tabs &amp; `0x2D`-Makros) und **Dareu EM915** (`260D:1010`, 6 DPI, Beleuchtung, 125–1000 Hz, 7 Tasten, 6 Profile).
+- **Lokale Gesichtserkennung**: **YuNet** + **SFace 128-d** &amp; **ArcFace 512-d**, **DirectML GPU** unter Windows und `tract-onnx` CPU-Fallback. 5-Winkel-Registrierung in `gallery.json`, **3–4 s** Multi-Frame-Fusion (SFace **45 %**, ArcFace **36 %**). **Ohne Kamera komplett inaktiv — niemals Inaktivitätssperre.**
+- **Sonstiges**: 48/Seite Lazy Loading, Poster-Cache, `Fill / Fit / Stretch / Center / Tile`, Autostart, Tray, `Ctrl+Alt+W`, Bing des Tages, Sperrbildschirm und Watchdog ohne Token.
+
+</details>
+
+---
+
+<a id="config"></a>
+
+## ⚙️ Konfiguration &amp; Verzeichnisse
+
+<details>
+<summary><b>Umgebungsvariablen, Pfade und CLI-Parameter anzeigen</b></summary>
+
+| Variable | Beschreibung |
 | --- | --- |
-| Windows | `%APPDATA%\wallpaper-rs\config.json` |
-| macOS | `~/Library/Application Support/wallpaper-rs/config.json` |
-| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json` |
+| `WALLPAPER_MPV` | Eigener Pfad zu `mpv` |
+| `WALLPAPER_MPV_LOG` / `WP_MPV_LOG` | Debug-Logdatei für `mpv` |
+| `ORT_DYLIB_PATH` | Pfad zu `onnxruntime.dll` (DirectML GPU) |
+| `WALLPAPER_WEBVIEW_DATA_DIR` | WebView2-Datenpfad für Live-TV |
+| `WALLPAPER_UI_STYLE` | UI-Stil überschreiben |
+| `WALLPAPER_REPORT_TOKEN` | Aktiviert stilles Issue-Senden (standardmäßig leer) |
+| `WALLPAPER_REPORT_NO_SUBMIT` | Automatisches Melden deaktivieren |
+| `WALLPAPER_RS_AUTOSTART` | Autostart-Markierung |
+| `WP_SHOT_DIR` / `WP_SHOT_SIZES` / `WP_SHOT_TABS` / `WP_SHOT_SCROLL_Y` / `WP_SHOT_SETTLE_FRAMES` | Screenshot-Parameter |
+| `WP_FACE_TEST_IMAGE` | Testbild für Gesichtserkennung |
 
-Weitere Windows-Pfade: `%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<Version>`, `runtimes\onnxruntime-directml\1.22.0-dml1.15.4`, `webview2`, `%APPDATA%\wallpaper-rs\faces\`, `armoury\keyboard\*.json`, `live_posters\`, `lock_posters\`, `logs\report.log`.
+Konfigurationsdatei: Windows `%APPDATA%\wallpaper-rs\config.json` · macOS `~/Library/Application Support/wallpaper-rs/config.json` · Linux `$XDG_CONFIG_HOME/wallpaper-rs/config.json`.
 
----
+CLI-Optionen (`crates/wallpaper-app/src/main.rs`): `--selftest`, `--version` / `-V`, `--getwp`, `--managers`, `--apply <PATH>`, `--shots <DIR>`.
 
-## API-Übersicht (CLI & Datenquellen)
-
-CLI: `--selftest`, `--version`/`-V`, `--getwp`, `--managers`, `--apply <PATH>`, `--shots <DIR>`.
-Quellen: Bing 4K, Netbian, MoeWalls, MotionBGs, Migu/QQMP3/Gequbao, TV (64 Kanäle, 51 frei), Aura COM / Fan Xpert, ATK YOGO75 PRO HID, Dareu EM915 HID.
-
----
-
-## Projektstruktur
-
-```text
-wallpaper-rs/
-├─ Cargo.toml                     # 17-Crate Workspace (default-members: crates/wallpaper-app)
-├─ README.md                      # + 9 Übersetzungen
-├─ crates/                        # wp-domain / wp-ui-kit / aurora-proto / aurora-client-core / wp-infra-platform / wp-engine-wallpaper / wp-engine-sense / wp-engine-peripherals / wp-engine-live / aurora-p2p / aurora-video / aurora-viewer / aurora-host / wp-engine-remote / wp-ui-pages / wallpaper-app / wallpaper-android
-├─ ios/  packaging/  assets/  tests/  docs/
-├─ Dockerfile  .github/workflows/release.yml
-└─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
-```
+</details>
 
 ---
 
-## Verifizierung
+<a id="faq"></a>
 
-- `wallpaper-rs --selftest` prüft Konfiguration und Bilddecoder (Exit-Code `0`).
-- Docker führt standardmäßig `--selftest` aus.
-- `--shots ./shots` prüft das Layout auf verschiedenen Auflösungen.
+## ❓ Häufige Fragen
+
+<details>
+<summary><b>Was tun, wenn in der Windows-EXE <code>mpv</code> oder <code>onnxruntime.dll</code> fehlt?</b></summary>
+Beides wird bei der ersten Nutzung automatisch heruntergeladen (mit reinem Rust-CPU-Fallback).
+</details>
+
+<details>
+<summary><b>Sperrt die App ohne Kamera automatisch den Bildschirm?</b></summary>
+Nein. Ohne Kamera bleibt die Sensorik vollständig deaktiviert.
+</details>
+
+<details>
+<summary><b>Warum verlangen manche TV-Sender eine Anmeldung?</b></summary>
+Es werden nur 51 kostenlose Sender über verstecktes WebView2 eingebunden; DRM oder Abos werden nicht umgangen.
+</details>
+
+<details>
+<summary><b>Wie beende ich das Programm vollständig?</b></summary>
+Rechtsklick auf das Tray-Symbol und „Exit / Beenden“ für `wallpaper-rs` wählen.
+</details>
+
+<details>
+<summary><b>Sendet die Fehler-Meldung heimlich Daten?</b></summary>
+Nein. Es ist kein Token eingebaut; nur `report.log` wird lokal erstellt und ein vorausgefülltes Issue zur Bestätigung geöffnet.
+</details>
 
 ---
 
-## FAQ
+<a id="docs"></a>
 
-- **Fehlt `mpv` oder `onnxruntime.dll`?** Unter Windows erfolgt automatischer Download bei Erstnutzung (CPU-Fallback).
-- **Keine Kamera angeschlossen?** Keine Erkennung und keine Inaktivitätssperre.
-- **Vollständig beenden?** Rechtsklick auf Tray-Symbol → Beenden.
+## 📚 Dokumentation &amp; Zusammenfassung
 
----
+- **Paralleler 17-Crate-Workspace**: 7 Aurora-Crates über das optionale Feature `remote` integriert (auf Android übersprungen).
+- **Release-Workflow**: [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`).
 
-## Probleme melden (Issues)
-
-<https://github.com/shuying-code/wallpaper-rs/issues/new/choose> (siehe [docs/FEEDBACK.md](docs/FEEDBACK.md)).
-
----
-
-## Änderungsübersicht
-
-- **Paralleler 17-Crate Cargo Workspace** mit den 7 Aurora-Remote-Crates (`aurora-proto`, `aurora-p2p`, `aurora-client-core`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote`) und optionalen Features `sense`, `peripherals`, `live`, `remote`.
-- **Einheitlicher Workflow** [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`) und `SHA256SUMS.txt`.
-- **Chinesische Zeilenkommentare** im Rust-Code und Aurora Glass v3. Siehe [CHANGELOG.md](CHANGELOG.md).
-
----
-
-## Dokumentation
+<details>
+<summary><b>Vollständige Dokumentationsliste</b></summary>
 
 | Datei | Inhalt |
 | --- | --- |
-| [docs/用户操作手册.md](docs/用户操作手册.md) | Handbuch (ZH) |
-| [docs/用户操作手册.en.md](docs/用户操作手册.en.md) | Handbuch (EN) |
+| [docs/用户操作手册.md](docs/用户操作手册.md) | Chinesisches Benutzerhandbuch |
+| [docs/用户操作手册.en.md](docs/用户操作手册.en.md) | Englisches Benutzerhandbuch |
 | [docs/FEEDBACK.md](docs/FEEDBACK.md) | Feedback-Leitfaden |
-| [docs/README.md](docs/README.md) | Index |
-| [MOBILE.md](MOBILE.md) | Android-Build |
-| [ios/README.md](ios/README.md) | iOS-Projekt |
-| [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) | Windows-Sideload |
+| [docs/README.md](docs/README.md) | Dokumentationsindex |
+| [MOBILE.md](MOBILE.md) | Android- / Mobil-Build |
+| [ios/README.md](ios/README.md) | iOS-Hinweise |
+| [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) | IPA-Sideloading unter Windows |
 | [CHANGELOG.md](CHANGELOG.md) | Änderungsprotokoll |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Mitwirken |
-| [SECURITY.md](SECURITY.md) | Sicherheit |
+| [SECURITY.md](SECURITY.md) | Sicherheitsrichtlinie |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Verhaltenskodex |
+
+</details>
 
 ---
 
-## Lizenz
+<a id="community"></a>
 
-[MIT](LICENSE) © shuying-code
+## 🤝 Mitwirken &amp; Feedback
+
+Erstelle ein [GitHub Issue](https://github.com/shuying-code/wallpaper-rs/issues/new/choose) nach Lektüre von [FEEDBACK.md](docs/FEEDBACK.md). Logs liegen in `%APPDATA%\wallpaper-rs\logs\report.log`.
+
+- 🐞 **Bugs** · 💡 **Ideen** · ❓ **Fragen**
+- 📜 [Changelog](CHANGELOG.md) · 🤝 [Mitwirken](CONTRIBUTING.md) · 🔐 [Sicherheit](SECURITY.md) · ⚖️ [Verhaltenskodex](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+<div align="center">
+  <br />
+  <p>⭐ Wenn dir <b>wallpaper-rs</b> gefällt, gib dem Projekt gerne einen Star!</p>
+  <p>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases">Releases</a> ·
+    <a href="https://github.com/shuying-code/wallpaper-rs/issues">Issues</a> ·
+    <a href="https://github.com/shuying-code">Weitere Projekte (@shuying-code)</a>
+  </p>
+</div>
+
+<p align="right">(<a href="#readme-top">⬆ Nach oben</a>)</p>

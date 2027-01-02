@@ -1,57 +1,159 @@
-# wallpaper-rs
+<a id="readme-top"></a>
 
-<p align="center">🌐 <b>语言 / Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+    <img alt="wallpaper-rs" src="assets/banner-dark.svg" width="100%" />
+  </picture>
 
-**Rust + egui/eframe** で作られた**クロスプラットフォームのデスクトップ壁紙＆統合ワークベンチアプリ**（Windows / macOS / Linux / Android）。1 つの UI で**固定壁紙**・**スライドショー**・**ライブ壁紙**（動画）・**ローカル/オンライン音楽ライブラリ**・**ローカル動画/テレビライブ**・**周辺機器 LED/HID 制御**・**ローカル顔認識プレゼンス検知**を利用できます。既定で「**オンラインライブラリ**」を開き、**ログイン・サブスク・テレメトリなし**。テレビライブは公式ページを利用し、公式ログインが必要な場合があります。
+  <h1>wallpaper-rs</h1>
 
-<p>
-  <img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed">
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
-  <img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?display_name=tag">
-  <img alt="Downloads" src="https://img.shields.io/github/downloads/shuying-code/wallpaper-rs/total?color=green">
-</p>
+  <p><b>クロスプラットフォーム壁紙＆マルチドメイン・ワークベンチ · Rust + egui/eframe · Electron 不使用</b><br />
+  静止画／動画壁紙、オンライン音楽ライブラリ、ライブTV、周辺機器ライティング制御、ローカル顔認識センシングを単一のネイティブ UI に統合。</p>
 
-<p align="center"><img src="assets/screenshot-online.png" width="100%" alt="オンラインライブラリ"></p>
-<p align="center"><img src="assets/screenshot-library.png" width="49%" alt="ライブラリ"> <img src="assets/screenshot-slideshow.png" width="49%" alt="スライドショー"></p>
+  <p>🌐 <b>Language</b>：<a href="README.md">简体中文</a> · <a href="README.en.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.pt-BR.md">Português</a></p>
+
+  <p>
+    <a href="https://github.com/shuying-code/wallpaper-rs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/ci.yml/badge.svg"></a>
+    <a href="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml"><img alt="Release Build" src="https://github.com/shuying-code/wallpaper-rs/actions/workflows/release.yml/badge.svg"></a>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/shuying-code/wallpaper-rs?style=flat-square&display_name=tag&color=2f6fed"></a>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/shuying-code/wallpaper-rs/total?style=flat-square&color=10b981"></a>
+    <img alt="Rust" src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=flat-square&logo=rust&logoColor=white">
+    <img alt="Platform" src="https://img.shields.io/badge/Platform-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-2f6fed?style=flat-square">
+    <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square"></a>
+  </p>
+
+  <p>
+    <a href="#highlights"><b>主な特徴</b></a> ·
+    <a href="#preview"><b>プレビュー</b></a> ·
+    <a href="#architecture"><b>アーキテクチャ</b></a> ·
+    <a href="#quick-start"><b>クイックスタート</b></a> ·
+    <a href="#features"><b>機能詳細</b></a> ·
+    <a href="#config"><b>設定・パス</b></a> ·
+    <a href="#faq"><b>FAQ</b></a> ·
+    <a href="#community"><b>フィードバック</b></a>
+  </p>
+
+  <p>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases/latest">📥 最新版をダウンロード</a> ·
+    <a href="https://github.com/shuying-code/wallpaper-rs/issues/new/choose">🐛 Issue を作成</a> ·
+    <a href="docs/用户操作手册.md">📖 ユーザーマニュアル</a> ·
+    <a href="CHANGELOG.md">📜 更新履歴</a>
+  </p>
+</div>
 
 ---
 
-## wallpaper-rs を選ぶ理由
-
-- **軽量ネイティブ・Electron 不使用**：Rust + egui/eframe と内蔵 CJK フォント。Windows テレビライブのみ必要に応じてシステム WebView2 / mpv を使用。
-- **5 セクション統合ワークベンチ**：壁紙・音楽・動画・ハードウェア・顔認識を 1 アプリに集約し、狭幅ではモバイル向け下部バーへ自動切替。
-- **ローカル・プライバシー優先**：アカウントやテレメトリ無し。顔データは端末内のみ、カメラ無しでアイドルロックは行わず、レポート Token も既定では内蔵しません。
-- **17-Crate 並列 Cargo Workspace**：基盤・各エンジン・統合された 7 つの Aurora リモートデスクトップ crate（`aurora-proto`・`aurora-p2p`・`aurora-client-core`・`aurora-video`・`aurora-viewer`・`aurora-host`・`wp-engine-remote`）・`wp-ui-pages`・`wallpaper-app`・`wallpaper-android` で構成し、`sense` / `peripherals` / `live` / `remote` feature の切替に対応。
+> [!TIP]
+> **ローカルファースト・アカウント不要・サブスク不要・テレメトリなし**  
+> 起動時は「オンライン壁紙ライブラリ」を表示します。顔特徴量やサムネイルはローカルにのみ保存され、カメラが無い環境ではアイドルロックを絶対に有効化しません。問題ウォッチドッグには送信トークンを内蔵していません。ライブTVは公式ページを読み込むため、公式アカウントでのログインを求められる場合があります。
 
 ---
 
-## 機能
+<a id="highlights"></a>
 
-- **Aurora Glass v3 UI**：ダーク/ライト両テーマ、ガラス強度、モーション軽減、Windows 11 22H2+ Mica 対応。
-- **オンラインライブラリ（既定ホーム）**：Bing 日替わり 4K（`bing.ioliu.cn`）・Netbian・MoeWalls・MotionBGs を静的/動画別に統合検索・ページング・お気に入り・原図/MP4 保存・壁紙/ロック画面/ライブ設定。
-- **ライブ壁紙（Windows / macOS / Linux-X11 / Android）**：アイコン層の下の自前ホスト + `mpv`（Android は `VideoWallpaperService` + OpenGL 等比表示）。スリープ復帰時の自動再構築とポスターキャッシュ。**mpv 非同梱**（Windows は初回にミラー計測して自動取得）。
-- **ローカルライブラリ・スライドショー**：フォルダ別アルバム、48 件ページング、動画混在スライドショー、Fill/Fit/Stretch/Center/Tile。
-- **音楽・動画・テレビライブ**：ローカル音楽（上限 4000 曲）+ 独立 mpv オンライン音楽庫（Migu/QQMP3/Gequbao）；ローカル動画；Windows 64 チャンネル（51 無料）テレビライブ（WebView2 公式認証、DRM 回避なし）。
-- **ハードウェア（Windows）**：ASUS Aura COM（機器別消灯）、Fan Xpert（読み取り専用 + UAC 再起動）、ATK YOGO75 PRO HID（`373B:119B`、書込前バックアップ）、Dareu EM915 HID（`260D:1010`）。
-- **顔認識プレゼンス検知**：内蔵 YuNet + 自動取得 SFace 128D / ArcFace 512D。Windows DX12 GPU では ONNX Runtime DirectML 優先（失敗時 `tract-onnx` CPU）。5 角度登録・複数フレーム融合・総スイッチ搭載。
-- **常駐・看門狗**：自動起動、トレイ格納（Win11 `IsPromoted`）、`Ctrl+Alt+W`、`←`/`→`、Bing 毎日壁紙、ロック画面設定、クラッシュ看門狗（`report.log` 保存 + 事前入力済み Issue を開く）。
+## ✨ 主な特徴
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌌 Aurora Glass v3 インターフェース</h3>
+      <p>ダーク「ディープスペース・コックピット」とライト「ムーンミスト・ガラス」の2テーマ。Win11 Mica 背景、ガラス品質調整、モーション軽減に対応。純 Rust + <code>egui</code> で描画し、Electron は一切使用しません。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🖼️ 静止画・動画壁紙のフルスタック管理</h3>
+      <p>Bing Daily 4K・Netbian・MoeWalls・MotionBGs を横断検索。デスクトップアイコン層の下に独自ホスト＋<code>mpv</code> を配置して動画壁紙をループ再生（Win / macOS / Linux-X11）。Android は <code>VideoWallpaperService</code> を使用します。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎵 音楽・動画・51ch ライブTV</h3>
+      <p>ローカルメディア＋ Migu / Mitu / Gequbao の無料オンライン音楽（独立 <code>mpv</code> インスタンス）。Windows では51chの無料ライブTVに対応し、隠し WebView2 公式認証＋ネイティブ <code>mpv</code> 再生と自動フォールバックを提供します。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎮 ハードウェア照明＆周辺機器ダイレクト制御（Windows）</h3>
+      <p>ASUS Aura COM ライティング＆ Fan Xpert（読み取り専用＋UAC 昇格ボタン）。独自 HID で <b>ATK YOGO75 PRO</b> キーボード（8タブ＋マクロ書込）と <b>Dareu EM915</b> マウス（6段階 DPI／照明／ポーリングレート／7キー割当）を直接制御。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧠 ローカル・デュアルモデル顔認識</h3>
+      <p>内蔵 <b>YuNet</b> 検出＋オンデマンド取得の <b>SFace 128次元</b> &amp; <b>ArcFace 512次元</b> によるマルチフレーム融合。Windows では ONNX Runtime DirectML GPU を優先し、失敗時は純 Rust <code>tract-onnx</code> CPU へ自動フォールバック。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧱 17-Crate 並列ワークスペース</h3>
+      <p>基盤・プラットフォーム・壁紙・認識・周辺機器・ライブTV、そして7つの Aurora リモートデスクトップ Crate からなるフラットな DAG 構成。<code>sense</code> / <code>peripherals</code> / <code>live</code> / <code>remote</code> の任意 feature で高速な増分・クロスビルドを実現。</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 技術スタックとアーキテクチャ
+<a id="preview"></a>
 
-| 層 | 技術 |
-| --- | --- |
-| GUI / 画像 | `eframe 0.29` / `egui 0.29`、`image 0.25`、`zune-jpeg`、`moxcms` |
-| 推論 / 検知 | YuNet + SFace/ArcFace、`ort 2.0.0-rc.10`（DirectML）、`tract-onnx 0.23`、`nokhwa 0.10` |
-| メディア / ライブ / 通信 | 外部 `mpv`、`wry 0.57.3` + `tao 0.37.3`（WebView2）、`ureq 2`、`serde`、`sha2` |
-| OS / モバイル | `tray-icon 0.26`、`global-hotkey 0.6`、`rfd 0.14`、`windows 0.62`、`winit 0.30`、`jni 0.22` |
+## 🖼️ 画面プレビュー
+
+<div align="center">
+  <img src="assets/screenshot-online.png" width="100%" alt="オンライン壁紙ライブラリ — Aurora Glass デフォルトホーム" />
+  <br /><sub><b>オンライン壁紙ライブラリ（デフォルト）</b> · 静止画・動画の複数サイトを統合検索・プレビュー・適用</sub>
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-library.png" width="100%" alt="ローカル壁紙ライブラリ" />
+      <br /><sub><b>ローカル壁紙ライブラリ</b> · フォルダ別アルバムとページング遅延読込</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-slideshow.png" width="100%" alt="スライドショーと動画壁紙" />
+      <br /><sub><b>スライドショー・動画壁紙</b> · 動画混在再生とポスターキャッシュでチラつき防止</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-lighting.png" width="100%" alt="照明と Aura Sync" />
+      <br /><sub><b>ハードウェア領域</b> · 照明＆ Aura Sync／周辺機器制御</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshot-sense.png" width="100%" alt="ローカル顔認識センシング" />
+      <br /><sub><b>スマートセンシング</b> · デュアルモデル顔認識とロックポリシー</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>📸 その他のスクリーンショットを展開（音楽／動画／設定／モバイル）</b></summary>
+
+<br />
+
+| 音楽プレーヤー | 動画プレーヤー |
+| :---: | :---: |
+| ![音楽](assets/screenshot-music.png) | ![動画](assets/screenshot-video.png) |
+
+| 一般設定 | 壁紙設定（専用ページ） |
+| :---: | :---: |
+| ![一般設定](assets/screenshot-settings.png) | ![壁紙設定](assets/screenshot-settings-wallpaper.png) |
+
+| モバイル・ライブラリ | モバイル・音楽 | モバイル・設定 |
+| :---: | :---: | :---: |
+| ![モバイルライブラリ](assets/screenshot-mobile-library.png) | ![モバイル音楽](assets/screenshot-mobile-music.png) | ![モバイル設定](assets/screenshot-mobile-settings.png) |
+
+</details>
+
+---
+
+<a id="architecture"></a>
+
+## 🏗️ アーキテクチャ設計
+
+**17-Crate 並列ワークスペース階層構造**
 
 ```mermaid
 flowchart TB
-    subgraph L0["L0 基盤層（軽量・高速 .rmeta）"]
+    subgraph L0["L0 基盤層（高速に .rmeta を出力）"]
         DOM["wp-domain"]
         KIT["wp-ui-kit"]
         APROTO["aurora-proto"]
@@ -59,13 +161,13 @@ flowchart TB
         KIT --> DOM
     end
 
-    subgraph L1["L1 プラットフォーム・並列エンジン層"]
+    subgraph L1["L1 プラットフォーム・並列ドメインエンジン層"]
         INF["wp-infra-platform"]
         EW["wp-engine-wallpaper"]
         ES["wp-engine-sense (opt)"]
         EP["wp-engine-peripherals (opt)"]
         EL["wp-engine-live (opt)"]
-        subgraph Aurora["Aurora リモートデスクトップ群（feature: remote）"]
+        subgraph Aurora["Aurora リモートデスクトップ層（feature: remote）"]
             AP2P["aurora-p2p"]
             AVID["aurora-video"]
             AVIEW["aurora-viewer"]
@@ -86,8 +188,8 @@ flowchart TB
         ER --> AHOST
     end
 
-    subgraph L2["L2 UI ページ・各ターゲット層"]
-        PAGES["wp-ui-pages (純粋な egui ページ)"]
+    subgraph L2["L2 ページ＆マルチプラットフォーム入口"]
+        PAGES["wp-ui-pages (純 egui ページ)"]
         APP["wallpaper-app (bin: wallpaper-rs)"]
         AND["wallpaper-android (cdylib: libwallpaper_rs.so)"]
         PAGES --> DOM
@@ -109,41 +211,54 @@ flowchart TB
     end
 ```
 
-### なぜ Crate 単位で分割するのか —— Cargo Workspace マルチ Crate 並列ビルド
+### 技術スタック
 
-**Cargo Workspace マルチ Crate 並列ビルドを選ぶ理由（最も一般的で ROI 最大）：** Cargo の並列実行とインクリメンタルキャッシュの単位は `.rs` ファイルではなく **Crate** です。単一 Crate 内では型チェック・借用チェック・手続きマクロ展開がシングルスレッドで走り、1 行の編集で Crate 全体が無効化されます。広く平坦な DAG の Workspace にすると、薄い基盤 Crate が `.rmeta` を出力した瞬間（LLVM コード生成を待たずに）独立した下流 Crate を全 CPU コアで並列コンパイルできます。さらに `default-members`、`[target.'cfg(...)'.dependencies]`、任意 feature、段階的 profile（`[profile.dev]` の `debug = "line-tables-only"` と依存最適化、`[profile.release-fast]`、`[profile.release]` の `lto = "thin"` / thin LTO）を組み合わせて高いビルド効率を実現します。
+| レイヤー | 技術・説明 |
+| --- | --- |
+| GUI フレームワーク | `eframe 0.29` / `egui 0.29`（`glow`＋内蔵 CJK フォント、Aurora Glass v3 トークン） |
+| 画像処理 | `image 0.25`（jpeg/png/webp/bmp/gif/tiff）、`zune-jpeg`、`moxcms`（release で `opt-level = 3` 固定） |
+| 推論・センシング | 内蔵 YuNet＋オンデマンド SFace / ArcFace；Windows は `ort 2.0.0-rc.10`（DirectML）優先、純 Rust `tract-onnx 0.23` CPU フォールバック |
+| カメラ・メディア・TV | `nokhwa 0.10`、外部 `mpv`（JSON IPC / `--wid`）、Windows `wry 0.57.3` + `tao 0.37.3`（WebView2） |
+| 通信・シリアライズ | `ureq 2`（TLS + native-certs + cookies）、`serde` / `serde_json`、`sha2 0.10`、`url 2`、`semver 1` |
+| OS 統合 | `tray-icon 0.26`、`global-hotkey 0.6`、`rfd 0.14`、`windows 0.62` / `winreg 0.52`、`objc 0.2`、`gtk 0.18` |
+| モバイル | `winit 0.30`（`android-native-activity`）、`jni 0.22`、`android_logger`、`ios/`（XcodeGen） |
 
-**`wallpaper-rs` をこの 17 Crate に分ける理由：** 旧来の約 1.98 MB のモノリス（`application.rs` 約 700 KB に 5 つの重い領域が混在）を解消し、デスクトップ `bin` のビルドごとに `cdylib` を二重リンクする無駄を省きます。
+<details>
+<summary><b>🧩 17-Crate 分割の理由・依存グラフ・ディレクトリ構成を展開</b></summary>
+
+#### なぜ Crate 単位で分割するのか — Cargo Workspace の並列ビルド
+
+Cargo の並列コンパイルと増分キャッシュの単位は **Crate** です。単一 Crate 内では型検査や借用検査がシングルスレッドで実行され、1行変更しただけで全体が再ビルドされます。フラットな DAG 構成に分割すれば、軽量な L0 Crate が `.rmeta` を出力した時点で（LLVM コード生成を待たずに）独立した下流 Crate を全 CPU コアで並列コンパイルできます。さらに `default-members`・条件依存・任意 feature・階層プロファイル（`dev` / `release-fast` / `release` の `lto = "thin"`）によりビルド時間を大幅に短縮できます。
 
 ```mermaid
 flowchart BT
-    subgraph L0["L0: 薄い基盤層（1–2s で .rmeta 出力）"]
-        wp_domain["wp-domain<br/>ドメインモデル"]
-        wp_ui_kit["wp-ui-kit<br/>テーマ部品"]
-        aurora_proto["aurora-proto<br/>プロトコル"]
-        aurora_client_core["aurora-client-core<br/>クライアントコア"]
+    subgraph L0["L0: 軽量基盤層（1–2s で .rmeta 生成）"]
+        wp_domain["wp-domain (ドメインモデル)"]
+        wp_ui_kit["wp-ui-kit (テーマ部品)"]
+        aurora_proto["aurora-proto (プロトコル)"]
+        aurora_client_core["aurora-client-core (クライアントコア)"]
     end
 
-    subgraph L1["L1: マルチコア並列エンジン（重い依存を分離）"]
-        wp_infra_platform["wp-infra-platform<br/>windows / gtk / objc"]
-        wp_engine_wallpaper["wp-engine-wallpaper<br/>ureq / image"]
-        wp_engine_sense["wp-engine-sense<br/>tract-onnx / ort / nokhwa<br/>opt: sense"]
-        wp_engine_peripherals["wp-engine-peripherals<br/>Aura / ATK / EM915 HID<br/>opt: peripherals"]
-        wp_engine_live["wp-engine-live<br/>wry / tao WebView2<br/>opt: live"]
+    subgraph L1["L1: マルチコア並列エンジン（重い依存を隔離）"]
+        wp_infra_platform["wp-infra-platform (windows/gtk/objc)"]
+        wp_engine_wallpaper["wp-engine-wallpaper (ureq/image)"]
+        wp_engine_sense["wp-engine-sense (tract-onnx/ort/nokhwa)"]
+        wp_engine_peripherals["wp-engine-peripherals (Aura/ATK/EM915)"]
+        wp_engine_live["wp-engine-live (wry/tao WebView2)"]
 
-        subgraph L1R["L1R: Aurora リモートデスクトップ並列群（opt feature: remote）"]
-            aurora_p2p["aurora-p2p<br/>quinn"]
-            aurora_video["aurora-video<br/>wgpu / mozjpeg"]
-            aurora_viewer["aurora-viewer<br/>リモートビューア"]
-            aurora_host["aurora-host<br/>xcap / enigo"]
-            wp_engine_remote["wp-engine-remote<br/>リモートエンジン"]
+        subgraph L1R["L1R: Aurora リモートデスクトップ（feature: remote）"]
+            aurora_p2p["aurora-p2p (quinn)"]
+            aurora_video["aurora-video (wgpu/mozjpeg)"]
+            aurora_viewer["aurora-viewer (ビューア)"]
+            aurora_host["aurora-host (xcap/enigo)"]
+            wp_engine_remote["wp-engine-remote (ブリッジ)"]
         end
     end
 
-    subgraph L2["L2: 純 UI ページとターゲット別シェル"]
-        wp_ui_pages["wp-ui-pages<br/>純粋な egui ページ"]
-        wallpaper_app["wallpaper-app<br/>bin: wallpaper-rs<br/>default-members / cdylib なし"]
-        wallpaper_android["wallpaper-android<br/>cdylib: libwallpaper_rs.so<br/>remote を除外"]
+    subgraph L2["L2: 純 UI ページ＆ターゲット別シェル"]
+        wp_ui_pages["wp-ui-pages (純 egui ページ)"]
+        wallpaper_app["wallpaper-app (bin: wallpaper-rs)"]
+        wallpaper_android["wallpaper-android (cdylib: libwallpaper_rs.so)"]
     end
 
     wp_domain --> wp_ui_kit
@@ -187,183 +302,282 @@ flowchart BT
     wallpaper_app -->|"sense/peripherals/live"| wallpaper_android
 ```
 
-| 層 / Crate | 分離した重い依存・疎結合境界 | ビルド・保守の利点 |
+| 層／Crate | 隔離された重い依存・境界 | ビルド・保守上の利点 |
 | --- | --- | --- |
-| **薄い L0 基盤**：`wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | 重い OS / ネットワーク依存ゼロ | 1–2 秒で `.rmeta` 出力、設定→サービス / Android JNI の逆依存を解消 |
-| **並列 L1**：`wp-infra-platform` | `windows` / `gtk` / `objc` / トレイ / ホットキー | プラットフォーム依存を単一 Crate に封じ込め |
-| `wp-engine-wallpaper` | `ureq` / `image` / 静止・ライブ壁紙 | 壁紙中核を独立して増分ビルド |
-| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` | 重い ML 依存を `sense` feature で分離 |
-| `wp-engine-peripherals` | Aura COM / ATK / EM915 HID / メディア | 周辺機器・メディアを `peripherals` feature で分離 |
-| `wp-engine-live` | `wry` / `tao` WebView2 | WebView2 を `live` feature で分離 |
-| Aurora リモートデスクトップ群：`aurora-p2p`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | 7 つのリモートデスクトップ Crate（L0 含む）を `remote` feature で一括切替 |
-| `wp-ui-pages` | `wp-domain`, `wp-ui-kit`, 任意の `wp-engine-remote`, `eframe`/`egui` のみ依存 | 純粋な `egui` ページ層、他の 5 バックエンドエンジンと疎結合 |
-| **ターゲット別シェル**：`wallpaper-app` / `wallpaper-android` | 純デスクトップ `bin`（`cdylib` なし）/ 独立 `cdylib`（`libwallpaper_rs.so`） | デスクトップは `sense`/`peripherals`/`live`/`remote` 有効、Android は `remote` 除外 |
+| **L0 基盤**：`wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | 重い OS／通信依存ゼロ | 1–2 秒で `.rmeta` 生成。逆依存を解消 |
+| **L1 並列**：`wp-infra-platform` | `windows` / `gtk` / `objc` / トレイ / ホットキー / 電源・Mica | プラットフォーム固有依存を一箇所に集約 |
+| `wp-engine-wallpaper` | `ureq` / `image` / 壁紙ホスト・アルバム・サムネイル | 壁紙本線を独立して増分ビルド |
+| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` | 最重量の ML 依存を隔離（`sense` で切替） |
+| `wp-engine-peripherals` | Aura COM / ATK / EM915 HID / 音楽・動画 | 並列ビルド可能（`peripherals` で切替） |
+| `wp-engine-live` | `wry` / `tao` WebView2 | Windows ライブTV専用（`live` で切替） |
+| Aurora 群：`aurora-p2p`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | 計7つのリモートデスクトップ Crate（`remote` で一括除外可能） |
+| `wp-ui-pages` | `wp-domain`, `wp-ui-kit`, 任意 `wp-engine-remote`, `eframe`/`egui` のみ | 他5エンジンから完全分離された純 UI 層 |
+| **ターゲット別シェル**：`wallpaper-app` | デスクトップ純 `bin`（`wallpaper-rs`） | `sense` / `peripherals` / `live` / `remote`（既定すべて有効） |
+| `wallpaper-android` | 独立 `cdylib`（`libwallpaper_rs.so`）＆ JNI | `sense` / `peripherals` / `live` のみ（`remote` 除外） |
 
-**増分・クロスビルドの利点：**
-- UI / ページの編集ではバックエンドエンジンを再コンパイルしません。
-- `--no-default-features` で ONNX・WebView2・HID・`remote` を一括スキップできます。
-- デスクトップ既定ビルド（`default-members`）は Android `cdylib` をスキップします。
-- Android APK ビルドは `remote` リモートデスクトップ群をスキップします。
+#### ディレクトリ構成
 
----
-
-## GUI 概要
-
-デスクトップは 2 階層サイドバー（壁紙/音楽/動画/ハードウェア/顔認識 + 一般設定/概要）、幅 `900pt` 未満では下部タブバーへ切替。
-
-| ライブラリ | スライドショー |
-| --- | --- |
-| ![ライブラリ](assets/screenshot-library.png) | ![スライドショー](assets/screenshot-slideshow.png) |
-
-| 音楽 | 動画 |
-| --- | --- |
-| ![音楽](assets/screenshot-music.png) | ![動画](assets/screenshot-video.png) |
-
-| 顔認識 | ライティング & Aura Sync |
-| --- | --- |
-| ![顔認識](assets/screenshot-sense.png) | ![ライティング](assets/screenshot-lighting.png) |
-
-| 一般設定 | 壁紙設定 |
-| --- | --- |
-| ![一般設定](assets/screenshot-settings.png) | ![壁紙設定](assets/screenshot-settings-wallpaper.png) |
-
----
-
-## 対応プラットフォーム
-
-| プラットフォーム | 状態 | 実装 |
-| --- | --- | --- |
-| Windows x64 | ✅ 検証済み | `SystemParametersInfoW` + レジストリ；自前ホスト + 自動取得 `mpv` |
-| macOS（Universal） | ✅ ソース & CI | `osascript`；`kCGDesktopWindowLevel` + システム `mpv` |
-| Linux / Ubuntu (x64) | ✅ ソース & CI | `gsettings` / `feh`；X11 デスクトップ + `mpv`（Wayland 非対応） |
-| Android | ✅ 実機検証済み | `WallpaperManager` + `VideoWallpaperService` + `BootReceiver` |
-| iOS / iPadOS | 🧩 未署名 IPA | `WallpaperStudio-unsigned.ipa`（要署名サイドロード） |
-
-> Windows 単体 exe には mpv・WebView2・ONNX Runtime・DirectML・VC++ ランタイムは含まれません。詳細は同梱 `THIRD-PARTY-NOTICES.md`。
-
----
-
-## ビルド
-
-Rust **1.85+**（`edition = "2021"`）が必要です。
-
-```bash
-cargo build --release                        # 全機能
-cargo build --release --no-default-features  # 最小構成
+```text
+wallpaper-rs/
+├─ Cargo.toml                     # Workspace ルート（default-members: crates/wallpaper-app）
+├─ Cargo.lock
+├─ README.md                      # 簡体字中国語 README（他に en / zh-TW / ja / ko / ru / es / fr / de / pt-BR）
+├─ crates/
+│  ├─ wp-domain/                  # L0: 設定・契約・ドメインモデル・パス・診断
+│  ├─ wp-ui-kit/                  # L0: テーマトークン・Aurora Glass UI部品・スクショ補助
+│  ├─ aurora-proto/               # L0: リモートデスクトップ・プロトコル定義
+│  ├─ aurora-client-core/         # L0: リモートデスクトップ・クライアントコア
+│  ├─ wp-infra-platform/          # L1: 自動起動・昇格・ホットキー・権限・電源・トレイ・Mica
+│  ├─ wp-engine-wallpaper/        # L1: 静止画／動画壁紙・アルバム・全スキャン・サムネイル・オンライン取得
+│  ├─ wp-engine-sense/            # L1: 顔認識エンジン（feature: sense）
+│  ├─ wp-engine-peripherals/      # L1: 周辺機器＆メディア（feature: peripherals）
+│  ├─ wp-engine-live/             # L1: ライブTVエンジン（feature: live）
+│  ├─ aurora-p2p/                 # L1: Aurora P2P 転送（quinn）
+│  ├─ aurora-video/               # L1: Aurora 動画コーデック（mozjpeg）
+│  ├─ aurora-viewer/              # L1: Aurora ビューア（wgpu）
+│  ├─ aurora-host/                # L1: Aurora ホスト（xcap / enigo）
+│  ├─ wp-engine-remote/           # L1: リモートデスクトップ・ブリッジ（feature: remote）
+│  ├─ wp-ui-pages/                # L2: 純 egui ページ群
+│  ├─ wallpaper-app/              # L2: デスクトップ入口＆CLI診断
+│  └─ wallpaper-android/          # L2: Android 独立 cdylib & JNI（remote なし）
+├─ ios/                           # iOS XcodeGen プロジェクト＆Windowsサイドロード手順
+├─ packaging/                     # 各OS向けパッケージングスクリプト
+├─ assets/                        # スクリーンショット・画像リソース
+├─ tests/                         # 結合テスト
+├─ docs/                          # ユーザーマニュアル（中／英）・フィードバックガイド
+├─ Dockerfile                     # コンテナビルド（既定で --selftest 実行）
+├─ .github/workflows/release.yml  # 統合リリースワークフロー
+└─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
 ```
 
-Android: [MOBILE.md](MOBILE.md)、iOS: [ios/README.md](ios/README.md) / [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md)。
+</details>
 
 ---
 
-## 配布バイナリ / クロスプラットフォーム成果物
+<a id="quick-start"></a>
 
-[最新 Release](https://github.com/shuying-code/wallpaper-rs/releases/latest) から取得：Windows（`.zip` / `.exe` / `setup.exe` / 顔モデル / DirectML）、macOS（`.tar.gz` / `.dmg`）、Linux（`.tar.gz` / `.deb` / `.AppImage`）、Android `.apk`、iOS 未署名 IPA。
+## 🚀 クイックスタート
 
-統一ワークフロー：[`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）。
+### ビルド済みバイナリのダウンロード（推奨）
+
+[最新 Release](https://github.com/shuying-code/wallpaper-rs/releases/latest) から各プラットフォーム用ファイルを取得できます：
+
+| プラットフォーム | ポータブル版 | インストーラ・追加パック |
+| --- | --- | --- |
+| Windows (x64) | [.zip](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64.zip) · [単体 exe](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64.exe) | [setup.exe](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-windows-x64-setup.exe) · [オフライン顔モデルパック](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-face-model-pack.zip) · [DirectML ランタイム](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-directml-runtime.zip) |
+| macOS (Universal, Intel+M系) | [.tar.gz](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-macos-universal.tar.gz) | [.dmg](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-macos-universal.dmg) |
+| Linux / Ubuntu (x64) | [.tar.gz](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.tar.gz) | [.deb](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.deb) · [.AppImage](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-linux-x64.AppImage) |
+| Android | — | [.apk](https://github.com/shuying-code/wallpaper-rs/releases/latest/download/wallpaper-rs-android-universal.apk)（arm64 / armv7 / x86_64） |
+| iOS | — | `WallpaperStudio-unsigned.ipa`（未署名、自己署名サイドロードが必要） |
+
+### ソースビルド＆コンテナ自己診断
+
+Rust **1.85+** が必要です。`default-members = ["crates/wallpaper-app"]`、既定で `["sense", "peripherals", "live", "remote"]` が有効です。
 
 ```bash
+# フル機能デスクトップビルド（出力：target/release/wallpaper-rs[.exe]）
+cargo build --release
+
+# 軽量ビルド（顔認識・周辺機器・ライブTV・リモートデスクトップを除外）
+cargo build --release --no-default-features
+
+# Docker イメージ（既定で --selftest 実行）
 docker pull ghcr.io/shuying-code/wallpaper-rs:latest
 docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 ```
 
----
+> Linux 必須パッケージ：`libxkbcommon-dev libgtk-3-dev libgl1-mesa-dev libayatana-appindicator3-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev`。  
+> モバイルビルド手順は [MOBILE.md](MOBILE.md)、[ios/README.md](ios/README.md)、[ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) を参照してください。
 
-## 使い方
+### 基本操作
 
-1. 起動直後の「オンラインライブラリ」で検索・原図/MP4 保存・適用。
-2. 「ローカルライブラリ」でフォルダを選択し、サムネイルをクリックして適用。
-3. 「スライドショー」で動画混在の自動切替。`←`/`→`、`Ctrl+Alt+W`、ライブ終了 `Esc`/`Ctrl+Q`。詳細：[docs/用户操作手册.en.md](docs/用户操作手册.en.md)。
-
----
-
-## 設定
-
-主な環境変数：`WALLPAPER_MPV`、`WALLPAPER_MPV_LOG` / `WP_MPV_LOG`、`ORT_DYLIB_PATH`、`WALLPAPER_WEBVIEW_DATA_DIR`、`WALLPAPER_UI_STYLE`、`WALLPAPER_REPORT_TOKEN`、`WALLPAPER_REPORT_NO_SUBMIT`、`WALLPAPER_RS_AUTOSTART`、`WP_SHOT_*`、`WP_FACE_TEST_IMAGE`。
+1. 起動直後は「**オンライン壁紙ライブラリ**」が表示されます。「静止画／動画」を切り替え、1回の検索で該当カテゴリの全サイトを横断検索できます。
+2. 「**ローカル壁紙ライブラリ**」でフォルダを選ぶとサブフォルダ単位でアルバム化されます。サムネイルをクリックで適用（動画は動画壁紙に設定）。
+3. 「**スライドショー**」で間隔と順番を選んで開始（ローカル動画も混在可能）。
+4. ショートカット：`←` / `→` で前後切替、グローバルホットキー `Ctrl+Alt+W` で表示／非表示、ライブTVは `Esc` または `Ctrl+Q` で終了。
 
 ---
 
-## ワークスペースとデータディレクトリ
+<a id="platforms"></a>
 
-| プラットフォーム | 設定ファイル |
+## 💻 対応プラットフォーム
+
+| プラットフォーム | 状態 | 壁紙適用方式 |
+| --- | --- | --- |
+| Windows x64 | ✅ ビルド検証済 | `SystemParametersInfoW` + `Control Panel\Desktop`；**動画壁紙**：アイコン層下の独自ホスト＋`mpv` ループ（不足時は自動取得） |
+| macOS（Intel / Apple Silicon） | ✅ ソース・CI ビルド | `osascript`（System Events）；**動画壁紙**：`kCGDesktopWindowLevel` 枠なしウィンドウ＋`mpv` |
+| Linux / Ubuntu (x64) | ✅ ソース・CI ビルド | GNOME `gsettings`（`feh` フォールバック）；**動画壁紙**：X11 `_NET_WM_WINDOW_TYPE_DESKTOP`＋`mpv`（Wayland 未対応） |
+| Android | ✅ 実機検証済 | 静止画は `WallpaperManager`；動画は `VideoWallpaperService` + OpenGL アスペクト比維持；`BootReceiver` で自動復旧 |
+| iOS / iPadOS | 🧩 未署名 IPA | CI が未署名 `WallpaperStudio-unsigned.ipa` を生成（要自己署名サイドロード）；OS制約により写真へ書出し後手動設定 |
+
+> [!NOTE]
+> **Windows 互換性と単体 exe について**  
+> x64 向け **Windows 10** 以降必須（1803以降推奨、`mpv` 展開に `tar.exe` を使用）。単体 `.exe` には mpv・WebView2 Runtime・ONNX Runtime・DirectML・VC++ ランタイムを含みません。不足した mpv は `%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<version>` へ自動ダウンロードされ、DirectML もオンデマンド取得（失敗時は CPU へフォールバック）します。zip / setup.exe には `vcruntime140*.dll` を同梱しています。
+
+- **統合リリースワークフロー**：[`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）が全プラットフォームのパッケージ、GHCR イメージ、`SHA256SUMS.txt` を自動生成します。
+
+---
+
+<a id="features"></a>
+
+## 📖 機能詳細
+
+<details>
+<summary><b>5つの機能ドメインの詳細を展開（壁紙／音楽／動画＆ライブTV／周辺機器／顔認識）</b></summary>
+
+- **Aurora Glass v3 UI**：ダーク「ディープスペース・コックピット」とライト「ムーンミスト・ガラス」の2テーマ。一般設定 → 外観でテーマ・スキン・ガラス品質・モーション軽減・Win11 Mica を即時切替可能。
+- **オンライン壁紙ライブラリ**：**Bing Daily 4K**（`bing.ioliu.cn`）・**Netbian**（`pic.netbian.com`）・**MoeWalls**（`moewalls.com`）・**MotionBGs**（`motionbgs.com`）の4サイトを静止画／動画別に統合。横断検索・お気に入り・キャッシュ削除・MP4 ダウンロード・動画壁紙適用に対応。
+- **動画壁紙**：デスクトップアイコン層の下に独自ホスト＋**mpv** を生成してアスペクト比を維持したままループ再生。スリープ復帰・解像度変更時に自動再構築します。macOS / Linux は別途 `mpv` を導入してください。
+- **ローカル壁紙ライブラリ＆5ドメイン構成**：フォルダ別折りたたみアルバム＋ページング遅延読込。**壁紙／音楽／動画／ハードウェア／顔認識**の5ドメインが独立した設定を持ち、幅 `< 900pt` でモバイル向けレイアウトに自動切替。
+- **音楽プレーヤー＆音楽館**：ローカル音楽（上限 4,000 曲）と、**Migu / Mitu / Gequbao** の無料オンライン音楽館（VIP・試聴・バナーを自動除外）を統合。オンライン側は**独立した mpv インスタンス**で再生し、ローカル再生と干渉しません。
+- **動画プレーヤー＆ライブTV（Windows）**：独立ウィンドウ全画面対応のローカル動画プレーヤー。ライブTVは64ch中51chの無料チャンネルを隠し WebView2 公式認証＋`mpv` で再生。マウス操作やキー入力で番組表・画質切替パネルを表示し、5秒で自動収納。WebView2 データは `WALLPAPER_WEBVIEW_DATA_DIR` で変更可能。
+- **ハードウェア領域（Windows）**：ASUS Aura COM（`AsRogAuraService.ServiceMediator.1`）による機器別 LED 制御（Group S0 独立消灯）。Fan Xpert は読み取り専用＋UAC 管理者再起動ボタンを提供。
+- **ATK キーボード（Windows）**：**ATK YOGO75 PRO**（`373B:119B`）を独自 HID で直接制御（8タブ：照明／キーマップ／高度キー／ドットマトリクス／性能／`0x2D` マクロ書込／プロファイル／テスト）。書込前に自動バックアップ。
+- **EM915 マウス（Windows）**：**Dareu EM915**（`260D:1010`）を独自 HID で直接制御。6段階 DPI（100–9800）・4種照明・125–1000Hz ポーリングレート・7キー完全割当・6プロファイルに対応。
+- **スマートセンシング（ローカル顔認識）**：内蔵 **YuNet**＋オンデマンド **SFace 128次元** &amp; **ArcFace 512次元**。Windows は **ONNX Runtime DirectML GPU** 優先、純 Rust `tract-onnx` CPU フォールバック。**1280×720 MJPEG** 優先で5角度登録し、ローカル `%APPDATA%\wallpaper-rs\faces\gallery.json` のみに保存。**3–4秒**のマルチフレーム品質加重融合（SFace 既定 **45%**、ArcFace **36%**、連続5回失敗で即ロック）。**カメラが無い環境では絶対に動作せず、キーボード／マウス無操作ロックにも切り替えません**。マスタースイッチで即時停止可能。
+- **その他のデスクトップ機能**：48枚/ページの遅延読込、ポスターキャッシュによるチラつき防止、`Fill / Fit / Stretch / Center / Tile`、自動起動、トレイ常駐、`Ctrl+Alt+W` ホットキー、Bing 毎日壁紙、Windows ロック画面設定、トークン非内蔵の問題ウォッチドッグ。
+
+</details>
+
+---
+
+<a id="config"></a>
+
+## ⚙️ 設定・ディレクトリ
+
+<details>
+<summary><b>環境変数・データディレクトリ・CLI 診断・データソースを展開</b></summary>
+
+### 主な環境変数
+
+| 変数 | 説明 |
+| --- | --- |
+| `WALLPAPER_MPV` | カスタム `mpv` 実行ファイルのパス |
+| `WALLPAPER_MPV_LOG` / `WP_MPV_LOG` | `mpv` デバッグログ出力先 |
+| `ORT_DYLIB_PATH` | 既存の `onnxruntime.dll` パス（DirectML GPU 用） |
+| `WALLPAPER_WEBVIEW_DATA_DIR` | Windows ライブTV用 WebView2 データディレクトリ（RAMディスク可） |
+| `WALLPAPER_UI_STYLE` | UI スキンの上書き |
+| `WALLPAPER_REPORT_TOKEN` | 明示設定時のみ問題ウォッチドッグのサイレント Issue 投稿を許可（既定なし） |
+| `WALLPAPER_REPORT_NO_SUBMIT` | 自動送信を無効化 |
+| `WALLPAPER_RS_AUTOSTART` | 自動起動マーカー |
+| `WP_SHOT_DIR` / `WP_SHOT_SIZES` / `WP_SHOT_TABS` / `WP_SHOT_SCROLL_Y` / `WP_SHOT_SETTLE_FRAMES` | マルチサイズ UI スクリーンショット用設定 |
+| `WP_FACE_TEST_IMAGE` | 顔認識テスト画像パス |
+
+### 設定＆データディレクトリ
+
+| プラットフォーム | 設定ファイルパス |
 | --- | --- |
 | Windows | `%APPDATA%\wallpaper-rs\config.json` |
 | macOS | `~/Library/Application Support/wallpaper-rs/config.json` |
-| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json` |
+| Linux | `$XDG_CONFIG_HOME/wallpaper-rs/config.json`（既定 `~/.config/wallpaper-rs/config.json`） |
 
-Windows の主な実行時パス：`%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<版>`、`runtimes\onnxruntime-directml\1.22.0-dml1.15.4`、`webview2`、`%APPDATA%\wallpaper-rs\faces\`、`armoury\keyboard\*.json`、`live_posters\`、`lock_posters\`、`logs\report.log`。
+その他（Windows）：
+- オンデマンド `mpv`：`%LOCALAPPDATA%\wallpaper-rs\mpv-runtime\<version>`
+- ONNX Runtime + DirectML：`%LOCALAPPDATA%\wallpaper-rs\runtimes\onnxruntime-directml\1.22.0-dml1.15.4`
+- WebView2 キャッシュ：`%LOCALAPPDATA%\wallpaper-rs\webview2`
+- 顔データ・サムネイル：`%APPDATA%\wallpaper-rs\faces\gallery.json`, `faces/thumbs/`（任意：`faces/strangers/`）
+- キーボードバックアップ：`%APPDATA%\wallpaper-rs\armoury\keyboard\*.json`
+- ポスターキャッシュ：`%APPDATA%\wallpaper-rs\live_posters\`, `lock_posters\`
+- ログ：`%APPDATA%\wallpaper-rs\logs\report.log`
 
----
+### CLI 診断オプション（`crates/wallpaper-app/src/main.rs`）
 
-## API 概要（CLI 診断とデータソース）
+| オプション | 説明 |
+| --- | --- |
+| `--selftest` | 設定シリアライズ往復＋画像デコーダ自己診断 |
+| `--version` / `-V` | バージョン表示 |
+| `--getwp` | 現在のデスクトップ壁紙パスを出力 |
+| `--managers` | 競合する他社壁紙マネージャーを検出 |
+| `--apply <PATH>` | 指定画像を `Fill` モードで壁紙に設定し再読込確認 |
+| `--shots <DIR>` | スマホ／タブレット／ノート／デスクトップ各サイズで UI スクショ出力 |
 
-CLI：`--selftest`、`--version` / `-V`、`--getwp`、`--managers`、`--apply <PATH>`、`--shots <DIR>`。
-ソース：Bing 4K、Netbian、MoeWalls、MotionBGs、Migu/QQMP3/Gequbao、64ch テレビライブ（51 無料）、Aura COM / Fan Xpert、ATK YOGO75 PRO HID、Dareu EM915 HID。
+### 検証手順
 
----
-
-## プロジェクト構造
-
-```text
-wallpaper-rs/
-├─ Cargo.toml                     # 17-crate Workspace (default-members: crates/wallpaper-app)
-├─ README.md                      # + 9 言語 README
-├─ crates/                        # wp-domain / wp-ui-kit / aurora-proto / aurora-client-core / wp-infra-platform / wp-engine-wallpaper / wp-engine-sense / wp-engine-peripherals / wp-engine-live / aurora-p2p / aurora-video / aurora-viewer / aurora-host / wp-engine-remote / wp-ui-pages / wallpaper-app / wallpaper-android
-├─ ios/  packaging/  assets/  tests/  docs/
-├─ Dockerfile  .github/workflows/release.yml
-└─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
-```
-
----
-
-## 検証
-
-- `wallpaper-rs --selftest` で設定往復と画像デコーダを検証（終了コード `0`）。
+- `wallpaper-rs --selftest` で `[PASS] config serialize + roundtrip` と `[PASS] image decoder available`（終了コード `0`）を確認。
 - Docker イメージは既定で `--selftest` を実行。
-- `--shots ./shots` で各画面サイズのレスポンシブ表示を検証。
+- `cargo run --release -- --shots ./shots` でレスポンシブ表示を確認。
+
+</details>
 
 ---
 
-## FAQ
+<a id="faq"></a>
 
-- **mpv / onnxruntime.dll が無い場合？** Windows は初回使用時にミラー計測して自動取得（GPU 失敗時は CPU 推論）。
-- **カメラ無しでロックされる？** いいえ。検知は一切動作しません。
-- **完全終了の方法？** トレイアイコン右クリックから終了を選択してください。
+## ❓ よくある質問
+
+<details>
+<summary><b>Windows 単体 exe に <code>mpv</code> や <code>onnxruntime.dll</code> が無い場合は？</b></summary>
+手動導入は不要です。初回利用時に mpv を最速ミラーから自動ダウンロードし、GPU 顔認識有効時は ONNX Runtime + DirectML も自動取得します（失敗時は純 Rust CPU 推論に自動切替）。
+</details>
+
+<details>
+<summary><b>カメラが無くても顔ロックや無操作ロックが働きますか？</b></summary>
+いいえ。カメラが無い場合、スマートセンシングは完全に無効となり、キーボード／マウス無操作ロックに切り替わることもありません。
+</details>
+
+<details>
+<summary><b>ライブTVで一部チャンネルが見られない・ログインを求められる理由は？</b></summary>
+51chの無料チャンネルのみを表示しています。隠し WebView2 で公式ページを認証しており、DRM や会員制限の回避は行いません。高画質など一部は公式アカウントログインが必要です。
+</details>
+
+<details>
+<summary><b>トレイ最小化ではなくアプリを完全終了するには？</b></summary>
+右上の `×` は既定でシステムトレイへ格納されます。トレイアイコンを右クリックし「Exit / 終了 wallpaper-rs」を選択してください。
+</details>
+
+<details>
+<summary><b>問題レポートはデータを無断送信したりトークンを内蔵していますか？</b></summary>
+いいえ。トークンは一切内蔵していません。ローカルの `report.log` に保存し、確認用の GitHub Issue 画面を開くだけです。明示的に `WALLPAPER_REPORT_TOKEN` を設定した場合のみサイレント送信されます。
+</details>
 
 ---
 
-## 問題報告（Issues）
+<a id="docs"></a>
 
-<https://github.com/shuying-code/wallpaper-rs/issues/new/choose>（先に [docs/FEEDBACK.md](docs/FEEDBACK.md) をご一読ください）。
+## 📚 ドキュメント＆更新概要
 
----
+- **17-Crate 並列 Cargo Workspace**：7つの Aurora リモートデスクトップ Crate を任意 `remote` feature で統合（Android ではスキップ）。
+- **統合リリースワークフロー**：[`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）が全プラットフォーム向け配布物と `SHA256SUMS.txt` を自動生成。
+- **ソースコード詳細コメント**：ワークスペース内 Rust ソースに中国語コメントを整備。
 
-## 更新概要
-
-- **17-Crate 並列 Cargo Workspace** 化（Aurora リモートデスクトップ 7 crate: `aurora-proto`, `aurora-p2p`, `aurora-client-core`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` を統合し、`sense` / `peripherals` / `live` / `remote` feature で分離）。
-- **統一ワークフロー** [`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）と `SHA256SUMS.txt`。
-- **全 Rust ソースの中国語コメント化** と Aurora Glass v3 統合ワークベンチ。詳細：[CHANGELOG.md](CHANGELOG.md)。
-
----
-
-## ドキュメント
+<details>
+<summary><b>ドキュメント一覧を展開</b></summary>
 
 | ファイル | 内容 |
 | --- | --- |
-| [docs/用户操作手册.md](docs/用户操作手册.md) | 中国語マニュアル |
-| [docs/用户操作手册.en.md](docs/用户操作手册.en.md) | 英語マニュアル |
+| [docs/用户操作手册.md](docs/用户操作手册.md) | 中国語ユーザーマニュアル |
+| [docs/用户操作手册.en.md](docs/用户操作手册.en.md) | 英語ユーザーマニュアル |
 | [docs/FEEDBACK.md](docs/FEEDBACK.md) | フィードバックガイド |
-| [docs/README.md](docs/README.md) | ドキュメント索引 |
-| [MOBILE.md](MOBILE.md) | Android ビルド |
-| [ios/README.md](ios/README.md) | iOS プロジェクト |
-| [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) | Windows サイドロード |
-| [CHANGELOG.md](CHANGELOG.md) | 変更履歴 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | コントリビューション |
+| [docs/README.md](docs/README.md) | ドキュメント一覧 |
+| [MOBILE.md](MOBILE.md) | Android／モバイル向けビルド手順 |
+| [ios/README.md](ios/README.md) | iOS プロジェクト説明 |
+| [ios/SIDELOAD_WINDOWS.md](ios/SIDELOAD_WINDOWS.md) | Windows からの iOS IPA サイドロード手順 |
+| [CHANGELOG.md](CHANGELOG.md) | 更新履歴 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | コントリビュートガイド |
 | [SECURITY.md](SECURITY.md) | セキュリティポリシー |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 行動規範 |
 
+</details>
+
 ---
 
-## ライセンス
+<a id="community"></a>
 
-[MIT](LICENSE) © shuying-code
+## 🤝 貢献とフィードバック
+
+不具合やご要望は [フィードバックガイド](docs/FEEDBACK.md) をご確認のうえ [GitHub Issues](https://github.com/shuying-code/wallpaper-rs/issues/new/choose) へお寄せください。異常ログは `%APPDATA%\wallpaper-rs\logs\report.log` に保存されます。
+
+- 🐞 **バグ報告** · 💡 **機能提案** · ❓ **質問**（通常週次で対応）
+- 📜 [更新履歴](CHANGELOG.md) · 🤝 [コントリビュート](CONTRIBUTING.md) · 🔐 [セキュリティ](SECURITY.md) · ⚖️ [行動規範](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+<div align="center">
+  <br />
+  <p>⭐ <b>wallpaper-rs</b> が役に立ったら、ぜひ Star で応援してください！</p>
+  <p>
+    <a href="https://github.com/shuying-code/wallpaper-rs/releases">Releases</a> ·
+    <a href="https://github.com/shuying-code/wallpaper-rs/issues">Issues</a> ·
+    <a href="https://github.com/shuying-code">他のオープンソースプロジェクト (@shuying-code)</a>
+  </p>
+</div>
+
+<p align="right">(<a href="#readme-top">⬆ トップへ戻る</a>)</p>
