@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 Table of Contents</kbd></summary>
+  <ul>
+  <li><a href="#highlights">Highlights</a></li>
+  <li><a href="#preview">Preview</a></li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#quick-start">Quick Start</a></li>
+  <li><a href="#features">Features</a></li>
+  <li><a href="#config">Config &amp; Paths</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">Feedback</a></li>
+  <li><a href="#contributors-trends">Contributors & Trends</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **Local-First · No Account · No Subscription · Zero Telemetry**  
 > Opens on the Online Wallpaper Library by default. Face recognition embeddings and thumbnails stay strictly local; without a camera, idle lock is never enabled. The issue watchdog ships with no built-in reporting token. Live TV loads official web pages, which may require an official account sign-in.
@@ -402,7 +419,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. The app opens on the **Online Wallpaper Library**. Switch between **Static** and **Live** wallpapers; a keyword searches every site in the active category at once. Click a preview to set as desktop / lock screen / download original (or download MP4 / **Set as Live Wallpaper**).
 2. Local library: open **Local Library**, pick a folder (auto-grouped into albums by subfolder), and click any thumbnail to apply (videos become live wallpapers).
 3. Slideshow: open **Slideshow**, choose interval and order, then click Start (starts automatically on launch and swaps immediately). Supports mixing in local videos.
-4. Shortcuts: `←` / `→` for previous / next wallpaper; global hotkey `Ctrl+Alt+W` to toggle window visibility; `Esc` or `Ctrl+Q` to exit live TV playback.
+4. Shortcuts: <kbd>←</kbd> / <kbd>→</kbd> for previous / next wallpaper; global hotkey <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> to toggle window visibility; <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>Q</kbd> to exit live TV playback.
 
 ---
 
@@ -441,12 +458,12 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **Music Player**: Background folder scanner for local audio (`mp3 / flac / wav / m4a / aac / ogg / opus / wma / aiff / ape / wv / mka`, up to 4,000 tracks/scan). Supports click-to-play, prev/next, scrubbing, volume/mute, and repeat via mpv JSON IPC without interrupting playback across page switches.
 - **Music Library (Migu · Mitu · Gequbao)**: Merges three free online sources—`music.migu.cn/v5/#/musicLibrary`, `www.qqmp3.vip`, and `www.gequbao.com`—into one unified list with cross-source search per song. Native UI filters out banners, albums, radio, promos, and VIP/paid/preview tracks; includes cover art and responsive **Card (2–7 columns) / List** views. Plays via an **independent built-in mpv instance** with separate playback state, volume, and repeat so it never collides with the local Music Player.
 - **Video Player**: Independent local video library (`mp4 / webm / mkv / mov / m4v / avi / wmv / flv / ts / mpg / mpeg / ogv / 3gp`) with click-to-play, seek/volume, and **standalone fullscreen window**.
-- **Live TV (Windows)**: 64-channel directory displaying 51 free channels, filterable by All / CCTV / Satellite. Hidden WebView2 authenticates official Yangshipin pages and hands native decodable streams to an isolated mpv window; encrypted, non-HTTPS, or unavailable-mpv streams fall back to the official player. Moving the mouse or pressing a key reveals a **floating overlay panel** (channel switcher, **today's EPG** with current highlight, quality selector, fullscreen/exit) that auto-hides after ~5 s. Channel switches show a fullscreen loading screen until the new stream is ready. Press `Esc` or `Ctrl+Q` to stop. Requires Edge WebView2 Runtime (built into Windows 11). Data defaults to `%LOCALAPPDATA%\wallpaper-rs\webview2`; override with `WALLPAPER_WEBVIEW_DATA_DIR` (e.g., RAM disk).
+- **Live TV (Windows)**: 64-channel directory displaying 51 free channels, filterable by All / CCTV / Satellite. Hidden WebView2 authenticates official Yangshipin pages and hands native decodable streams to an isolated mpv window; encrypted, non-HTTPS, or unavailable-mpv streams fall back to the official player. Moving the mouse or pressing a key reveals a **floating overlay panel** (channel switcher, **today's EPG** with current highlight, quality selector, fullscreen/exit) that auto-hides after ~5 s. Channel switches show a fullscreen loading screen until the new stream is ready. Press <kbd>Esc</kbd> or <kbd>Ctrl</kbd>+<kbd>Q</kbd> to stop. Requires Edge WebView2 Runtime (built into Windows 11). Data defaults to `%LOCALAPPDATA%\wallpaper-rs\webview2`; override with `WALLPAPER_WEBVIEW_DATA_DIR` (e.g., RAM disk).
 - **Hardware Domain (Windows)**: Uses ASUS Aura COM (`AsRogAuraService.ServiceMediator.1`) to inspect RGB devices, LED counts, and modes; supports zone toggles, color/brightness/speed, and **per-device independent LED off** (Group S0) where supported. Fan Xpert is **read-only** in this release because `AsusFanControlService` returns `E_ACCESSDENIED` for standard sessions; *Hardware Settings / Fan Xpert* provides a UAC elevation relaunch button for Administrator-only channels. Non-Windows or missing Aura service shows a clear empty state.
 - **ATK Keyboard (Windows)**: *Hardware › Keyboard* controls **ATK YOGO75 PRO** (VID `373B` / PID `119B`) via Evision V2 private HID without ATK HUB running. Real 75% layout with 8 tabs: Lighting (21 modes + full-color), Keymap (base + Fn, bind M1–M16 macros), Advanced Keys (rapid-fire & combos only—no fake TGL/MT/SOCD/DKS), Matrix Screen, Performance (Win lock / WASD swap / Win-Mac / 6KRO / low-latency / sleep), Macros (16 slots flashed via `0x2D` packets), Profiles, and Key Test. Auto-backs up matrices/macros to `%APPDATA%\wallpaper-rs\armoury\keyboard\*.json` before every explicit write. Custom matrix animations, modes 253/254, and firmware updates defer to ATK HUB v3.
 - **EM915 Mouse (Windows)**: *Hardware › Mouse* controls **Dareu EM915** (VID `260D` / PID `1010`, `FF00` / `MI_02`) via private HID with no vendor suite required. Shows HID version, VID/PID, active profile, polling rate, and 7-key diagram. Tabs: **DPI** (6 stages, 100–9800 DPI), **Lighting** (Steady / Breathing / Neon / Reactive + 0% off), **Performance** (125–1000 Hz, X/Y sensitivity, Windows pointer/double-click/wheel), **Buttons** (remaps first 7 buttons across the full 16-item matrix), and **Profiles** (6 onboard + local save/apply/delete). Background HID I/O with explicit apply and dirty/synced status.
 - **Smart Sensing (Local Face Recognition)**: Embedded **YuNet** detector + dual **SFace 128-d** (~36.9 MB) and **ArcFace 512-d** (~249 MB, Apache-2.0) models downloaded on demand with concurrent mirror speed-testing and SHA-256 verification (auto-retry every 10 min). Routine stranger checks run lightweight SFace; periodic checks and unlock use both. Windows prefers **ONNX Runtime DirectML GPU** (NVIDIA/AMD/Intel DX12), checking exe dir, cache, or `ORT_DYLIB_PATH`, and falls back automatically to pure-Rust `tract-onnx` CPU. Prefers **1280×720 MJPEG** capture (downgrading to 960×540 / 640×480). Enrolling guides **5 poses** (front, left, right, up, down) storing embeddings/thumbnails strictly locally in `%APPDATA%\wallpaper-rs\faces\gallery.json` and `faces/thumbs/`. Unlocked mode patrols ~1 fps (locks within 2–3 s on confirmed unauthorized face); periodic check defaults to **3 min**; multi-frame fusion over **3–4 s** requires ≥2 matching frames weighted by size, score, and sharpness (SFace default **45%**, ArcFace **36%**; 5 consecutive failures lock immediately). Supports **in-app fullscreen lock** (auto-unlocks on owner return) or **system lock / Win+L**. **Without a camera, sensing never runs and never falls back to keyboard/mouse idle lock.** Master kill switch immediately stops capture, cancels downloads, unblurs wallpapers, and halts all auto-lock checks.
-- **Core Desktop Utilities**: Folder-grouped albums, paginated lazy loading (48/page), video poster caching in slideshows, `Fill / Fit / Stretch / Center / Tile` scaling, autostart (Windows `Run` / macOS `LaunchAgent` / Linux `.desktop` / Android `BootReceiver`), minimize to tray, global hotkey `Ctrl+Alt+W` (fallbacks `Ctrl+Alt+Shift+W` / `Ctrl+Alt+F9`), `←` / `→` switching, Bing Daily (`cn.bing.com`), Windows `PersonalizationCSP` lock screen, and a tokenless watchdog (opens pre-filled GitHub Issue unless `WALLPAPER_REPORT_TOKEN` is explicitly set).
+- **Core Desktop Utilities**: Folder-grouped albums, paginated lazy loading (48/page), video poster caching in slideshows, `Fill / Fit / Stretch / Center / Tile` scaling, autostart (Windows `Run` / macOS `LaunchAgent` / Linux `.desktop` / Android `BootReceiver`), minimize to tray, global hotkey <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> (fallbacks <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F9</kbd>), <kbd>←</kbd> / <kbd>→</kbd> switching, Bing Daily (`cn.bing.com`), Windows `PersonalizationCSP` lock screen, and a tokenless watchdog (opens pre-filled GitHub Issue unless `WALLPAPER_REPORT_TOKEN` is explicitly set).
 
 </details>
 
@@ -591,6 +608,30 @@ Found a bug or have an idea? Open an issue via [GitHub Issues](https://github.co
 
 - 🐞 **Bug Reports** · 💡 **Feature Requests** · ❓ **Questions** (maintainers typically triage weekly)
 - 📜 [Changelog](CHANGELOG.md) · 🤝 [Contributing](CONTRIBUTING.md) · 🔐 [Security Policy](SECURITY.md) · ⚖️ [Code of Conduct](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 Contributors & Trends
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

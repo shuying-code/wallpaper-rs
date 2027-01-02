@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 Sommaire</kbd></summary>
+  <ul>
+  <li><a href="#highlights">Points forts</a></li>
+  <li><a href="#preview">Aperçu</a></li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#quick-start">Démarrage</a></li>
+  <li><a href="#features">Fonctions</a></li>
+  <li><a href="#config">Configuration</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">Retours</a></li>
+  <li><a href="#contributors-trends">Contributeurs et tendances</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **Local-First · Sans compte · Sans abonnement · Zéro télémétrie**  
 > S'ouvre par défaut sur la bibliothèque en ligne. Les empreintes faciales et vignettes restent strictement locales ; sans caméra, le verrouillage d'inactivité n'est jamais activé. Le chien de garde ne contient aucun jeton intégré. La TV en direct charge les pages officielles pouvant demander une connexion.
@@ -373,7 +390,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. Dans la **Bibliothèque en ligne**, basculez entre fonds statiques et animés ; un mot-clé interroge tous les sites d'un coup.
 2. Dans la **Bibliothèque locale**, choisissez un dossier (albums automatiques) puis cliquez une vignette pour l'appliquer.
 3. Dans **Diaporama**, définissez l'intervalle et l'ordre (vidéos locales incluses).
-4. Raccourcis : `←` / `→` précédent/suivant, `Ctrl+Alt+W` afficher/masquer la fenêtre, `Esc` / `Ctrl+Q` quitter la TV.
+4. Raccourcis : <kbd>←</kbd> / <kbd>→</kbd> précédent/suivant, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> afficher/masquer la fenêtre, <kbd>Esc</kbd> / <kbd>Ctrl</kbd>+<kbd>Q</kbd> quitter la TV.
 
 ---
 
@@ -413,7 +430,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **Matériel (Windows)** : ASUS Aura COM avec extinction LED indépendante (Group S0) et Fan Xpert en lecture seule + bouton UAC.
 - **Clavier ATK &amp; souris EM915 (Windows)** : contrôle HID direct pour **ATK YOGO75 PRO** (`373B:119B`, 8 onglets et macros `0x2D`) et **Dareu EM915** (`260D:1010`, 6 DPI, LED, 125–1000 Hz, 7 touches, 6 profils).
 - **Détection faciale locale** : **YuNet** + **SFace 128-d** &amp; **ArcFace 512-d**, **DirectML GPU** sous Windows et repli `tract-onnx` CPU. Enrôlement 5 angles dans `gallery.json`, fusion multi-images sur **3–4 s** (SFace **45 %**, ArcFace **36 %**). **Sans caméra, la fonction est inactive et n'active jamais de verrouillage d'inactivité.**
-- **Utilitaires** : pagination de 48 éléments, cache d'affiches, `Fill / Fit / Stretch / Center / Tile`, démarrage auto, barre système, `Ctrl+Alt+W`, Bing du jour, écran de verrouillage Windows et chien de garde sans jeton intégré.
+- **Utilitaires** : pagination de 48 éléments, cache d'affiches, `Fill / Fit / Stretch / Center / Tile`, démarrage auto, barre système, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd>, Bing du jour, écran de verrouillage Windows et chien de garde sans jeton intégré.
 
 </details>
 
@@ -514,6 +531,30 @@ Ouvrez une [GitHub Issue](https://github.com/shuying-code/wallpaper-rs/issues/ne
 
 - 🐞 **Bugs** · 💡 **Idées** · ❓ **Questions**
 - 📜 [Changelog](CHANGELOG.md) · 🤝 [Contribuer](CONTRIBUTING.md) · 🔐 [Sécurité](SECURITY.md) · ⚖️ [Code de conduite](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 Contributeurs et tendances
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

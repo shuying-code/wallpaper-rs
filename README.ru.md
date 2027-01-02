@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 Содержание</kbd></summary>
+  <ul>
+  <li><a href="#highlights">Преимущества</a></li>
+  <li><a href="#preview">Скриншоты</a></li>
+  <li><a href="#architecture">Архитектура</a></li>
+  <li><a href="#quick-start">Быстрый старт</a></li>
+  <li><a href="#features">Функции</a></li>
+  <li><a href="#config">Настройки</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">Обратная связь</a></li>
+  <li><a href="#contributors-trends">Участники и динамика</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **Local-First · Без аккаунта · Без подписок · Без телеметрии**  
 > По умолчанию открывается «Онлайн-библиотека обоев». Векторы лиц и миниатюры хранятся строго локально; без камеры блокировка по простою никогда не включается. Встроенный сторож ошибок не содержит токенов отправки. ТВ-трансляции загружаются с официальных страниц и могут требовать входа.
@@ -392,7 +409,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. При запуске открывается **Онлайн-библиотека обоев** — переключайтесь между статическими и живыми обоями и ищите по всем сайтам разом.
 2. В **Локальной библиотеке** выберите папку (автогруппировка в альбомы) и нажмите на миниатюру для применения.
 3. В разделе **Слайд-шоу** задайте интервал и порядок (поддерживаются локальные видео).
-4. Клавиши: `←` / `→` для переключения, `Ctrl+Alt+W` для показа/скрытия окна, `Esc` / `Ctrl+Q` для выхода из ТВ.
+4. Клавиши: <kbd>←</kbd> / <kbd>→</kbd> для переключения, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> для показа/скрытия окна, <kbd>Esc</kbd> / <kbd>Ctrl</kbd>+<kbd>Q</kbd> для выхода из ТВ.
 
 ---
 
@@ -433,7 +450,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **Клавиатура ATK (Windows)**: прямое управление **ATK YOGO75 PRO** (`373B:119B`) через HID (8 вкладок, включая запись макросов `0x2D` и авто-бэкапы).
 - **Мышь EM915 (Windows)**: **Dareu EM915** (`260D:1010`) — 6 уровней DPI (100–9800), 4 режима подсветки, 125–1000 Гц, маппинг 7 кнопок и 6 профилей.
 - **Умное восприятие (локальное распознавание лиц)**: встроенный **YuNet** + **SFace 128-d** и **ArcFace 512-d**. На Windows приоритет **DirectML GPU**, откат на `tract-onnx` CPU. Захват **1280×720 MJPEG**, 5 ракурсов в локальный `gallery.json`. Мультикадровое слияние за **3–4 с** (SFace **45%**, ArcFace **36%**; 5 сбоев подряд — мгновенная блокировка). **Без камеры сенсинг полностью выключен и не заменяется блокировкой по простою.**
-- **Прочее**: пагинация по 48 элементов, кэш постеров, режимы `Fill / Fit / Stretch / Center / Tile`, автозапуск, трей, `Ctrl+Alt+W`, Bing дня, экран блокировки Windows и сторож ошибок без встроенного токена.
+- **Прочее**: пагинация по 48 элементов, кэш постеров, режимы `Fill / Fit / Stretch / Center / Tile`, автозапуск, трей, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd>, Bing дня, экран блокировки Windows и сторож ошибок без встроенного токена.
 
 </details>
 
@@ -558,6 +575,30 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 
 - 🐞 **Баги** · 💡 **Идеи** · ❓ **Вопросы** (разбираются обычно раз в неделю)
 - 📜 [Changelog](CHANGELOG.md) · 🤝 [Contributing](CONTRIBUTING.md) · 🔐 [Security](SECURITY.md) · ⚖️ [Code of Conduct](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 Участники и динамика
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

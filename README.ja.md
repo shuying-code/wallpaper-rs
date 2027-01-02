@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 目次</kbd></summary>
+  <ul>
+  <li><a href="#highlights">主な特徴</a></li>
+  <li><a href="#preview">プレビュー</a></li>
+  <li><a href="#architecture">アーキテクチャ</a></li>
+  <li><a href="#quick-start">クイックスタート</a></li>
+  <li><a href="#features">機能詳細</a></li>
+  <li><a href="#config">設定・パス</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">フィードバック</a></li>
+  <li><a href="#contributors-trends">コントリビューターとトレンド</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **ローカルファースト・アカウント不要・サブスク不要・テレメトリなし**  
 > 起動時は「オンライン壁紙ライブラリ」を表示します。顔特徴量やサムネイルはローカルにのみ保存され、カメラが無い環境ではアイドルロックを絶対に有効化しません。問題ウォッチドッグには送信トークンを内蔵していません。ライブTVは公式ページを読み込むため、公式アカウントでのログインを求められる場合があります。
@@ -394,7 +411,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. 起動直後は「**オンライン壁紙ライブラリ**」が表示されます。「静止画／動画」を切り替え、1回の検索で該当カテゴリの全サイトを横断検索できます。
 2. 「**ローカル壁紙ライブラリ**」でフォルダを選ぶとサブフォルダ単位でアルバム化されます。サムネイルをクリックで適用（動画は動画壁紙に設定）。
 3. 「**スライドショー**」で間隔と順番を選んで開始（ローカル動画も混在可能）。
-4. ショートカット：`←` / `→` で前後切替、グローバルホットキー `Ctrl+Alt+W` で表示／非表示、ライブTVは `Esc` または `Ctrl+Q` で終了。
+4. ショートカット：<kbd>←</kbd> / <kbd>→</kbd> で前後切替、グローバルホットキー <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> で表示／非表示、ライブTVは <kbd>Esc</kbd> または <kbd>Ctrl</kbd>+<kbd>Q</kbd> で終了。
 
 ---
 
@@ -435,7 +452,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **ATK キーボード（Windows）**：**ATK YOGO75 PRO**（`373B:119B`）を独自 HID で直接制御（8タブ：照明／キーマップ／高度キー／ドットマトリクス／性能／`0x2D` マクロ書込／プロファイル／テスト）。書込前に自動バックアップ。
 - **EM915 マウス（Windows）**：**Dareu EM915**（`260D:1010`）を独自 HID で直接制御。6段階 DPI（100–9800）・4種照明・125–1000Hz ポーリングレート・7キー完全割当・6プロファイルに対応。
 - **スマートセンシング（ローカル顔認識）**：内蔵 **YuNet**＋オンデマンド **SFace 128次元** &amp; **ArcFace 512次元**。Windows は **ONNX Runtime DirectML GPU** 優先、純 Rust `tract-onnx` CPU フォールバック。**1280×720 MJPEG** 優先で5角度登録し、ローカル `%APPDATA%\wallpaper-rs\faces\gallery.json` のみに保存。**3–4秒**のマルチフレーム品質加重融合（SFace 既定 **45%**、ArcFace **36%**、連続5回失敗で即ロック）。**カメラが無い環境では絶対に動作せず、キーボード／マウス無操作ロックにも切り替えません**。マスタースイッチで即時停止可能。
-- **その他のデスクトップ機能**：48枚/ページの遅延読込、ポスターキャッシュによるチラつき防止、`Fill / Fit / Stretch / Center / Tile`、自動起動、トレイ常駐、`Ctrl+Alt+W` ホットキー、Bing 毎日壁紙、Windows ロック画面設定、トークン非内蔵の問題ウォッチドッグ。
+- **その他のデスクトップ機能**：48枚/ページの遅延読込、ポスターキャッシュによるチラつき防止、`Fill / Fit / Stretch / Center / Tile`、自動起動、トレイ常駐、<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> ホットキー、Bing 毎日壁紙、Windows ロック画面設定、トークン非内蔵の問題ウォッチドッグ。
 
 </details>
 
@@ -569,6 +586,30 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 
 - 🐞 **バグ報告** · 💡 **機能提案** · ❓ **質問**（通常週次で対応）
 - 📜 [更新履歴](CHANGELOG.md) · 🤝 [コントリビュート](CONTRIBUTING.md) · 🔐 [セキュリティ](SECURITY.md) · ⚖️ [行動規範](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 コントリビューターとトレンド
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 목차</kbd></summary>
+  <ul>
+  <li><a href="#highlights">핵심 장점</a></li>
+  <li><a href="#preview">미리보기</a></li>
+  <li><a href="#architecture">아키텍처</a></li>
+  <li><a href="#quick-start">빠른 시작</a></li>
+  <li><a href="#features">기능 상세</a></li>
+  <li><a href="#config">설정 및 경로</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">피드백</a></li>
+  <li><a href="#contributors-trends">기여자 및 트렌드</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **로컬 우선 · 계정 불필요 · 구독 없음 · 텔레메트리 제로**  
 > 기본 화면은 '온라인 배경화면 라이브러리'입니다. 얼굴 특징 벡터와 썸네일은 로컬에만 저장되며, 카메라가 없을 때 유휴 잠금을 절대 활성화하지 않습니다. 오류 워치독에는 기본 전송 토큰이 포함되어 있지 않습니다. 라이브 TV는 공식 페이지를 불러오므로 공식 계정 로그인이 필요할 수 있습니다.
@@ -394,7 +411,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. 기본으로 열리는 **온라인 배경화면 라이브러리**에서 정적/동적을 전환하고 한 번의 검색으로 전체 사이트를 조회할 수 있습니다.
 2. **로컬 라이브러리**에서 폴더를 선택하면 하위 폴더별 앨범으로 정리되며, 썸네일을 클릭해 바로 적용할 수 있습니다.
 3. **슬라이드쇼**에서 간격과 순서를 지정해 시작합니다(로컬 동영상 혼합 가능).
-4. 단축키: `←` / `→` 이전/다음 전환, 전역 핫키 `Ctrl+Alt+W` 창 표시/숨김, 라이브 TV 종료 `Esc` 또는 `Ctrl+Q`.
+4. 단축키: <kbd>←</kbd> / <kbd>→</kbd> 이전/다음 전환, 전역 핫키 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> 창 표시/숨김, 라이브 TV 종료 <kbd>Esc</kbd> 또는 <kbd>Ctrl</kbd>+<kbd>Q</kbd>.
 
 ---
 
@@ -435,7 +452,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **ATK 키보드 (Windows)**: **ATK YOGO75 PRO**(`373B:119B`)를 전용 HID로 직접 제어(8개 탭: 조명/키맵/고급키/도트 매트릭스/성능/`0x2D` 매크로/프로필/테스트). 쓰기 전 자동 백업합니다.
 - **EM915 마우스 (Windows)**: **Dareu EM915**(`260D:1010`) 전용 HID 제어. 6단계 DPI(100–9800), 4종 조명, 125–1000Hz 폴링레이트, 7키 매핑, 6개 프로필 지원.
 - **스마트 센싱 (로컬 얼굴 인식)**: 내장 **YuNet** + 온디맨드 **SFace 128차원** &amp; **ArcFace 512차원**. Windows는 **ONNX Runtime DirectML GPU** 우선, 순수 Rust `tract-onnx` CPU 폴백. **1280×720 MJPEG** 5각도 등록 데이터는 로컬 `%APPDATA%\wallpaper-rs\faces\gallery.json`에만 저장됩니다. **3–4초** 다중 프레임 융합(SFace 기본 **45%**, ArcFace **36%**, 5회 연속 실패 시 즉시 잠금). **카메라가 없을 때는 절대 실행되지 않으며 키보드/마우스 유휴 잠금으로도 전환되지 않습니다.**
-- **기타 데스크톱 기능**: 48장/페이지 지연 로딩, 포스터 캐시 깜빡임 방지, `Fill / Fit / Stretch / Center / Tile`, 자동 시작, 트레이 상주, `Ctrl+Alt+W` 핫키, Bing 오늘의 배경, Windows 잠금 화면, 토큰 없는 문제 워치독.
+- **기타 데스크톱 기능**: 48장/페이지 지연 로딩, 포스터 캐시 깜빡임 방지, `Fill / Fit / Stretch / Center / Tile`, 자동 시작, 트레이 상주, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> 핫키, Bing 오늘의 배경, Windows 잠금 화면, 토큰 없는 문제 워치독.
 
 </details>
 
@@ -569,6 +586,30 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 
 - 🐞 **버그 리포트** · 💡 **기능 제안** · ❓ **사용 질문** (보통 주 1회 집중 처리)
 - 📜 [변경 로그](CHANGELOG.md) · 🤝 [기여 가이드](CONTRIBUTING.md) · 🔐 [보안 정책](SECURITY.md) · ⚖️ [행동 강령](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 기여자 및 트렌드
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

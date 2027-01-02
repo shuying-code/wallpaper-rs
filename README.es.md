@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 Tabla de contenidos</kbd></summary>
+  <ul>
+  <li><a href="#highlights">Destacados</a></li>
+  <li><a href="#preview">Vista previa</a></li>
+  <li><a href="#architecture">Arquitectura</a></li>
+  <li><a href="#quick-start">Inicio rápido</a></li>
+  <li><a href="#features">Funciones</a></li>
+  <li><a href="#config">Configuración</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">Comentarios</a></li>
+  <li><a href="#contributors-trends">Colaboradores y tendencias</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **Local-First · Sin cuenta · Sin suscripción · Cero telemetría**  
 > Se abre en la biblioteca en línea de fondos por defecto. Los vectores faciales y miniaturas se guardan solo localmente; sin cámara nunca se activa el bloqueo por inactividad. El supervisor de errores no incluye tokens integrados. La TV en vivo carga páginas oficiales que pueden pedir inicio de sesión.
@@ -373,7 +390,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. En la **Biblioteca en línea**, cambia entre estáticos y dinámicos; una palabra busca en todos los sitios a la vez.
 2. En la **Biblioteca local**, elige una carpeta (agrupada en álbumes) y pulsa una miniatura para aplicarla.
 3. En **Presentación**, elige intervalo y orden (admite vídeos locales).
-4. Atajos: `←` / `→` anterior/siguiente, `Ctrl+Alt+W` mostrar/ocultar ventana, `Esc` / `Ctrl+Q` salir de TV.
+4. Atajos: <kbd>←</kbd> / <kbd>→</kbd> anterior/siguiente, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> mostrar/ocultar ventana, <kbd>Esc</kbd> / <kbd>Ctrl</kbd>+<kbd>Q</kbd> salir de TV.
 
 ---
 
@@ -413,7 +430,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **Hardware (Windows)**: ASUS Aura COM con apagado independiente de LED (Group S0) y Fan Xpert en solo lectura con botón UAC.
 - **Teclado ATK y ratón EM915 (Windows)**: control HID directo para **ATK YOGO75 PRO** (`373B:119B`, 8 pestañas y macros `0x2D`) y **Dareu EM915** (`260D:1010`, 6 DPI, iluminación, 125–1000 Hz, 7 teclas y 6 perfiles).
 - **Detección facial local**: **YuNet** + **SFace 128-d** y **ArcFace 512-d**, con **DirectML GPU** en Windows y fallback `tract-onnx` CPU. Registro de 5 ángulos en `gallery.json`, fusión multifotograma de **3–4 s** (SFace **45%**, ArcFace **36%**). **Sin cámara nunca se activa ni usa bloqueo por inactividad de teclado/ratón.**
-- **Extras**: paginación de 48 elementos, caché de pósters, `Fill / Fit / Stretch / Center / Tile`, autoarranque, bandeja, `Ctrl+Alt+W`, Bing diario, pantalla de bloqueo Windows y watchdog sin token integrado.
+- **Extras**: paginación de 48 elementos, caché de pósters, `Fill / Fit / Stretch / Center / Tile`, autoarranque, bandeja, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd>, Bing diario, pantalla de bloqueo Windows y watchdog sin token integrado.
 
 </details>
 
@@ -514,6 +531,30 @@ Abre un [GitHub Issue](https://github.com/shuying-code/wallpaper-rs/issues/new/c
 
 - 🐞 **Errores** · 💡 **Sugerencias** · ❓ **Dudas**
 - 📜 [Changelog](CHANGELOG.md) · 🤝 [Contribuir](CONTRIBUTING.md) · 🔐 [Seguridad](SECURITY.md) · ⚖️ [Conducta](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 Colaboradores y tendencias
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

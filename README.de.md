@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 Inhaltsverzeichnis</kbd></summary>
+  <ul>
+  <li><a href="#highlights">Highlights</a></li>
+  <li><a href="#preview">Vorschau</a></li>
+  <li><a href="#architecture">Architektur</a></li>
+  <li><a href="#quick-start">Schnellstart</a></li>
+  <li><a href="#features">Funktionen</a></li>
+  <li><a href="#config">Konfiguration</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">Feedback</a></li>
+  <li><a href="#contributors-trends">Mitwirkende & Trends</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **Local-First · Kein Konto · Kein Abo · Null Telemetrie**  
 > Startet standardmäßig in der Online-Wallpaper-Bibliothek. Gesichtsmerkmale und Vorschaubilder bleiben strikt lokal; ohne Kamera wird niemals eine Inaktivitätssperre aktiviert. Der Fehler-Watchdog enthält keinen eingebetteten Token. Live-TV lädt offizielle Webseiten, die ggf. eine Anmeldung verlangen.
@@ -373,7 +390,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. In der **Online-Bibliothek** zwischen statischen und animierten Wallpapern wechseln und alle Quellen gleichzeitig durchsuchen.
 2. In der **Lokalen Bibliothek** einen Ordner wählen (automatische Alben) und per Klick anwenden.
 3. In der **Diashow** Intervall und Reihenfolge festlegen (lokale Videos werden unterstützt).
-4. Tastenkürzel: `←` / `→` wechseln, `Ctrl+Alt+W` Fenster ein-/ausblenden, `Esc` / `Ctrl+Q` Live-TV beenden.
+4. Tastenkürzel: <kbd>←</kbd> / <kbd>→</kbd> wechseln, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> Fenster ein-/ausblenden, <kbd>Esc</kbd> / <kbd>Ctrl</kbd>+<kbd>Q</kbd> Live-TV beenden.
 
 ---
 
@@ -413,7 +430,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **Hardware (Windows)**: ASUS Aura COM mit Einzel-LED-Abschaltung (Group S0) und schreibgeschütztem Fan Xpert (+ UAC-Button).
 - **ATK-Tastatur &amp; EM915-Maus (Windows)**: direkte HID-Steuerung für **ATK YOGO75 PRO** (`373B:119B`, 8 Tabs &amp; `0x2D`-Makros) und **Dareu EM915** (`260D:1010`, 6 DPI, Beleuchtung, 125–1000 Hz, 7 Tasten, 6 Profile).
 - **Lokale Gesichtserkennung**: **YuNet** + **SFace 128-d** &amp; **ArcFace 512-d**, **DirectML GPU** unter Windows und `tract-onnx` CPU-Fallback. 5-Winkel-Registrierung in `gallery.json`, **3–4 s** Multi-Frame-Fusion (SFace **45 %**, ArcFace **36 %**). **Ohne Kamera komplett inaktiv — niemals Inaktivitätssperre.**
-- **Sonstiges**: 48/Seite Lazy Loading, Poster-Cache, `Fill / Fit / Stretch / Center / Tile`, Autostart, Tray, `Ctrl+Alt+W`, Bing des Tages, Sperrbildschirm und Watchdog ohne Token.
+- **Sonstiges**: 48/Seite Lazy Loading, Poster-Cache, `Fill / Fit / Stretch / Center / Tile`, Autostart, Tray, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd>, Bing des Tages, Sperrbildschirm und Watchdog ohne Token.
 
 </details>
 
@@ -514,6 +531,30 @@ Erstelle ein [GitHub Issue](https://github.com/shuying-code/wallpaper-rs/issues/
 
 - 🐞 **Bugs** · 💡 **Ideen** · ❓ **Fragen**
 - 📜 [Changelog](CHANGELOG.md) · 🤝 [Mitwirken](CONTRIBUTING.md) · 🔐 [Sicherheit](SECURITY.md) · ⚖️ [Verhaltenskodex](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 Mitwirkende & Trends
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />

@@ -45,6 +45,23 @@
 
 ---
 
+<details>
+  <summary><kbd>📑 目錄導覽</kbd></summary>
+  <ul>
+  <li><a href="#highlights">核心亮點</a></li>
+  <li><a href="#preview">介面預覽</a></li>
+  <li><a href="#architecture">架構設計</a></li>
+  <li><a href="#quick-start">快速開始</a></li>
+  <li><a href="#features">功能詳解</a></li>
+  <li><a href="#config">設定與目錄</a></li>
+  <li><a href="#faq">FAQ</a></li>
+  <li><a href="#community">意見回饋</a></li>
+  <li><a href="#contributors-trends">貢獻者與趨勢</a></li>
+  </ul>
+</details>
+
+---
+
 > [!TIP]
 > **本機優先 · 零帳號 · 零訂閱 · 零遙測**  
 > 預設進入「線上桌布庫」；人臉辨識特徵與縮圖僅存於本機，無攝影機時絕不啟用閒置偵測鎖定；問題看門狗預設不內建任何回報 Token。電視直播由官方頁面提供，可能要求官方帳號登入。
@@ -402,7 +419,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 1. 開啟程式預設進入「**線上桌布庫**」，可於「靜態桌布／動態桌布」兩大類切換；關鍵字一次搜尋當前大類全部站點，點開大圖設為桌面／鎖定畫面／下載原圖，動態類亦可下載 MP4 或**設為動態桌布**。
 2. 本機管理：進入「**本機桌布庫**」選擇資料夾（自動依子目錄分組為相簿）；點擊縮圖設為固定桌布（影片設為動態桌布）。
 3. 輪播模式：進入「**輪播**」選擇間隔與順序後點「開始」（啟動時自動開始並立即切換一張）；支援混入本機影片。
-4. 常用快速鍵：`←` / `→` 切換上一張／下一張；全域熱鍵 `Ctrl+Alt+W` 顯示／隱藏視窗；電視直播按 `Esc` 或 `Ctrl+Q` 結束播放。
+4. 常用快速鍵：<kbd>←</kbd> / <kbd>→</kbd> 切換上一張／下一張；全域熱鍵 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd> 顯示／隱藏視窗；電視直播按 <kbd>Esc</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Q</kbd> 結束播放。
 
 ---
 
@@ -441,12 +458,12 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 - **音樂播放器**：背景掃描本機音訊（上限 4000 首），透過 mpv JSON IPC 播放、拖曳進度、音量與循環，切換頁面不中斷。
 - **音樂館（咪咕音樂 · 米兔音樂 · 歌曲寶）**：整合 `music.migu.cn`、`www.qqmp3.vip`、`www.gequbao.com` 三個免費管道並合併為單一清單，支援全管道搜歌，自動過濾 VIP／試聽／Banner；卡片（2–7 欄）／清單雙檢視，使用**獨立 mpv 執行個體**播放，與本機音樂播放器互不干擾。
 - **影片播放器**：獨立本機影片庫，支援清單點播、進度／音量與**獨立視窗全螢幕播放**。
-- **電視直播（Windows）**：內建 64 台目錄並僅顯示 51 台免費頻道，可依全部／央視／衛視篩選。透過隱藏 WebView2 載入官方頁面完成鑑權並交由獨立 mpv 播放（加密或非 HTTPS 自動回退官方播放器）。移動滑鼠或按鍵呼出左側懸浮控制面板（切台、**今日節目表**、畫質、全螢幕／離開），靜止 5 秒自動收起；按 `Esc` 或 `Ctrl+Q` 結束播放。資料預設存於 `%LOCALAPPDATA%\wallpaper-rs\webview2`，可用 `WALLPAPER_WEBVIEW_DATA_DIR` 覆寫。
+- **電視直播（Windows）**：內建 64 台目錄並僅顯示 51 台免費頻道，可依全部／央視／衛視篩選。透過隱藏 WebView2 載入官方頁面完成鑑權並交由獨立 mpv 播放（加密或非 HTTPS 自動回退官方播放器）。移動滑鼠或按鍵呼出左側懸浮控制面板（切台、**今日節目表**、畫質、全螢幕／離開），靜止 5 秒自動收起；按 <kbd>Esc</kbd> 或 <kbd>Ctrl</kbd>+<kbd>Q</kbd> 結束播放。資料預設存於 `%LOCALAPPDATA%\wallpaper-rs\webview2`，可用 `WALLPAPER_WEBVIEW_DATA_DIR` 覆寫。
 - **硬體域（Windows）**：透過華碩官方 Aura COM（`AsRogAuraService.ServiceMediator.1`）讀取裝置、燈珠與模式，支援分區開關、調色與每台裝置**獨立燈光開關**（Group S0）。Fan Xpert 本版**唯讀**（普通權限會收到 `E_ACCESSDENIED`），可於設定／Fan Xpert 透過 UAC 以管理員重新啟動。
 - **ATK 鍵盤（Windows）**：透過 Evision V2 私有 HID 直連 **ATK YOGO75 PRO**（VID `373B` / PID `119B`），無需 ATK HUB 常駐。真實 75% 配列 8 分頁：燈效（21 模式）、改鍵（基礎／Fn 與 M1–M16 巨集）、進階鍵（連發／組合鍵）、點陣屏、效能、巨集（`0x2D` 封包真實寫入）、設定檔與鍵盤測試。寫入前自動備份至 `%APPDATA%\wallpaper-rs\armoury\keyboard\*.json`。
 - **EM915 滑鼠（Windows）**：透過達爾優私有 HID 直連 **EM915**（VID `260D` / PID `1010`，`FF00` / `MI_02`），無需官方驅動常駐。支援 6 段 **DPI**（100–9800）、4 種**燈效**、125–1000Hz **效能**與 Windows 指標設定、7 鍵完整 16 項矩陣**按鍵映射**與 6 組內建**設定檔**。所有讀寫皆於背景執行緒處理。
 - **智慧感知（本機人臉辨識）**：內嵌 **YuNet** 偵測＋按需下載 **SFace 128 維**（~36.9 MB）與 **ArcFace 512 維**（~249 MB）雙模型，並發測速與 SHA-256 校驗（失敗每 10 分鐘自動重試）。Windows 優先 **ONNX Runtime DirectML GPU**，失敗回退純 Rust `tract-onnx` CPU。優先 **1280×720 MJPEG** 擷取，5 角度註冊僅存於本機 `%APPDATA%\wallpaper-rs\faces\gallery.json`。解鎖狀態約每秒巡檢（未授權確認後 2–3 秒鎖定）；定時驗證預設 3 分鐘，採 **3–4 秒**多幀品質加權融合（SFace 預設 **45%**、ArcFace **36%**，連續 5 次失敗立即鎖定）。支援應用內全螢幕鎖定（本人回來自動解鎖）與系統鎖定／Win+L。**無攝影機時絕不執行感知，也不會改用鍵鼠閒置鎖定**；提供總開關即時停用。
-- **其他桌面功能**：相簿分組、分頁懶載入（每頁 48 張）、輪播影片海報快取防閃爍、`Fill / Fit / Stretch / Center / Tile` 顯示方式、開機自啟、縮小至系統匣、全域熱鍵 `Ctrl+Alt+W`、`←` / `→` 切圖、Bing 每日桌布、Windows `PersonalizationCSP` 鎖定畫面與預設無 Token 的問題看門狗。
+- **其他桌面功能**：相簿分組、分頁懶載入（每頁 48 張）、輪播影片海報快取防閃爍、`Fill / Fit / Stretch / Center / Tile` 顯示方式、開機自啟、縮小至系統匣、全域熱鍵 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>W</kbd>、<kbd>←</kbd> / <kbd>→</kbd> 切圖、Bing 每日桌布、Windows `PersonalizationCSP` 鎖定畫面與預設無 Token 的問題看門狗。
 
 </details>
 
@@ -591,6 +608,30 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 
 - 🐞 **Bug 回報** · 💡 **功能建議** · ❓ **使用諮詢**（維護者通常每週集中處理一次）
 - 📜 [更新日誌](CHANGELOG.md) · 🤝 [貢獻指南](CONTRIBUTING.md) · 🔐 [安全政策](SECURITY.md) · ⚖️ [行為準則](CODE_OF_CONDUCT.md) · 📄 [MIT License](LICENSE)
+
+---
+
+<a id="contributors-trends"></a>
+
+## 👥 貢獻者與趨勢
+
+<a href="https://github.com/shuying-code/wallpaper-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shuying-code/wallpaper-rs" alt="Contributors" />
+</a>
+
+<br /><br />
+
+<details>
+  <summary><kbd>📈 Star History</kbd></summary>
+  <br />
+  <a href="https://star-history.com/#shuying-code/wallpaper-rs&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=shuying-code/wallpaper-rs&type=Date" width="100%" />
+    </picture>
+  </a>
+</details>
 
 <div align="center">
   <br />
