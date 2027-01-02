@@ -23,7 +23,7 @@ Aplicativo multiplataforma de **papéis de parede e estação integrada** em **R
 - **Nativo e leve, sem Electron**: Rust + egui/eframe com fontes CJK embutidas; WebView2/mpv sob demanda apenas no Windows.
 - **5 seções integradas**: Papéis de parede, Música, Vídeo, Hardware e Reconhecimento facial com layout responsivo.
 - **Privacidade local**: sem contas ou telemetria; vetores faciais ficam no dispositivo; sem câmera não há bloqueio por inatividade.
-- **Cargo Workspace paralelo de 10 crates**: features opcionais `sense`, `peripherals`, `live`.
+- **Cargo Workspace paralelo de 17 crates**: base, plataforma, 4 motores de domínio, 7 crates integrados de área de trabalho remota Aurora (`aurora-proto`, `aurora-p2p`, `aurora-client-core`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote`), além de `wp-ui-pages`, `wallpaper-app` e `wallpaper-android`, com features opcionais `sense`, `peripherals`, `live`, `remote`.
 
 ---
 
@@ -51,22 +51,87 @@ Aplicativo multiplataforma de **papéis de parede e estação integrada** em **R
 
 ```mermaid
 flowchart TB
-    DOM["wp-domain"] --> KIT["wp-ui-kit"]
-    DOM --> INF["wp-infra-platform"]
-    DOM --> EW["wp-engine-wallpaper"]
-    DOM --> ES["wp-engine-sense (opt)"]
-    DOM --> EP["wp-engine-peripherals (opt)"]
-    DOM --> EL["wp-engine-live (opt)"]
-    KIT --> PAGES["wp-ui-pages"]
-    EW --> PAGES
-    ES -.-> PAGES
-    EP -.-> PAGES
-    EL -.-> PAGES
-    PAGES --> APP["wallpaper-app (wallpaper-rs)"]
-    INF --> APP
-    PAGES --> AND["wallpaper-android (cdylib)"]
-    INF --> AND
+    subgraph L0["L0 Base (leve, .rmeta rápido)"]
+        DOM["wp-domain"]
+        KIT["wp-ui-kit"]
+        APROTO["aurora-proto"]
+        ACCORE["aurora-client-core"]
+        KIT --> DOM
+    end
+
+    subgraph L1["L1 Plataforma e motores paralelos"]
+        INF["wp-infra-platform"]
+        EW["wp-engine-wallpaper"]
+        ES["wp-engine-sense (opt)"]
+        EP["wp-engine-peripherals (opt)"]
+        EL["wp-engine-live (opt)"]
+        subgraph Aurora["Substack remoto Aurora (feature: remote)"]
+            AP2P["aurora-p2p"]
+            AVID["aurora-video"]
+            AVIEW["aurora-viewer"]
+            AHOST["aurora-host"]
+            ER["wp-engine-remote (opt)"]
+        end
+        INF --> DOM
+        EW --> DOM
+        ES --> DOM
+        EP --> DOM
+        EL --> DOM
+        ER --> DOM
+        ER --> APROTO
+        ER --> ACCORE
+        ER --> AP2P
+        ER --> AVID
+        ER --> AVIEW
+        ER --> AHOST
+    end
+
+    subgraph L2["L2 Páginas UI e shells de destino"]
+        PAGES["wp-ui-pages (páginas egui puras)"]
+        APP["wallpaper-app (bin: wallpaper-rs)"]
+        AND["wallpaper-android (cdylib: libwallpaper_rs.so)"]
+        PAGES --> DOM
+        PAGES --> KIT
+        PAGES -.->|"feature: remote"| ER
+        APP --> PAGES
+        APP --> INF
+        APP --> EW
+        APP -.->|"sense"| ES
+        APP -.->|"peripherals"| EP
+        APP -.->|"live"| EL
+        APP -.->|"remote"| ER
+        AND --> PAGES
+        AND --> INF
+        AND --> EW
+        AND -.->|"sense"| ES
+        AND -.->|"peripherals"| EP
+        AND -.->|"live (sem remote)"| EL
+    end
 ```
+
+### Por que dividir por Crate — paralelismo multi-crate no Cargo Workspace
+
+**Por que paralelismo multi-crate no Cargo Workspace (mais comum, maior ROI):** A unidade de paralelismo e cache incremental do Cargo é o **Crate**, não o arquivo `.rs`. Dentro de um único crate, checagem de tipos, borrow-checking e expansão de proc-macros rodam em thread única, e editar uma linha invalida o crate inteiro. Com um Workspace DAG largo e plano, assim que um crate base fino emite `.rmeta` (sem aguardar codegen do LLVM), o Cargo compila em paralelo todos os crates dependentes independentes em todos os núcleos da CPU. Combinado com `default-members`, `[target.'cfg(...)'.dependencies]`, features opcionais e perfis escalonados (`[profile.dev]` com `debug = "line-tables-only"` + deps otimizadas, `[profile.release-fast]`, `[profile.release]` com `lto = "thin"` / thin LTO), os builds ficam muito mais rápidos.
+
+**Por que o `wallpaper-rs` é dividido exatamente nestes 17 crates:** Elimina o antigo monólito de ~1,98 MB (`application.rs` ~700 KB misturando 5 domínios pesados) e evita o duplo link da `cdylib` Android em cada build `bin` desktop.
+
+| Camada / Crates | Dependências pesadas isoladas ou desacoplamento | Ganho de build e manutenção |
+| --- | --- | --- |
+| **L0 fino**: `wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | Zero deps pesadas de SO/rede | Emite `.rmeta` em 1–2 s; quebra dependências reversas config → serviço / Android JNI |
+| **L1 paralelo**: `wp-infra-platform` | `windows` / `gtk` / `objc` / bandeja / atalhos | Deps de plataforma isoladas em um crate |
+| `wp-engine-wallpaper` | `ureq` / `image` / papéis estáticos e animados | Compilação incremental independente |
+| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` | ML pesado isolado atrás da feature `sense` |
+| `wp-engine-peripherals` | Aura COM / ATK / EM915 HID / mídia | Periféricos e mídia atrás de `peripherals` |
+| `wp-engine-live` | `wry` / `tao` WebView2 | WebView2 isolado atrás da feature `live` |
+| Substack Aurora: `aurora-p2p`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | Os 7 crates remotos (incl. L0) alternam via `remote` |
+| `wp-ui-pages` | Depende apenas de `wp-domain`, `wp-ui-kit`, `wp-engine-remote` opcional e `eframe`/`egui` | Páginas `egui` puras, desacopladas dos outros 5 motores |
+| **Shells por alvo**: `wallpaper-app` / `wallpaper-android` | `bin` desktop puro (sem `cdylib`) / `cdylib` independente (`libwallpaper_rs.so`) | Desktop habilita `sense`/`peripherals`/`live`/`remote`; Android omite `remote` |
+
+**Ganhos incrementais e cross-target:**
+- Editar UI/páginas evita recompilar os motores de backend.
+- `--no-default-features` ignora ONNX, WebView2, HID e o stack `remote`.
+- O build desktop padrão (`default-members`) ignora a `cdylib` Android.
+- O build do APK Android ignora o stack remoto `remote`.
 
 ---
 
@@ -167,9 +232,9 @@ Fontes: Bing 4K, Netbian, MoeWalls, MotionBGs, Migu/QQMP3/Gequbao, TV (64 canais
 
 ```text
 wallpaper-rs/
-├─ Cargo.toml                     # Workspace de 10 crates
+├─ Cargo.toml                     # Workspace de 17 crates (default-members: crates/wallpaper-app)
 ├─ README.md                      # + 9 traduções
-├─ crates/                        # wp-domain / ui-kit / infra-platform / engine-wallpaper / sense / peripherals / live / ui-pages / wallpaper-app / wallpaper-android
+├─ crates/                        # wp-domain / wp-ui-kit / aurora-proto / aurora-client-core / wp-infra-platform / wp-engine-wallpaper / wp-engine-sense / wp-engine-peripherals / wp-engine-live / aurora-p2p / aurora-video / aurora-viewer / aurora-host / wp-engine-remote / wp-ui-pages / wallpaper-app / wallpaper-android
 ├─ ios/  packaging/  assets/  tests/  docs/
 ├─ Dockerfile  .github/workflows/release.yml
 └─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
@@ -201,7 +266,7 @@ wallpaper-rs/
 
 ## Resumo de atualizações
 
-- **Cargo Workspace paralelo de 10 crates** com features opcionais.
+- **Cargo Workspace paralelo de 17 crates** com os 7 crates remotos Aurora (`aurora-proto`, `aurora-p2p`, `aurora-client-core`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote`) e features opcionais `sense`, `peripherals`, `live`, `remote`.
 - **Workflow unificado** [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Build`) e `SHA256SUMS.txt`.
 - **Comentários em chinês** no código Rust e tema Aurora Glass v3. Veja [CHANGELOG.md](CHANGELOG.md).
 

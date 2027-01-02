@@ -23,7 +23,7 @@
 - **原生輕量、零 Electron**：Rust + egui/eframe 繪製並內嵌中文字型；Windows 電視直播僅按需呼叫系統 WebView2 與 mpv。
 - **五大一級選單一體化工作台**：桌布 / 音樂 / 影片 / 硬體 / 人臉辨識並列，支援窄螢幕響應式布局。
 - **隱私與本機優先**：無帳號/遙測；人臉特徵僅存本機、無攝影機絕不啟用閒置鎖屏；問題看門狗預設不內建 Token。
-- **10-Crate 並行 Cargo Workspace**：清晰領域拆分並支援 `sense` / `peripherals` / `live` feature 裁剪。
+- **17-Crate 並行 Cargo Workspace**：涵蓋基礎/平台/四大領域引擎、7 個整合的 Aurora 遠端桌面 crate（`aurora-proto`、`aurora-p2p`、`aurora-client-core`、`aurora-video`、`aurora-viewer`、`aurora-host`、`wp-engine-remote`）及 `wp-ui-pages`、`wallpaper-app`、`wallpaper-android`，支援 `sense` / `peripherals` / `live` / `remote` feature 裁剪。
 
 ---
 
@@ -51,22 +51,87 @@
 
 ```mermaid
 flowchart TB
-    DOM["wp-domain"] --> KIT["wp-ui-kit"]
-    DOM --> INF["wp-infra-platform"]
-    DOM --> EW["wp-engine-wallpaper"]
-    DOM --> ES["wp-engine-sense (opt)"]
-    DOM --> EP["wp-engine-peripherals (opt)"]
-    DOM --> EL["wp-engine-live (opt)"]
-    KIT --> PAGES["wp-ui-pages"]
-    EW --> PAGES
-    ES -.-> PAGES
-    EP -.-> PAGES
-    EL -.-> PAGES
-    PAGES --> APP["wallpaper-app (wallpaper-rs)"]
-    INF --> APP
-    PAGES --> AND["wallpaper-android (cdylib)"]
-    INF --> AND
+    subgraph L0["L0 基礎層（輕量快速 .rmeta）"]
+        DOM["wp-domain"]
+        KIT["wp-ui-kit"]
+        APROTO["aurora-proto"]
+        ACCORE["aurora-client-core"]
+        KIT --> DOM
+    end
+
+    subgraph L1["L1 平台適配與並行引擎層"]
+        INF["wp-infra-platform"]
+        EW["wp-engine-wallpaper"]
+        ES["wp-engine-sense (opt)"]
+        EP["wp-engine-peripherals (opt)"]
+        EL["wp-engine-live (opt)"]
+        subgraph Aurora["Aurora 遠端桌面子棧（feature: remote）"]
+            AP2P["aurora-p2p"]
+            AVID["aurora-video"]
+            AVIEW["aurora-viewer"]
+            AHOST["aurora-host"]
+            ER["wp-engine-remote (opt)"]
+        end
+        INF --> DOM
+        EW --> DOM
+        ES --> DOM
+        EP --> DOM
+        EL --> DOM
+        ER --> DOM
+        ER --> APROTO
+        ER --> ACCORE
+        ER --> AP2P
+        ER --> AVID
+        ER --> AVIEW
+        ER --> AHOST
+    end
+
+    subgraph L2["L2 頁面與多端入口層"]
+        PAGES["wp-ui-pages (純 egui 頁面)"]
+        APP["wallpaper-app (bin: wallpaper-rs)"]
+        AND["wallpaper-android (cdylib: libwallpaper_rs.so)"]
+        PAGES --> DOM
+        PAGES --> KIT
+        PAGES -.->|"feature: remote"| ER
+        APP --> PAGES
+        APP --> INF
+        APP --> EW
+        APP -.->|"sense"| ES
+        APP -.->|"peripherals"| EP
+        APP -.->|"live"| EL
+        APP -.->|"remote"| ER
+        AND --> PAGES
+        AND --> INF
+        AND --> EW
+        AND -.->|"sense"| ES
+        AND -.->|"peripherals"| EP
+        AND -.->|"live (不含 remote)"| EL
+    end
 ```
+
+### 為什麼按 Crate（套件）劃分 —— Cargo Workspace 多 Crate 並行
+
+**為什麼選擇 Cargo Workspace 多 Crate 並行（最常見、ROI 最高）：** Cargo 的並行編譯與增量快取粒度是 **Crate**（而非單一 `.rs` 檔案）。單一 Crate 內的型別檢查、借用檢查與巨集展開皆為單執行緒，改動一行就會讓整個 Crate 失效重編。拆成寬而扁平的 DAG Workspace 後，薄基礎 Crate 一旦輸出 `.rmeta`（無需等待 LLVM 程式碼生成），Cargo 即可在所有 CPU 核心上並行編譯獨立下游 Crate；搭配 `default-members`、`[target.'cfg(...)'.dependencies]`、可選 feature 與分層 profile（`[profile.dev]` `debug = "line-tables-only"` + 預最佳化相依、`[profile.release-fast]`、`[profile.release]` `lto = "thin"` / thin LTO），顯著加速日常開發與發佈建置。
+
+**為什麼 `wallpaper-rs` 拆為這 17 個 Crate：** 消除舊版約 1.98 MB 的單檔巨石（`application.rs` 約 700 KB 混雜 5 大重領域），並避免每次桌面 `bin` 建置重複連結 `cdylib`。
+
+| 層級 / Crate | 隔離的重型相依或解耦邊界 | 直接建置與維護收益 |
+| --- | --- | --- |
+| **薄 L0 基礎層**：`wp-domain`、`wp-ui-kit`、`aurora-proto`、`aurora-client-core` | 零重型系統 / 網路相依 | 1–2 秒輸出 `.rmeta`，打斷設定 → 服務與 Android JNI 反向相依 |
+| **並行 L1**：`wp-infra-platform` | `windows` / `gtk` / `objc` / 系統匣 / 熱鍵 | 平台相依侷限於單一 Crate |
+| `wp-engine-wallpaper` | `ureq` / `image` / 靜態與動態桌布 | 桌布主鏈路獨立增量編譯 |
+| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` | ML 重相依由 `sense` feature 獨立裁剪 |
+| `wp-engine-peripherals` | Aura COM / ATK / EM915 HID / 媒體 | 外設與媒體由 `peripherals` feature 獨立裁剪 |
+| `wp-engine-live` | `wry` / `tao` WebView2 | WebView2 由 `live` feature 獨立裁剪 |
+| Aurora 遠端桌面子棧：`aurora-p2p`、`aurora-video`、`aurora-viewer`、`aurora-host`、`wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | 7 個遠端桌面 Crate（含 L0）整塊由 `remote` feature 裁剪 |
+| `wp-ui-pages` | 僅依賴 `wp-domain`、`wp-ui-kit`、可選 `wp-engine-remote` 與 `eframe`/`egui` | 純 `egui` 頁面，與其餘 5 個後端引擎完全解耦 |
+| **多端殼層**：`wallpaper-app` / `wallpaper-android` | 純桌面 `bin`（無 `cdylib`）/ 獨立 `cdylib`（`libwallpaper_rs.so`） | 桌面預設啟用 `sense`/`peripherals`/`live`/`remote`；Android 略過 `remote` |
+
+**增量與跨端建置收益：**
+- 修改 UI 頁面無需重編後端引擎 Crate。
+- `--no-default-features` 跳過 ONNX、WebView2、HID 與 `remote` 遠端桌面棧。
+- 桌面預設建置（`default-members`）跳過 Android `cdylib`。
+- Android APK 建置自動跳過 `remote` 遠端桌面棧。
 
 ---
 
@@ -173,9 +238,9 @@ CLI 參數：`--selftest`、`--version` / `-V`、`--getwp`、`--managers`、`--a
 
 ```text
 wallpaper-rs/
-├─ Cargo.toml                     # 10-crate Workspace
+├─ Cargo.toml                     # 17-crate Workspace（default-members: crates/wallpaper-app）
 ├─ README.md                      # + 9 語系 README
-├─ crates/                        # wp-domain / ui-kit / infra-platform / engine-wallpaper / sense / peripherals / live / ui-pages / wallpaper-app / wallpaper-android
+├─ crates/                        # wp-domain / wp-ui-kit / aurora-proto / aurora-client-core / wp-infra-platform / wp-engine-wallpaper / wp-engine-sense / wp-engine-peripherals / wp-engine-live / aurora-p2p / aurora-video / aurora-viewer / aurora-host / wp-engine-remote / wp-ui-pages / wallpaper-app / wallpaper-android
 ├─ ios/  packaging/  assets/  tests/  docs/
 ├─ Dockerfile  .github/workflows/release.yml
 └─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
@@ -207,7 +272,7 @@ wallpaper-rs/
 
 ## 更新摘要
 
-- **10-Crate 並行 Cargo Workspace** 與可選 feature 裁剪。
+- **17-Crate 並行 Cargo Workspace**：整合 7 個 Aurora 遠端桌面 crate（`aurora-proto`、`aurora-p2p`、`aurora-client-core`、`aurora-video`、`aurora-viewer`、`aurora-host`、`wp-engine-remote`），支援 `sense` / `peripherals` / `live` / `remote` feature 裁剪。
 - **統一發布工作流** [`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）與 `SHA256SUMS.txt`。
 - **全部 Rust 原始碼逐行中文註解**與 Aurora Glass v3 全域工作台。詳見 [CHANGELOG.md](CHANGELOG.md)。
 

@@ -31,7 +31,7 @@
 - **原生轻量 + 零 Electron**：主界面由 Rust + egui/eframe 绘制，内嵌中文字体无缺字方框；电视直播在 Windows 上仅按需调用系统 WebView2 Runtime 与 mpv。
 - **五个一级菜单一体化工作台**：壁纸 / 音乐 / 视频 / 硬件 / 人脸识别并列管理，桌面双层悬浮导航 + 窄屏底部标签栏响应式适配（兼容手机 / 平板 / 桌面）。
 - **隐私优先、本地优先**：无账号、无订阅、无遥测；人脸识别特征与缩略图仅存本机，不上传云端；无摄像头时绝不启用空闲检测锁屏；问题看门狗默认不内置任何上报 Token。
-- **10-Crate 并行 Cargo Workspace**：按领域拆分为 `wp-domain`、`wp-ui-kit`、`wp-infra-platform`、`wp-engine-wallpaper`、`wp-engine-sense`、`wp-engine-peripherals`、`wp-engine-live`、`wp-ui-pages`、`wallpaper-app`、`wallpaper-android` 10 个独立 crate，并行编译效率高且支持可选 feature 裁剪。
+- **17-Crate 并行 Cargo Workspace**：按领域拆分为 17 个独立 crate（基础/UI/平台层、壁纸/感知/外设/直播四大引擎、7 个集成的 Aurora 远程桌面 crate `aurora-proto`/`aurora-p2p`/`aurora-client-core`/`aurora-video`/`aurora-viewer`/`aurora-host`/`wp-engine-remote`，以及 `wp-ui-pages`、`wallpaper-app`、`wallpaper-android`），默认启用 `sense`/`peripherals`/`live`/`remote` 可选 feature 裁剪并最大化多核并行编译。
 
 ---
 
@@ -66,45 +66,92 @@
 | 系统集成 | `tray-icon 0.26`、`global-hotkey 0.6`、`rfd 0.14`、`windows 0.62` / `winreg 0.52`、`objc 0.2`、`gtk 0.18` |
 | 移动端 | `winit 0.30`（`android-native-activity`）、`jni 0.22`、`android_logger`、`ios/`（XcodeGen） |
 
-**10-Crate 并行 Workspace 分层架构**
+**17-Crate 并行 Workspace 分层架构**
 
 ```mermaid
 flowchart TB
-    subgraph Foundation["基础与领域层"]
-        DOM["crates/wp-domain<br/>配置 / 领域模型 / 契约 / 路径 / 诊断"]
-        KIT["crates/wp-ui-kit<br/>主题 / 星雾玻璃控件 / 适配截图"]
-        INF["crates/wp-infra-platform<br/>OS 平台适配（自启/提权/热键/托盘/电源/材质）"]
+    subgraph L0["L0 基础层（轻量快速输出 .rmeta）"]
+        DOM["wp-domain"]
+        KIT["wp-ui-kit"]
+        APROTO["aurora-proto"]
+        ACCORE["aurora-client-core"]
         KIT --> DOM
-        INF --> DOM
     end
 
-    subgraph Engines["并行领域引擎层（支持 feature 裁剪）"]
-        EW["crates/wp-engine-wallpaper<br/>静态/动态壁纸 / 相册 / 缩略图 / 在线源"]
-        ES["crates/wp-engine-sense<br/>人脸识别 / 摄像头 / ONNX / 离开虚化"]
-        EP["crates/wp-engine-peripherals<br/>Aura COM / ATK 键盘 / EM915 鼠标 / 媒体 / 上报"]
-        EL["crates/wp-engine-live<br/>直播频道目录 / WebView2 鉴权 / mpv 宿主"]
+    subgraph L1["L1 平台适配与并行领域引擎层"]
+        INF["wp-infra-platform"]
+        EW["wp-engine-wallpaper"]
+        ES["wp-engine-sense (opt)"]
+        EP["wp-engine-peripherals (opt)"]
+        EL["wp-engine-live (opt)"]
+        subgraph Aurora["Aurora 远程桌面子栈（feature: remote）"]
+            AP2P["aurora-p2p"]
+            AVID["aurora-video"]
+            AVIEW["aurora-viewer"]
+            AHOST["aurora-host"]
+            ER["wp-engine-remote (opt)"]
+        end
+        INF --> DOM
         EW --> DOM
         ES --> DOM
         EP --> DOM
         EL --> DOM
+        ER --> DOM
+        ER --> APROTO
+        ER --> ACCORE
+        ER --> AP2P
+        ER --> AVID
+        ER --> AVIEW
+        ER --> AHOST
     end
 
-    subgraph UI["页面与入口层"]
-        PAGES["crates/wp-ui-pages<br/>壁纸 / 音乐 / 视频 / 硬件 / 感知 / 设置页面"]
-        APP["crates/wallpaper-app<br/>桌面主入口 (wallpaper-rs) / 单实例协调"]
-        AND["crates/wallpaper-android<br/>Android cdylib + JNI 桥接"]
+    subgraph L2["L2 页面与多端入口层"]
+        PAGES["wp-ui-pages (纯 egui 页面)"]
+        APP["wallpaper-app (bin: wallpaper-rs)"]
+        AND["wallpaper-android (cdylib: libwallpaper_rs.so)"]
         PAGES --> DOM
         PAGES --> KIT
-        PAGES --> EW
-        PAGES -.->|"feature: sense"| ES
-        PAGES -.->|"feature: peripherals"| EP
-        PAGES -.->|"feature: live"| EL
+        PAGES -.->|"feature: remote"| ER
         APP --> PAGES
         APP --> INF
+        APP --> EW
+        APP -.->|"sense"| ES
+        APP -.->|"peripherals"| EP
+        APP -.->|"live"| EL
+        APP -.->|"remote"| ER
         AND --> PAGES
         AND --> INF
+        AND --> EW
+        AND -.->|"sense"| ES
+        AND -.->|"peripherals"| EP
+        AND -.->|"live (不含 remote)"| EL
     end
 ```
+
+### 为什么按 Crate（包）划分 —— Cargo Workspace 多 Crate 并行
+
+**为什么选择 Cargo Workspace 多 Crate 并行（最常见、ROI 最高）：** Cargo 的并行编译与增量缓存粒度是 **Crate**，而不是单个 `.rs` 文件。在单一 Crate 内，类型检查、借用检查与过程宏展开均为单线程串行执行，改动一行代码也会导致整个 Crate 失效重编。拆分出宽而扁平的 DAG Workspace 后，薄基础 Crate 一旦产出 `.rmeta`（无需等待 LLVM 代码生成），Cargo 即可在所有 CPU 核心上并行编译互不依赖的下游 Crate；再配合 `default-members`、`[target.'cfg(...)'.dependencies]`、可选 feature 与分层构建 profile（`[profile.dev]` 使用 `debug = "line-tables-only"` 并预优化热点依赖、`[profile.release-fast]` 快速验证、`[profile.release]` 启用 `lto = "thin"` / thin LTO），可显著缩短日常迭代与全量构建耗时。
+
+**为什么 `wallpaper-rs` 拆分为这 17 个 Crate：** 彻底消除旧版约 1.98 MB 的单文件巨石（其中 `application.rs` 约 700 KB 混杂 5 个重型领域）以及每次构建桌面 `bin` 都重复链接 `cdylib` 的额外开销。
+
+| 层级 / Crate | 隔离的重型依赖或解耦边界 | 直接的构建与维护收益 |
+| --- | --- | --- |
+| **薄 L0 基础层**：`wp-domain`、`wp-ui-kit`、`aurora-proto`、`aurora-client-core` | 零重型系统 / 网络依赖（仅领域模型、主题控件、协议与客户端核心） | 1–2 秒即可产出 `.rmeta`，打断配置 → 服务与 Android JNI 的反向依赖 |
+| **并行 L1 引擎与 UI**：`wp-infra-platform` | `windows` / `gtk` / `objc` / 托盘 / 全局热键 / 电源与窗口材质 | 平台条件依赖隔离在单一 Crate，跨平台编译互不污染 |
+| `wp-engine-wallpaper` | `ureq` / `image` / 静态与动态壁纸宿主机、相册、缩略图 | 壁纸主链路独立增量编译，与其它重引擎解耦 |
+| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` 摄像头推理 | 最重的 ML 依赖被独立隔离，可用 `sense` feature 整块裁剪 |
+| `wp-engine-peripherals` | Aura COM / ATK 与 EM915 HID / 本地与在线音乐及视频 | 硬件驱动与媒体逻辑并行编译，可用 `peripherals` feature 裁剪 |
+| `wp-engine-live` | `wry` / `tao` WebView2 与直播鉴权宿主 | 仅 Windows 直播引入 WebView2 栈，可用 `live` feature 裁剪 |
+| Aurora 远程桌面子栈：`aurora-p2p`、`aurora-video`、`aurora-viewer`、`aurora-host`、`wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | 7 个远程桌面 Crate（含 L0 协议/核心）按职责隔离，可用 `remote` feature 整块裁剪 |
+| `wp-ui-pages` | 仅依赖 `wp-domain`、`wp-ui-kit`、可选 `wp-engine-remote` 及 `eframe`/`egui` | 纯 `egui` 页面层与其余 5 个后端引擎完全解耦 |
+| **按目标端拆壳**：`wallpaper-app` | 纯桌面 `bin`（`wallpaper-rs`，lib: `wallpaper_app`），无 `cdylib` | 可选 feature：`sense` / `peripherals` / `live` / `remote`（默认全开） |
+| `wallpaper-android` | 独立 `cdylib`（导出 `libwallpaper_rs.so`）与 JNI 桥接 | 启用 `sense` / `peripherals` / `live`，自动跳过 `remote` 远程桌面栈 |
+
+**增量与跨端构建收益：**
+- 修改 UI / 页面层（`wp-ui-pages`）时，无需重编各后端引擎 Crate。
+- 使用 `--no-default-features` 可直接跳过 ONNX、WebView2、HID 与 `remote` 远程桌面全部重依赖。
+- 桌面默认构建（`default-members = ["crates/wallpaper-app"]`）完全跳过 Android `cdylib`。
+- Android APK 构建自动跳过 `remote` 远程桌面子栈。
 
 ---
 
@@ -158,7 +205,7 @@ flowchart TB
 
 ## 构建
 
-需要 Rust **1.85+**（推荐 stable；`wry` / `tao` 要求 1.85+）。`default-members = ["crates/wallpaper-app"]`，默认启用 `["sense", "peripherals", "live"]` 全部 feature。
+需要 Rust **1.85+**（推荐 stable；`wry` / `tao` 要求 1.85+）。`default-members = ["crates/wallpaper-app"]`，默认启用 `["sense", "peripherals", "live", "remote"]` 全部 feature（`wallpaper-android` 仅启用 `["sense", "peripherals", "live"]`，不含 `remote`）。
 
 ### 桌面端（Windows / macOS / Linux）
 
@@ -166,7 +213,7 @@ flowchart TB
 # 默认全功能构建
 cargo build --release
 
-# 精简构建（跳过人脸识别/外设/直播可选引擎）
+# 精简构建（跳过人脸识别/外设/直播/远程桌面可选引擎）
 cargo build --release --no-default-features
 ```
 
@@ -264,7 +311,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 | `--apply <PATH>` | 直接以 `Fill` 模式应用指定图片为桌面壁纸并回读确认 |
 | `--shots <DIR>` | 自动在手机/平板/笔记本/桌面多尺寸下逐页导出 UI 适配截图到 `<DIR>` |
 
-### 在线数据源（`wp-engine-wallpaper` / `wp-engine-peripherals` / `wp-engine-live`）
+### 在线数据源（`wp-engine-wallpaper` / `wp-engine-peripherals` / `wp-engine-live` / `wp-engine-remote`）
 
 | 域 | 集成站点 / 协议说明 |
 | --- | --- |
@@ -278,7 +325,7 @@ docker run --rm ghcr.io/shuying-code/wallpaper-rs:latest --selftest
 
 ## 项目结构
 
-仓库已拆分为 **10-crate 并行 Cargo Workspace**：
+仓库已拆分为 **17-crate 并行 Cargo Workspace**（含 7 个集成的 Aurora 远程桌面 crate）：
 
 ```text
 wallpaper-rs/
@@ -286,16 +333,23 @@ wallpaper-rs/
 ├─ Cargo.lock
 ├─ README.md                      # 简体中文说明（另有 README.en / zh-TW / ja / ko / ru / es / fr / de / pt-BR）
 ├─ crates/
-│  ├─ wp-domain/                  # 领域层：配置（config）、契约（contracts）、模型（domain）、路径（paths）、诊断（diag）
-│  ├─ wp-ui-kit/                  # 公共 UI 组件层：主题（theme）、星雾玻璃控件（kit）、多尺寸截图（shot）
-│  ├─ wp-infra-platform/          # 平台基础设施层：自启 / 提权 / 热键 / 权限 / 电源 / 托盘 / 窗口材质 / 外链打开
-│  ├─ wp-engine-wallpaper/        # 壁纸引擎：静态/动态壁纸设置、相册、全盘扫描、缩略图与在线壁纸源（provider）
-│  ├─ wp-engine-sense/            # 智能感知引擎：YuNet + SFace/ArcFace、摄像头采集、ONNX/tract 推理、离开虚化
-│  ├─ wp-engine-peripherals/      # 外设与媒体引擎：Aura COM、ATK 键盘、EM915 鼠标、本地/在线音乐、视频与问题上报
-│  ├─ wp-engine-live/             # 直播引擎：频道目录、节目单、WebView2 鉴权宿主与 mpv 播放器
-│  ├─ wp-ui-pages/                # 页面层：壁纸、音乐、视频、电视直播、硬件、人脸识别与设置页面
-│  ├─ wallpaper-app/              # 桌面应用入口（bin: wallpaper-rs, lib: wallpaper_app）、单实例协调与 CLI 诊断
-│  └─ wallpaper-android/          # Android cdylib 入口与 JNI 桥接
+│  ├─ wp-domain/                  # L0 领域层：配置（config）、契约（contracts）、模型（domain）、路径（paths）、诊断（diag）
+│  ├─ wp-ui-kit/                  # L0 公共 UI 组件层：主题（theme）、星雾玻璃控件（kit）、多尺寸截图（shot）
+│  ├─ aurora-proto/               # L0 远程桌面协议定义（零重型 OS/网络依赖）
+│  ├─ aurora-client-core/         # L0 远程桌面客户端核心状态与逻辑
+│  ├─ wp-infra-platform/          # L1 平台基础设施层：自启 / 提权 / 热键 / 权限 / 电源 / 托盘 / 窗口材质 / 外链打开
+│  ├─ wp-engine-wallpaper/        # L1 壁纸引擎：静态/动态壁纸设置、相册、全盘扫描、缩略图与在线壁纸源（provider）
+│  ├─ wp-engine-sense/            # L1 智能感知引擎（feature: sense）：YuNet + SFace/ArcFace、摄像头、ONNX/tract、离开虚化
+│  ├─ wp-engine-peripherals/      # L1 外设与媒体引擎（feature: peripherals）：Aura COM、ATK、EM915、音乐/视频与上报
+│  ├─ wp-engine-live/             # L1 直播引擎（feature: live）：频道目录、节目单、WebView2 鉴权宿主与 mpv 播放器
+│  ├─ aurora-p2p/                 # L1 Aurora 远程桌面 P2P 传输层（quinn）
+│  ├─ aurora-video/               # L1 Aurora 远程桌面视频编解码层（mozjpeg）
+│  ├─ aurora-viewer/              # L1 Aurora 远程桌面观看端（wgpu 渲染）
+│  ├─ aurora-host/                # L1 Aurora 远程桌面被控端（xcap 采集 / enigo 输入）
+│  ├─ wp-engine-remote/           # L1 远程桌面引擎桥接层（feature: remote），集成 aurora-* 子栈
+│  ├─ wp-ui-pages/                # L2 页面层：依赖 wp-domain / wp-ui-kit / 可选 wp-engine-remote（不直接依赖其它后端引擎）
+│  ├─ wallpaper-app/              # L2 桌面主入口（bin: wallpaper-rs, lib: wallpaper_app）、单实例协调与 CLI 诊断
+│  └─ wallpaper-android/          # L2 Android 独立 cdylib（libwallpaper_rs.so）与 JNI 桥接（无 remote）
 ├─ ios/                           # iOS XcodeGen 工程与 Windows 侧载说明
 ├─ packaging/                     # windows / macos / linux / android 打包脚本与资源
 ├─ assets/                        # 应用截图与资源
@@ -352,7 +406,7 @@ wallpaper-rs/
 
 ## 更新摘要
 
-- **10-Crate 并行 Cargo Workspace**：按领域与平台拆分为 `wp-domain`、`wp-ui-kit`、`wp-infra-platform`、`wp-engine-wallpaper`、`wp-engine-sense`、`wp-engine-peripherals`、`wp-engine-live`、`wp-ui-pages`、`wallpaper-app`、`wallpaper-android`，支持 feature 裁剪并显著提升并行编译速度。
+- **17-Crate 并行 Cargo Workspace**：在原有 10 个核心 crate 基础上集成 7 个 Aurora 远程桌面 crate（`aurora-proto`、`aurora-p2p`、`aurora-client-core`、`aurora-video`、`aurora-viewer`、`aurora-host`、`wp-engine-remote`）及可选 `remote` feature，桌面端默认启用 `sense`/`peripherals`/`live`/`remote`，Android 端跳过 `remote`，显著提升多核并行编译速度。
 - **统一发布工作流**：GitHub Actions 统一为单个 [`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`），自动递增 `vXX.XX.XX` 标签并产出全平台包、离线模型包、可选 DirectML 运行库包、Android APK、未签名 iOS IPA、GHCR 镜像与 `SHA256SUMS.txt`。
 - **源码逐行中文注释**：工作区 Rust 源码均已补充中文注释，方便阅读与二次开发。
 - **Aurora Glass v3 星雾玻璃主题 + 全域工作台**：覆盖壁纸、音乐库、电视直播、Aura / ATK / EM915 硬件控制与双模型本地人脸感知。

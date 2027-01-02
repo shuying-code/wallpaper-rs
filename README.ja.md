@@ -23,7 +23,7 @@
 - **軽量ネイティブ・Electron 不使用**：Rust + egui/eframe と内蔵 CJK フォント。Windows テレビライブのみ必要に応じてシステム WebView2 / mpv を使用。
 - **5 セクション統合ワークベンチ**：壁紙・音楽・動画・ハードウェア・顔認識を 1 アプリに集約し、狭幅ではモバイル向け下部バーへ自動切替。
 - **ローカル・プライバシー優先**：アカウントやテレメトリ無し。顔データは端末内のみ、カメラ無しでアイドルロックは行わず、レポート Token も既定では内蔵しません。
-- **10-Crate 並列 Cargo Workspace**：`sense` / `peripherals` / `live` feature によるビルド切替に対応。
+- **17-Crate 並列 Cargo Workspace**：基盤・各エンジン・統合された 7 つの Aurora リモートデスクトップ crate（`aurora-proto`・`aurora-p2p`・`aurora-client-core`・`aurora-video`・`aurora-viewer`・`aurora-host`・`wp-engine-remote`）・`wp-ui-pages`・`wallpaper-app`・`wallpaper-android` で構成し、`sense` / `peripherals` / `live` / `remote` feature の切替に対応。
 
 ---
 
@@ -51,22 +51,87 @@
 
 ```mermaid
 flowchart TB
-    DOM["wp-domain"] --> KIT["wp-ui-kit"]
-    DOM --> INF["wp-infra-platform"]
-    DOM --> EW["wp-engine-wallpaper"]
-    DOM --> ES["wp-engine-sense (opt)"]
-    DOM --> EP["wp-engine-peripherals (opt)"]
-    DOM --> EL["wp-engine-live (opt)"]
-    KIT --> PAGES["wp-ui-pages"]
-    EW --> PAGES
-    ES -.-> PAGES
-    EP -.-> PAGES
-    EL -.-> PAGES
-    PAGES --> APP["wallpaper-app (wallpaper-rs)"]
-    INF --> APP
-    PAGES --> AND["wallpaper-android (cdylib)"]
-    INF --> AND
+    subgraph L0["L0 基盤層（軽量・高速 .rmeta）"]
+        DOM["wp-domain"]
+        KIT["wp-ui-kit"]
+        APROTO["aurora-proto"]
+        ACCORE["aurora-client-core"]
+        KIT --> DOM
+    end
+
+    subgraph L1["L1 プラットフォーム・並列エンジン層"]
+        INF["wp-infra-platform"]
+        EW["wp-engine-wallpaper"]
+        ES["wp-engine-sense (opt)"]
+        EP["wp-engine-peripherals (opt)"]
+        EL["wp-engine-live (opt)"]
+        subgraph Aurora["Aurora リモートデスクトップ群（feature: remote）"]
+            AP2P["aurora-p2p"]
+            AVID["aurora-video"]
+            AVIEW["aurora-viewer"]
+            AHOST["aurora-host"]
+            ER["wp-engine-remote (opt)"]
+        end
+        INF --> DOM
+        EW --> DOM
+        ES --> DOM
+        EP --> DOM
+        EL --> DOM
+        ER --> DOM
+        ER --> APROTO
+        ER --> ACCORE
+        ER --> AP2P
+        ER --> AVID
+        ER --> AVIEW
+        ER --> AHOST
+    end
+
+    subgraph L2["L2 UI ページ・各ターゲット層"]
+        PAGES["wp-ui-pages (純粋な egui ページ)"]
+        APP["wallpaper-app (bin: wallpaper-rs)"]
+        AND["wallpaper-android (cdylib: libwallpaper_rs.so)"]
+        PAGES --> DOM
+        PAGES --> KIT
+        PAGES -.->|"feature: remote"| ER
+        APP --> PAGES
+        APP --> INF
+        APP --> EW
+        APP -.->|"sense"| ES
+        APP -.->|"peripherals"| EP
+        APP -.->|"live"| EL
+        APP -.->|"remote"| ER
+        AND --> PAGES
+        AND --> INF
+        AND --> EW
+        AND -.->|"sense"| ES
+        AND -.->|"peripherals"| EP
+        AND -.->|"live (remote なし)"| EL
+    end
 ```
+
+### なぜ Crate 単位で分割するのか —— Cargo Workspace マルチ Crate 並列ビルド
+
+**Cargo Workspace マルチ Crate 並列ビルドを選ぶ理由（最も一般的で ROI 最大）：** Cargo の並列実行とインクリメンタルキャッシュの単位は `.rs` ファイルではなく **Crate** です。単一 Crate 内では型チェック・借用チェック・手続きマクロ展開がシングルスレッドで走り、1 行の編集で Crate 全体が無効化されます。広く平坦な DAG の Workspace にすると、薄い基盤 Crate が `.rmeta` を出力した瞬間（LLVM コード生成を待たずに）独立した下流 Crate を全 CPU コアで並列コンパイルできます。さらに `default-members`、`[target.'cfg(...)'.dependencies]`、任意 feature、段階的 profile（`[profile.dev]` の `debug = "line-tables-only"` と依存最適化、`[profile.release-fast]`、`[profile.release]` の `lto = "thin"` / thin LTO）を組み合わせて高いビルド効率を実現します。
+
+**`wallpaper-rs` をこの 17 Crate に分ける理由：** 旧来の約 1.98 MB のモノリス（`application.rs` 約 700 KB に 5 つの重い領域が混在）を解消し、デスクトップ `bin` のビルドごとに `cdylib` を二重リンクする無駄を省きます。
+
+| 層 / Crate | 分離した重い依存・疎結合境界 | ビルド・保守の利点 |
+| --- | --- | --- |
+| **薄い L0 基盤**：`wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | 重い OS / ネットワーク依存ゼロ | 1–2 秒で `.rmeta` 出力、設定→サービス / Android JNI の逆依存を解消 |
+| **並列 L1**：`wp-infra-platform` | `windows` / `gtk` / `objc` / トレイ / ホットキー | プラットフォーム依存を単一 Crate に封じ込め |
+| `wp-engine-wallpaper` | `ureq` / `image` / 静止・ライブ壁紙 | 壁紙中核を独立して増分ビルド |
+| `wp-engine-sense` | `tract-onnx` / `ort` DirectML / `nokhwa` | 重い ML 依存を `sense` feature で分離 |
+| `wp-engine-peripherals` | Aura COM / ATK / EM915 HID / メディア | 周辺機器・メディアを `peripherals` feature で分離 |
+| `wp-engine-live` | `wry` / `tao` WebView2 | WebView2 を `live` feature で分離 |
+| Aurora リモートデスクトップ群：`aurora-p2p`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` | `quinn` / `wgpu` / `mozjpeg` / `xcap` / `enigo` | 7 つのリモートデスクトップ Crate（L0 含む）を `remote` feature で一括切替 |
+| `wp-ui-pages` | `wp-domain`, `wp-ui-kit`, 任意の `wp-engine-remote`, `eframe`/`egui` のみ依存 | 純粋な `egui` ページ層、他の 5 バックエンドエンジンと疎結合 |
+| **ターゲット別シェル**：`wallpaper-app` / `wallpaper-android` | 純デスクトップ `bin`（`cdylib` なし）/ 独立 `cdylib`（`libwallpaper_rs.so`） | デスクトップは `sense`/`peripherals`/`live`/`remote` 有効、Android は `remote` 除外 |
+
+**増分・クロスビルドの利点：**
+- UI / ページの編集ではバックエンドエンジンを再コンパイルしません。
+- `--no-default-features` で ONNX・WebView2・HID・`remote` を一括スキップできます。
+- デスクトップ既定ビルド（`default-members`）は Android `cdylib` をスキップします。
+- Android APK ビルドは `remote` リモートデスクトップ群をスキップします。
 
 ---
 
@@ -169,9 +234,9 @@ CLI：`--selftest`、`--version` / `-V`、`--getwp`、`--managers`、`--apply <P
 
 ```text
 wallpaper-rs/
-├─ Cargo.toml                     # 10-crate Workspace
+├─ Cargo.toml                     # 17-crate Workspace (default-members: crates/wallpaper-app)
 ├─ README.md                      # + 9 言語 README
-├─ crates/                        # wp-domain / ui-kit / infra-platform / engine-wallpaper / sense / peripherals / live / ui-pages / wallpaper-app / wallpaper-android
+├─ crates/                        # wp-domain / wp-ui-kit / aurora-proto / aurora-client-core / wp-infra-platform / wp-engine-wallpaper / wp-engine-sense / wp-engine-peripherals / wp-engine-live / aurora-p2p / aurora-video / aurora-viewer / aurora-host / wp-engine-remote / wp-ui-pages / wallpaper-app / wallpaper-android
 ├─ ios/  packaging/  assets/  tests/  docs/
 ├─ Dockerfile  .github/workflows/release.yml
 └─ CHANGELOG.md / CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md / MOBILE.md / LICENSE
@@ -203,7 +268,7 @@ wallpaper-rs/
 
 ## 更新概要
 
-- **10-Crate 並列 Cargo Workspace** 化と feature 分離。
+- **17-Crate 並列 Cargo Workspace** 化（Aurora リモートデスクトップ 7 crate: `aurora-proto`, `aurora-p2p`, `aurora-client-core`, `aurora-video`, `aurora-viewer`, `aurora-host`, `wp-engine-remote` を統合し、`sense` / `peripherals` / `live` / `remote` feature で分離）。
 - **統一ワークフロー** [`.github/workflows/release.yml`](.github/workflows/release.yml)（`Release Build`）と `SHA256SUMS.txt`。
 - **全 Rust ソースの中国語コメント化** と Aurora Glass v3 統合ワークベンチ。詳細：[CHANGELOG.md](CHANGELOG.md)。
 
