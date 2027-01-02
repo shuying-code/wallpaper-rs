@@ -25,6 +25,7 @@
   var backupHls = null; // 声明变量 backupHls
   var lastHeartbeatTime = -1; // 声明变量 lastHeartbeatTime
   var heartbeatTimer = null; // 声明变量 heartbeatTimer
+  var geoBlockedReported = false; // 避免 flv.js 重试 403 时重复上报
   var MAX_BRIDGE_MESSAGE_LENGTH = 128 * 1024; // 声明变量 MAX_BRIDGE_MESSAGE_LENGTH
 
   function endsWithText(value, suffix) { // 定义函数 endsWithText
@@ -216,6 +217,8 @@
   }
 
   function reportFengshowsGeoBlocked() {
+    if (geoBlockedReported) return;
+    geoBlockedReported = true;
     var message = "该频道受官方地区限制，当前地区暂不可播（HTTP 403）";
     post({
       type: "playback_error",
@@ -1107,6 +1110,7 @@
   function prepareChannelSwitch(pid) { // 定义函数 prepareChannelSwitch
     requestedPid = String(pid || ""); // 赋值 requestedPid
     captured = false; // 赋值 captured
+    geoBlockedReported = false; // 切台重置地区限制上报标记
     lastUrl = ""; // 赋值 lastUrl
     lastPid = ""; // 赋值 lastPid
     lastDefn = ""; // 赋值 lastDefn
