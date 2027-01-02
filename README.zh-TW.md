@@ -115,6 +115,78 @@ flowchart TB
 
 **為什麼 `wallpaper-rs` 拆為這 17 個 Crate：** 消除舊版約 1.98 MB 的單檔巨石（`application.rs` 約 700 KB 混雜 5 大重領域），並避免每次桌面 `bin` 建置重複連結 `cdylib`。
 
+```mermaid
+flowchart BT
+    subgraph L0["L0: 薄基礎層（1–2s 輸出 .rmeta）"]
+        wp_domain["wp-domain<br/>領域模型"]
+        wp_ui_kit["wp-ui-kit<br/>主題控制項"]
+        aurora_proto["aurora-proto<br/>協定定義"]
+        aurora_client_core["aurora-client-core<br/>用戶端核心"]
+    end
+
+    subgraph L1["L1: 多核並行引擎（隔離重型相依）"]
+        wp_infra_platform["wp-infra-platform<br/>windows / gtk / objc"]
+        wp_engine_wallpaper["wp-engine-wallpaper<br/>ureq / image"]
+        wp_engine_sense["wp-engine-sense<br/>tract-onnx / ort / nokhwa<br/>opt: sense"]
+        wp_engine_peripherals["wp-engine-peripherals<br/>Aura / ATK / EM915 HID<br/>opt: peripherals"]
+        wp_engine_live["wp-engine-live<br/>wry / tao WebView2<br/>opt: live"]
+
+        subgraph L1R["L1R: Aurora 遠端桌面並行棧（opt feature: remote）"]
+            aurora_p2p["aurora-p2p<br/>quinn"]
+            aurora_video["aurora-video<br/>wgpu / mozjpeg"]
+            aurora_viewer["aurora-viewer<br/>遠端檢視端"]
+            aurora_host["aurora-host<br/>xcap / enigo"]
+            wp_engine_remote["wp-engine-remote<br/>遠端引擎封裝"]
+        end
+    end
+
+    subgraph L2["L2: 純 UI 頁面與多端殼層"]
+        wp_ui_pages["wp-ui-pages<br/>純 egui 頁面"]
+        wallpaper_app["wallpaper-app<br/>bin: wallpaper-rs<br/>default-members / 無 cdylib"]
+        wallpaper_android["wallpaper-android<br/>cdylib: libwallpaper_rs.so<br/>略過 remote"]
+    end
+
+    wp_domain --> wp_ui_kit
+    wp_domain --> wp_infra_platform
+    wp_domain --> wp_engine_wallpaper
+    wp_domain --> wp_engine_sense
+    wp_domain --> wp_engine_peripherals
+    wp_domain --> wp_engine_live
+    wp_domain --> wp_engine_remote
+    wp_domain --> wp_ui_pages
+
+    aurora_proto --> aurora_p2p
+    aurora_proto --> aurora_client_core
+    aurora_proto --> aurora_viewer
+    aurora_proto --> aurora_host
+
+    aurora_client_core --> aurora_video
+    aurora_client_core --> aurora_viewer
+    aurora_client_core --> aurora_host
+
+    aurora_video --> aurora_viewer
+    aurora_video --> aurora_host
+
+    aurora_p2p --> wp_engine_remote
+    aurora_viewer --> wp_engine_remote
+    aurora_host --> wp_engine_remote
+
+    wp_ui_kit --> wp_ui_pages
+    wp_ui_kit --> wallpaper_app
+
+    wp_engine_remote -.->|"feature: remote"| wp_ui_pages
+
+    wp_infra_platform --> wallpaper_app
+    wp_engine_wallpaper --> wallpaper_app
+    wp_engine_sense --> wallpaper_app
+    wp_engine_peripherals --> wallpaper_app
+    wp_engine_live --> wallpaper_app
+    wp_engine_remote --> wallpaper_app
+    wp_ui_pages --> wallpaper_app
+
+    wallpaper_app -->|"sense/peripherals/live"| wallpaper_android
+```
+
 | 層級 / Crate | 隔離的重型相依或解耦邊界 | 直接建置與維護收益 |
 | --- | --- | --- |
 | **薄 L0 基礎層**：`wp-domain`、`wp-ui-kit`、`aurora-proto`、`aurora-client-core` | 零重型系統 / 網路相依 | 1–2 秒輸出 `.rmeta`，打斷設定 → 服務與 Android JNI 反向相依 |

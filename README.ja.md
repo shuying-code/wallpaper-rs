@@ -115,6 +115,78 @@ flowchart TB
 
 **`wallpaper-rs` をこの 17 Crate に分ける理由：** 旧来の約 1.98 MB のモノリス（`application.rs` 約 700 KB に 5 つの重い領域が混在）を解消し、デスクトップ `bin` のビルドごとに `cdylib` を二重リンクする無駄を省きます。
 
+```mermaid
+flowchart BT
+    subgraph L0["L0: 薄い基盤層（1–2s で .rmeta 出力）"]
+        wp_domain["wp-domain<br/>ドメインモデル"]
+        wp_ui_kit["wp-ui-kit<br/>テーマ部品"]
+        aurora_proto["aurora-proto<br/>プロトコル"]
+        aurora_client_core["aurora-client-core<br/>クライアントコア"]
+    end
+
+    subgraph L1["L1: マルチコア並列エンジン（重い依存を分離）"]
+        wp_infra_platform["wp-infra-platform<br/>windows / gtk / objc"]
+        wp_engine_wallpaper["wp-engine-wallpaper<br/>ureq / image"]
+        wp_engine_sense["wp-engine-sense<br/>tract-onnx / ort / nokhwa<br/>opt: sense"]
+        wp_engine_peripherals["wp-engine-peripherals<br/>Aura / ATK / EM915 HID<br/>opt: peripherals"]
+        wp_engine_live["wp-engine-live<br/>wry / tao WebView2<br/>opt: live"]
+
+        subgraph L1R["L1R: Aurora リモートデスクトップ並列群（opt feature: remote）"]
+            aurora_p2p["aurora-p2p<br/>quinn"]
+            aurora_video["aurora-video<br/>wgpu / mozjpeg"]
+            aurora_viewer["aurora-viewer<br/>リモートビューア"]
+            aurora_host["aurora-host<br/>xcap / enigo"]
+            wp_engine_remote["wp-engine-remote<br/>リモートエンジン"]
+        end
+    end
+
+    subgraph L2["L2: 純 UI ページとターゲット別シェル"]
+        wp_ui_pages["wp-ui-pages<br/>純粋な egui ページ"]
+        wallpaper_app["wallpaper-app<br/>bin: wallpaper-rs<br/>default-members / cdylib なし"]
+        wallpaper_android["wallpaper-android<br/>cdylib: libwallpaper_rs.so<br/>remote を除外"]
+    end
+
+    wp_domain --> wp_ui_kit
+    wp_domain --> wp_infra_platform
+    wp_domain --> wp_engine_wallpaper
+    wp_domain --> wp_engine_sense
+    wp_domain --> wp_engine_peripherals
+    wp_domain --> wp_engine_live
+    wp_domain --> wp_engine_remote
+    wp_domain --> wp_ui_pages
+
+    aurora_proto --> aurora_p2p
+    aurora_proto --> aurora_client_core
+    aurora_proto --> aurora_viewer
+    aurora_proto --> aurora_host
+
+    aurora_client_core --> aurora_video
+    aurora_client_core --> aurora_viewer
+    aurora_client_core --> aurora_host
+
+    aurora_video --> aurora_viewer
+    aurora_video --> aurora_host
+
+    aurora_p2p --> wp_engine_remote
+    aurora_viewer --> wp_engine_remote
+    aurora_host --> wp_engine_remote
+
+    wp_ui_kit --> wp_ui_pages
+    wp_ui_kit --> wallpaper_app
+
+    wp_engine_remote -.->|"feature: remote"| wp_ui_pages
+
+    wp_infra_platform --> wallpaper_app
+    wp_engine_wallpaper --> wallpaper_app
+    wp_engine_sense --> wallpaper_app
+    wp_engine_peripherals --> wallpaper_app
+    wp_engine_live --> wallpaper_app
+    wp_engine_remote --> wallpaper_app
+    wp_ui_pages --> wallpaper_app
+
+    wallpaper_app -->|"sense/peripherals/live"| wallpaper_android
+```
+
 | 層 / Crate | 分離した重い依存・疎結合境界 | ビルド・保守の利点 |
 | --- | --- | --- |
 | **薄い L0 基盤**：`wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | 重い OS / ネットワーク依存ゼロ | 1–2 秒で `.rmeta` 出力、設定→サービス / Android JNI の逆依存を解消 |

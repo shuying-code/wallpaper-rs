@@ -115,6 +115,78 @@ flowchart TB
 
 **`wallpaper-rs`를 이 17개 Crate로 나눈 이유:** 기존 약 1.98 MB 단일 모놀리스(`application.rs` 약 700 KB에 5개 무거운 도메인 혼재)를 제거하고 데스크톱 `bin` 빌드마다 Android `cdylib`가 이중 링크되는 문제를 방지합니다.
 
+```mermaid
+flowchart BT
+    subgraph L0["L0: 얇은 기반 계층 (1–2s .rmeta)"]
+        wp_domain["wp-domain<br/>도메인 모델"]
+        wp_ui_kit["wp-ui-kit<br/>테마 위젯"]
+        aurora_proto["aurora-proto<br/>프로토콜"]
+        aurora_client_core["aurora-client-core<br/>클라이언트 코어"]
+    end
+
+    subgraph L1["L1: 멀티코어 병렬 엔진 (무거운 의존성 격리)"]
+        wp_infra_platform["wp-infra-platform<br/>windows / gtk / objc"]
+        wp_engine_wallpaper["wp-engine-wallpaper<br/>ureq / image"]
+        wp_engine_sense["wp-engine-sense<br/>tract-onnx / ort / nokhwa<br/>opt: sense"]
+        wp_engine_peripherals["wp-engine-peripherals<br/>Aura / ATK / EM915 HID<br/>opt: peripherals"]
+        wp_engine_live["wp-engine-live<br/>wry / tao WebView2<br/>opt: live"]
+
+        subgraph L1R["L1R: Aurora 원격 데스크톱 병렬 스택 (opt feature: remote)"]
+            aurora_p2p["aurora-p2p<br/>quinn"]
+            aurora_video["aurora-video<br/>wgpu / mozjpeg"]
+            aurora_viewer["aurora-viewer<br/>원격 뷰어"]
+            aurora_host["aurora-host<br/>xcap / enigo"]
+            wp_engine_remote["wp-engine-remote<br/>원격 엔진 래퍼"]
+        end
+    end
+
+    subgraph L2["L2: 순수 UI 페이지 및 타깃별 셸"]
+        wp_ui_pages["wp-ui-pages<br/>순수 egui 페이지"]
+        wallpaper_app["wallpaper-app<br/>bin: wallpaper-rs<br/>default-members / cdylib 없음"]
+        wallpaper_android["wallpaper-android<br/>cdylib: libwallpaper_rs.so<br/>remote 제외"]
+    end
+
+    wp_domain --> wp_ui_kit
+    wp_domain --> wp_infra_platform
+    wp_domain --> wp_engine_wallpaper
+    wp_domain --> wp_engine_sense
+    wp_domain --> wp_engine_peripherals
+    wp_domain --> wp_engine_live
+    wp_domain --> wp_engine_remote
+    wp_domain --> wp_ui_pages
+
+    aurora_proto --> aurora_p2p
+    aurora_proto --> aurora_client_core
+    aurora_proto --> aurora_viewer
+    aurora_proto --> aurora_host
+
+    aurora_client_core --> aurora_video
+    aurora_client_core --> aurora_viewer
+    aurora_client_core --> aurora_host
+
+    aurora_video --> aurora_viewer
+    aurora_video --> aurora_host
+
+    aurora_p2p --> wp_engine_remote
+    aurora_viewer --> wp_engine_remote
+    aurora_host --> wp_engine_remote
+
+    wp_ui_kit --> wp_ui_pages
+    wp_ui_kit --> wallpaper_app
+
+    wp_engine_remote -.->|"feature: remote"| wp_ui_pages
+
+    wp_infra_platform --> wallpaper_app
+    wp_engine_wallpaper --> wallpaper_app
+    wp_engine_sense --> wallpaper_app
+    wp_engine_peripherals --> wallpaper_app
+    wp_engine_live --> wallpaper_app
+    wp_engine_remote --> wallpaper_app
+    wp_ui_pages --> wallpaper_app
+
+    wallpaper_app -->|"sense/peripherals/live"| wallpaper_android
+```
+
 | 계층 / Crate | 격리된 무거운 의존성 또는 디커플링 경계 | 직접적인 빌드·유지보수 이점 |
 | --- | --- | --- |
 | **얇은 L0 기반**: `wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | 무거운 OS/네트워크 의존성 제로 | 1–2초 내 `.rmeta` 출력, 설정→서비스 및 Android JNI 역방향 의존성 차단 |

@@ -124,6 +124,78 @@ flowchart TB
 
 **Why `wallpaper-rs` is split into these exact 17 crates:** It eliminates the legacy ~1.98 MB monolith (`application.rs` ~700 KB mixing 5 heavy domains) and avoids double-linking the Android `cdylib` on every desktop `bin` build.
 
+```mermaid
+flowchart BT
+    subgraph L0["L0: Thin Foundation (1–2s .rmeta)"]
+        wp_domain["wp-domain<br/>domain models"]
+        wp_ui_kit["wp-ui-kit<br/>theme widgets"]
+        aurora_proto["aurora-proto<br/>protocol"]
+        aurora_client_core["aurora-client-core<br/>client core"]
+    end
+
+    subgraph L1["L1: Multi-Core Parallel Engines (isolated heavy deps)"]
+        wp_infra_platform["wp-infra-platform<br/>windows / gtk / objc"]
+        wp_engine_wallpaper["wp-engine-wallpaper<br/>ureq / image"]
+        wp_engine_sense["wp-engine-sense<br/>tract-onnx / ort / nokhwa<br/>opt: sense"]
+        wp_engine_peripherals["wp-engine-peripherals<br/>Aura / ATK / EM915 HID<br/>opt: peripherals"]
+        wp_engine_live["wp-engine-live<br/>wry / tao WebView2<br/>opt: live"]
+
+        subgraph L1R["L1R: Aurora Remote-Desktop Stack (opt feature: remote)"]
+            aurora_p2p["aurora-p2p<br/>quinn"]
+            aurora_video["aurora-video<br/>wgpu / mozjpeg"]
+            aurora_viewer["aurora-viewer<br/>remote viewer"]
+            aurora_host["aurora-host<br/>xcap / enigo"]
+            wp_engine_remote["wp-engine-remote<br/>remote engine facade"]
+        end
+    end
+
+    subgraph L2["L2: Pure UI Pages & Per-Target Shells"]
+        wp_ui_pages["wp-ui-pages<br/>pure egui pages"]
+        wallpaper_app["wallpaper-app<br/>bin: wallpaper-rs<br/>default-members / no cdylib"]
+        wallpaper_android["wallpaper-android<br/>cdylib: libwallpaper_rs.so<br/>skips remote"]
+    end
+
+    wp_domain --> wp_ui_kit
+    wp_domain --> wp_infra_platform
+    wp_domain --> wp_engine_wallpaper
+    wp_domain --> wp_engine_sense
+    wp_domain --> wp_engine_peripherals
+    wp_domain --> wp_engine_live
+    wp_domain --> wp_engine_remote
+    wp_domain --> wp_ui_pages
+
+    aurora_proto --> aurora_p2p
+    aurora_proto --> aurora_client_core
+    aurora_proto --> aurora_viewer
+    aurora_proto --> aurora_host
+
+    aurora_client_core --> aurora_video
+    aurora_client_core --> aurora_viewer
+    aurora_client_core --> aurora_host
+
+    aurora_video --> aurora_viewer
+    aurora_video --> aurora_host
+
+    aurora_p2p --> wp_engine_remote
+    aurora_viewer --> wp_engine_remote
+    aurora_host --> wp_engine_remote
+
+    wp_ui_kit --> wp_ui_pages
+    wp_ui_kit --> wallpaper_app
+
+    wp_engine_remote -.->|"feature: remote"| wp_ui_pages
+
+    wp_infra_platform --> wallpaper_app
+    wp_engine_wallpaper --> wallpaper_app
+    wp_engine_sense --> wallpaper_app
+    wp_engine_peripherals --> wallpaper_app
+    wp_engine_live --> wallpaper_app
+    wp_engine_remote --> wallpaper_app
+    wp_ui_pages --> wallpaper_app
+
+    wallpaper_app -->|"sense/peripherals/live"| wallpaper_android
+```
+
 | Layer / Crates | Isolated Heavy Deps or Decoupling Boundary | Build & Maintenance Benefit |
 | --- | --- | --- |
 | **Thin L0 Foundation**: `wp-domain`, `wp-ui-kit`, `aurora-proto`, `aurora-client-core` | Zero heavy OS/network deps (models, widgets, protocol, client core) | Emits `.rmeta` in 1–2s; breaks config → service and Android JNI reverse deps |
